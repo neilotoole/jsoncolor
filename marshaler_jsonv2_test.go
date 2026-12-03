@@ -6,8 +6,12 @@ import (
 	"bytes"
 	stdjson "encoding/json"
 	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"errors"
+	"strconv"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/jsoncolor"
 )
@@ -41,6 +45,41 @@ func (mToIntKey) MarshalJSONTo(e *jsontext.Encoder) error {
 
 func (mToHTML) MarshalJSONTo(e *jsontext.Encoder) error { return e.WriteToken(jsontext.String("<&>")) }
 
+// mToOpts writes the encoder options it sees, which encoding/json sets from
+// its configuration.
+type mToOpts int
+
+func (mToOpts) MarshalJSONTo(e *jsontext.Encoder) error {
+	html, _ := jsonv2.GetOption(e.Options(), jsontext.EscapeForHTML)
+	multiline, _ := jsonv2.GetOption(e.Options(), jsontext.Multiline)
+	return e.WriteToken(jsontext.String("html=" + strconv.FormatBool(html) + " multiline=" + strconv.FormatBool(multiline)))
+}
+
+// mToNil handles a nil receiver, which encoding/json calls when a field of
+// type jsonv2.MarshalerTo holds a nil *mToNil.
+type mToNil struct{}
+
+func (k *mToNil) MarshalJSONTo(e *jsontext.Encoder) error {
+	if k == nil {
+		return e.WriteToken(jsontext.String("nil-method"))
+	}
+	return e.WriteToken(jsontext.String("non-nil"))
+}
+
+// uFromInt has only json/v2's UnmarshalJSONFrom, which the decoder does not
+// call yet (#90); it parses a JSON string holding an integer.
+type uFromInt int
+
+func (u *uFromInt) UnmarshalJSONFrom(d *jsontext.Decoder) error {
+	tok, err := d.ReadToken()
+	if err != nil {
+		return err
+	}
+	n, err := strconv.Atoi(tok.String())
+	*u = uFromInt(n)
+	return err
+}
+
 // TestMarshal_MarshalJSONToMatchesStdlib verifies MarshalJSONTo handling
 // against encoding/json, via Marshal and via an Encoder without HTML
 // escaping.
@@ -59,6 +98,10 @@ func TestMarshal_MarshalJSONToMatchesStdlib(t *testing.T) {
 		{"html", mToHTML(1)},
 		{"key/string_kind_sorted_by_name", map[mToStrKey]int{"a": 1, "\xff": 2, "😀": 3}},
 		{"key/int_kind_not_called", map[mToIntKey]int{1: 1}},
+		{"options", mToOpts(1)},
+		{"options_in_struct", struct{ A, B mToOpts }{}},
+		{"interface_field/nil_pointer_calls_method", struct{ A jsonv2.MarshalerTo }{(*mToNil)(nil)}},
+		{"interface_field/non_nil", struct{ A jsonv2.MarshalerTo }{&mToNil{}}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -74,6 +117,22 @@ func TestMarshal_MarshalJSONToMatchesStdlib(t *testing.T) {
 			wantErr = wantEnc.Encode(tc.v)
 			gotErr = gotEnc.Encode(tc.v)
 			requireSameResult(t, wantBuf.Bytes(), wantErr, gotBuf.Bytes(), gotErr)
+
+			want, wantErr = stdjson.MarshalIndent(tc.v, "", "  ")
+			got, gotErr = jsoncolor.MarshalIndent(tc.v, "", "  ")
+			requireSameResult(t, want, wantErr, got, gotErr)
 		})
 	}
+}
+
+// TestUnmarshal_UnmarshalJSONFromStringOption verifies that a ",string" field
+// whose type has only UnmarshalJSONFrom, which the decoder does not call yet
+// (#90), is still decoded through the string option rather than rejected.
+func TestUnmarshal_UnmarshalJSONFromStringOption(t *testing.T) {
+	var want, got struct {
+		A uFromInt `json:"a,string"`
+	}
+	require.NoError(t, stdjson.Unmarshal([]byte(`{"a":"3"}`), &want))
+	require.NoError(t, jsoncolor.Unmarshal([]byte(`{"a":"3"}`), &got))
+	require.Equal(t, want, got)
 }

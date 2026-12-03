@@ -1033,9 +1033,11 @@ func hasMarshalingMethods(t reflect.Type) bool {
 }
 
 // hasUnmarshalingMethods reports whether t, or a pointer to t, implements
-// any of the unmarshaling interfaces encoding/json recognizes.
+// an unmarshaling interface that the decoder calls. json/v2's
+// UnmarshalJSONFrom is not among them yet (#90), so a type with only that
+// method is still decoded as before.
 func hasUnmarshalingMethods(t reflect.Type) bool {
-	return implementsAny(t, jsonUnmarshalerFromType, jsonUnmarshalerType, textUnmarshalerType)
+	return implementsAny(t, jsonUnmarshalerType, textUnmarshalerType)
 }
 
 // implementsAny reports whether t or *t implements any of ifaces. A nil
@@ -1053,7 +1055,8 @@ func implementsAny(t reflect.Type, ifaces ...reflect.Type) bool {
 // textKeyName returns the member name of a map key written through its
 // AppendText or MarshalText method, chosen by the key's dynamic type. A nil
 // pointer key is named "", as in encoding/json, without calling the method.
-// A nil interface key has no name.
+// A nil interface key has no name, and one holding a value of string kind
+// is named by that string: text methods are not used for string-kind keys.
 func textKeyName(k reflect.Value) (string, error) {
 	if k.Kind() == reflect.Interface {
 		if k.IsNil() {
@@ -1062,6 +1065,9 @@ func textKeyName(k reflect.Value) (string, error) {
 			return "", &UnsupportedValueError{Value: k, Str: "jsontext: object member name must be a string"}
 		}
 		k = k.Elem()
+		if k.Kind() == reflect.String {
+			return k.String(), nil
+		}
 	}
 	if k.Kind() == reflect.Pointer && k.IsNil() {
 		return "", nil

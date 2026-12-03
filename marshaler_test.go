@@ -238,6 +238,8 @@ func methodCases() []struct {
 		{"key/pointer_shaped_struct", map[mPtrShapedKey]int{{&strA}: 1}},
 		{"key/interface_holding_value", map[encoding.TextMarshaler]int{mTextKey{"a"}: 1}},
 		{"key/interface_mixed_methods", map[encoding.TextMarshaler]int{mTextKey{"b"}: 1, mAppAndTextKey{"a"}: 2}},
+		{"key/interface_holding_string_kind", map[encoding.TextAppender]int{mStrKeyApp("raw"): 1, mAppKey{"b"}: 2}},
+		{"key/interface_holding_string_kind_sorted_by_name", map[encoding.TextAppender]int{mStrKeyApp("\xff"): 1, mStrKeyApp("😀"): 2}},
 		{"key/int_MarshalJSON_not_called", map[mIntJSONKey]int{1: 1, 10: 2, 2: 3}},
 		{"key/uint_MarshalJSON_error_not_called", map[mIntErrJSONKey]int{7: 1}},
 		{"interface_field/dynamic_MarshalJSON_over_declared_AppendText", struct{ F encoding.TextAppender }{mJSONAndApp(1)}},

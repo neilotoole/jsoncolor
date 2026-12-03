@@ -1635,9 +1635,14 @@ func (e encoder) encodeJSONMarshaler(b []byte, p unsafe.Pointer, t reflect.Type,
 
 // encodeJSONMarshalerTo encodes a value through its json/v2 MarshalJSONTo
 // method, which encoding/json in Go 1.27 prefers to every other method. The
-// standard library calls the method, with encoding/json's options, and its
-// output is then written like a RawMessage. An error is returned as the
-// standard library reports it.
+// standard library calls the method, through an Encoder with this encoder's
+// HTML escaping and indentation, so a method that reads those options sees
+// what encoding/json would pass it. Its output is then written like a
+// RawMessage, and an error is returned as the standard library reports it.
+//
+// The method runs in a standalone encoding, not within the enclosing
+// document, so jsontext.Encoder state that depends on position, such as
+// StackPointer, is that of a top-level value (#90).
 func (e encoder) encodeJSONMarshalerTo(b []byte, p unsafe.Pointer, t reflect.Type, pointer bool) ([]byte, error) {
 	v := reflect.NewAt(t, p)
 
@@ -1652,10 +1657,21 @@ func (e encoder) encodeJSONMarshalerTo(b []byte, p unsafe.Pointer, t reflect.Typ
 		}
 	}
 
+	x := v.Interface()
+	if t.Kind() == reflect.Interface {
+		// Pass the interface itself, by pointer, so that the standard
+		// library applies its rule for a marshaler interface holding a nil
+		// pointer: it calls the method on the nil pointer.
+		x = reflect.NewAt(t, p).Interface()
+	}
+
 	var buf bytes.Buffer
 	enc := stdjson.NewEncoder(&buf)
-	enc.SetEscapeHTML(false) // applied below, per e.flags
-	if err := enc.Encode(v.Interface()); err != nil {
+	enc.SetEscapeHTML(e.flags&EscapeHTML != 0)
+	if e.indentr.enabled() {
+		enc.SetIndent(e.indentr.prefix, e.indentr.indent)
+	}
+	if err := enc.Encode(x); err != nil {
 		return b, err
 	}
 	return e.appendRawMessageTokens(b, bytes.TrimSuffix(buf.Bytes(), []byte{'\n'}))
