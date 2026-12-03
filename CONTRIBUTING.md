@@ -36,7 +36,8 @@ affects performance, compare the working tree against `master` with
 [`scripts/benchcmp.sh`](scripts/benchcmp.sh). It runs both sides in
 alternating rounds and summarizes them with
 [`benchstat`](https://pkg.go.dev/golang.org/x/perf/cmd/benchstat), in seconds
-rather than minutes:
+rather than minutes. The selected benchmarks must exist in both revisions; if
+none ran on both sides, the script stops with an error:
 
 ```shell
 scripts/benchcmp.sh                     # string encoding (BenchmarkEncodeString)

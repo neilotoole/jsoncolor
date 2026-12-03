@@ -13,7 +13,9 @@
 #   scripts/benchcmp.sh [-b base] [-r regex] [-t benchtime] [-n rounds]
 #
 #   -b  base revision (default: origin/master)
-#   -r  benchmark regex, passed to -test.bench (default: ^BenchmarkEncodeString$)
+#   -r  benchmark regex, passed to -test.bench (default: ^BenchmarkEncodeString$);
+#       the benchmarks must exist in both revisions, or the script stops
+#       with an error
 #   -t  per-benchmark time, passed to -test.benchtime (default: 100ms)
 #   -n  number of rounds; benchstat wants at least 6 (default: 6)
 #
@@ -81,6 +83,35 @@ run() { # run <side> <dir>
 		-test.benchtime "$benchtime" -test.benchmem -test.count 1) >>"$tmp/$1.txt"
 }
 
+# names <side> prints the sorted, unique benchmark names a side reported.
+names() {
+	awk '/^Benchmark/ { print $1 }' "$tmp/$1.txt" | sort -u
+}
+
+# check runs after the first round, so a mismatch fails in seconds rather than
+# after every round. benchstat would otherwise print one column, or nothing,
+# and exit 0.
+check() {
+	local base_names head_names shared
+	base_names="$(names base)"
+	head_names="$(names head)"
+	if [[ -z "$base_names" && -z "$head_names" ]]; then
+		echo "benchcmp: no benchmark matches -r '$bench' on either side" >&2
+		exit 1
+	fi
+	shared="$(comm -12 <(echo "$base_names") <(echo "$head_names"))"
+	if [[ -z "$shared" ]]; then
+		echo "benchcmp: no benchmark matching -r '$bench' ran on both sides;" \
+			"base ($base) may predate it, so pick a benchmark both revisions have" >&2
+		exit 1
+	fi
+	local only
+	only="$(comm -3 <(echo "$base_names") <(echo "$head_names") | wc -l | tr -d ' ')"
+	if ((only > 0)); then
+		echo "benchcmp: warning: $only benchmark(s) ran on only one side and cannot be compared" >&2
+	fi
+}
+
 for ((i = 1; i <= rounds; i++)); do
 	echo "Round $i/$rounds" >&2
 	# Alternate which side goes first, to cancel out ordering effects.
@@ -90,6 +121,9 @@ for ((i = 1; i <= rounds; i++)); do
 	else
 		run head "$root"
 		run base "$tmp/base"
+	fi
+	if ((i == 1)); then
+		check
 	fi
 done
 
