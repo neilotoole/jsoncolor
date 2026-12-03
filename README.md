@@ -300,6 +300,10 @@ the codebases have diverged significantly by now.
 
 ### [Unreleased](https://github.com/neilotoole/jsoncolor/compare/v0.10.1...HEAD)
 
+#### Added
+
+- [#88](https://github.com/neilotoole/jsoncolor/issues/88): The `omitzero` struct tag option, as in `encoding/json` since Go 1.24. A field tagged `omitzero` is omitted when its type's `IsZero() bool` method reports true (value or pointer receiver; a nil pointer or interface counts as zero), or, if the type has no such method, when it holds the zero value of its type. With both `omitempty` and `omitzero`, the field is omitted if either applies. Previously `omitzero` was ignored and the field always written.
+
 #### Changed
 
 - Bumped the minimum Go version from 1.25 to 1.27. jsoncolor now tracks Go 1.27's [`encoding/json`](https://pkg.go.dev/encoding/json), which is backed by json/v2 ([#90](https://github.com/neilotoole/jsoncolor/issues/90)); `golang.org/x/sys` v0.50.0 alone requires Go 1.26. CI tests on Go 1.27 and runs `golangci-lint` v2.15.0 (action `v9`).

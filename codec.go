@@ -635,6 +635,8 @@ func appendStructFields(fields []structField, t reflect.Type, offset uintptr, se
 			flags            fieldFlags
 			stringifyEnabled = false
 			unexported       = len(f.PkgPath) != 0
+			omitEmpty        = false
+			omitZero         = false
 		)
 
 		if unexported && !anonymous { // unexported
@@ -657,7 +659,9 @@ func appendStructFields(fields []structField, t reflect.Type, offset uintptr, se
 			for _, tag := range parts[1:] {
 				switch tag {
 				case "omitempty":
-					flags |= fieldOmitEmpty
+					omitEmpty = true
+				case "omitzero":
+					omitZero = true
 				case "string":
 					stringifyEnabled = true
 				}
@@ -704,10 +708,28 @@ func appendStructFields(fields []structField, t reflect.Type, offset uintptr, se
 			c = stringify(&f, c)
 		}
 
+		// omitempty and omitzero share one check: the field is omitted when
+		// it is empty (omitempty), zero (omitzero), or either (both tags).
+		var empty emptyFunc
+		switch {
+		case omitEmpty && omitZero:
+			isEmpty, isZero := emptyFuncOf(f.Type), zeroFuncOf(f.Type)
+			empty = func(p unsafe.Pointer) bool { return isEmpty(p) || isZero(p) }
+			flags |= fieldOmitEmpty
+		case omitZero:
+			empty = zeroFuncOf(f.Type)
+			flags |= fieldOmitEmpty
+		case omitEmpty:
+			empty = emptyFuncOf(f.Type)
+			flags |= fieldOmitEmpty
+		default:
+			empty = emptyFuncOf(f.Type)
+		}
+
 		fields = append(fields, structField{
 			codec:  c,
 			offset: offset + f.Offset,
-			empty:  emptyFuncOf(f.Type),
+			empty:  empty,
 			tag:    isTag,
 			flags:  flags,
 			name:   name,
@@ -1030,6 +1052,77 @@ func emptyFuncOf(t reflect.Type) emptyFunc {
 	return func(unsafe.Pointer) bool { return false }
 }
 
+// isZeroer is implemented by types that report their own zero value, which
+// the omitzero tag option consults.
+type isZeroer interface {
+	IsZero() bool
+}
+
+var isZeroerType = reflect.TypeOf((*isZeroer)(nil)).Elem()
+
+// zeroFuncOf returns the check behind the omitzero tag option, as in
+// encoding/json: a field is zero if its type's IsZero method reports so, or,
+// when the type has no such method, if it is the zero value of its type
+// (reflect.Value.IsZero). The method is used whether it has a value or a
+// pointer receiver; a nil pointer or interface counts as zero without
+// calling it.
+func zeroFuncOf(t reflect.Type) emptyFunc {
+	switch {
+	case t.Kind() == reflect.Interface && t.Implements(isZeroerType):
+		return func(p unsafe.Pointer) bool {
+			v := reflect.NewAt(t, p).Elem()
+			if v.IsNil() || (v.Elem().Kind() == reflect.Pointer && v.Elem().IsNil()) {
+				return true
+			}
+			z, _ := v.Interface().(isZeroer)
+			return z.IsZero()
+		}
+	case t.Kind() == reflect.Pointer && t.Implements(isZeroerType):
+		return func(p unsafe.Pointer) bool {
+			v := reflect.NewAt(t, p).Elem()
+			if v.IsNil() {
+				return true
+			}
+			z, _ := v.Interface().(isZeroer)
+			return z.IsZero()
+		}
+	case t.Implements(isZeroerType):
+		return func(p unsafe.Pointer) bool {
+			z, _ := reflect.NewAt(t, p).Elem().Interface().(isZeroer)
+			return z.IsZero()
+		}
+	case reflect.PointerTo(t).Implements(isZeroerType):
+		// Called on the field in place, which encoding/json reaches through
+		// an addressable copy; IsZero is not expected to mutate.
+		return func(p unsafe.Pointer) bool {
+			z, _ := reflect.NewAt(t, p).Interface().(isZeroer)
+			return z.IsZero()
+		}
+	}
+
+	switch t.Kind() {
+	case reflect.String:
+		return func(p unsafe.Pointer) bool { return len(*(*string)(p)) == 0 }
+	case reflect.Bool:
+		return func(p unsafe.Pointer) bool { return !*(*bool)(p) }
+	case reflect.Int, reflect.Uint:
+		return func(p unsafe.Pointer) bool { return *(*uint)(p) == 0 }
+	case reflect.Int64, reflect.Uint64:
+		return func(p unsafe.Pointer) bool { return *(*uint64)(p) == 0 }
+	case reflect.Pointer, reflect.Map, reflect.Chan, reflect.Func, reflect.UnsafePointer:
+		return func(p unsafe.Pointer) bool { return *(*unsafe.Pointer)(p) == nil }
+	case reflect.Slice:
+		// A nil slice is zero; an empty, non-nil one is not.
+		return func(p unsafe.Pointer) bool { return (*slice)(p).data == nil }
+	case reflect.Interface:
+		return func(p unsafe.Pointer) bool { return (*iface)(p).typ == nil }
+	}
+
+	// Floats (where -0 is not zero), structs, arrays and the remaining
+	// integer sizes: defer to reflect, whose definition encoding/json uses.
+	return func(p unsafe.Pointer) bool { return reflect.NewAt(t, p).Elem().IsZero() }
+}
+
 // iface mirrors the runtime layout of an interface value, so that a codec
 // given the address of an interface can test it for nil without reflect.
 type iface struct {
@@ -1084,8 +1177,9 @@ type structField struct {
 	// ptrOffset completes the path.
 	offset uintptr
 
-	// empty reports whether the value at the field's address is empty in
-	// the omitempty sense. It is consulted only when fieldOmitEmpty is set.
+	// empty reports whether the field should be omitted: whether the value at
+	// its address is empty (omitempty), zero (omitzero), or either (both). It
+	// is consulted only when fieldOmitEmpty is set.
 	empty emptyFunc
 
 	// tag reports that name came from a json struct tag rather than the Go
@@ -1143,9 +1237,9 @@ type structField struct {
 type fieldFlags uint8
 
 const (
-	// fieldOmitEmpty marks a field whose emptiness check, empty, decides
-	// whether it is written. It comes from the omitempty tag, and is also
-	// synthesized for a field promoted through more than one level of
+	// fieldOmitEmpty marks a field whose check, empty, decides whether it is
+	// written. It comes from the omitempty or omitzero tag options, and is
+	// also synthesized for a field promoted through more than one level of
 	// embedded struct pointers, whose inner pointer may be nil.
 	fieldOmitEmpty fieldFlags = 1 << iota
 

@@ -1,0 +1,180 @@
+package jsoncolor_test
+
+import (
+	"bytes"
+	stdjson "encoding/json"
+	"math"
+	"regexp"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/neilotoole/jsoncolor"
+)
+
+// zP reports zero through a value-receiver IsZero: it is zero when Scale is
+// nil, even if other fields are set. This is the shape from issue #88.
+type zP struct {
+	Scale *int64 `json:"scale,omitempty"`
+	Name  string `json:"name,omitempty"`
+}
+
+func (p zP) IsZero() bool { return p.Scale == nil }
+
+// zPtr reports zero through a pointer-receiver IsZero.
+type zPtr struct{ N int }
+
+func (p *zPtr) IsZero() bool { return p.N < 0 }
+
+// zIface is an interface type that includes IsZero.
+type zIface interface{ IsZero() bool }
+
+type zInner struct {
+	A int `json:"a,omitzero"`
+	B int `json:"b"`
+}
+
+type zOuter struct {
+	*zInner
+	C int `json:"c,omitzero"`
+}
+
+// omitZeroCases returns the values TestMarshal_OmitZeroMatchesStdlib encodes.
+func omitZeroCases() []struct {
+	name string
+	v    any
+} {
+	one := int64(1)
+	var nilZPtr *zPtr
+	return []struct {
+		name string
+		v    any
+	}{
+		// Issue #88: a nil pointer, and a non-nil pointer whose IsZero is true.
+		{"issue88/nil", struct {
+			TZ *zP `json:"omitzero_ptr,omitzero"`
+		}{}},
+		{"issue88/IsZero_true", struct {
+			TZ *zP `json:"omitzero_ptr,omitzero"`
+		}{TZ: &zP{Name: "x"}}},
+		{"issue88/IsZero_false", struct {
+			TZ *zP `json:"omitzero_ptr,omitzero"`
+		}{TZ: &zP{Scale: &one}}},
+		{"IsZero/value_receiver", struct {
+			P zP `json:"p,omitzero"`
+		}{P: zP{Name: "set but zero"}}},
+		{"IsZero/ptr_receiver_unaddressable_zero", struct {
+			P zPtr `json:"p,omitzero"`
+		}{P: zPtr{N: -1}}},
+		{"IsZero/ptr_receiver_unaddressable_nonzero", struct {
+			P zPtr `json:"p,omitzero"`
+		}{}},
+		{"IsZero/ptr_receiver_addressable", &struct {
+			P zPtr `json:"p,omitzero"`
+		}{P: zPtr{N: -1}}},
+		{"IsZero/interface_nil", struct {
+			I zIface `json:"i,omitzero"`
+		}{}},
+		{"IsZero/interface_nil_pointer", struct {
+			I zIface `json:"i,omitzero"`
+		}{I: nilZPtr}},
+		{"IsZero/interface_value", struct {
+			I zIface `json:"i,omitzero"`
+		}{I: zP{}}},
+		{"IsZero/time_zero", struct {
+			T time.Time `json:"t,omitzero"`
+		}{}},
+		{"IsZero/time_set", struct {
+			T time.Time `json:"t,omitzero"`
+		}{T: time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC)}},
+		{"kinds/zero", struct {
+			I   int             `json:"i,omitzero"`
+			I8  int8            `json:"i8,omitzero"`
+			U16 uint16          `json:"u16,omitzero"`
+			U64 uint64          `json:"u64,omitzero"`
+			F   float64         `json:"f,omitzero"`
+			F32 float32         `json:"f32,omitzero"`
+			S   string          `json:"s,omitzero"`
+			B   bool            `json:"b,omitzero"`
+			P   *int            `json:"p,omitzero"`
+			Sl  []int           `json:"sl,omitzero"`
+			M   map[string]int  `json:"m,omitzero"`
+			A   [2]int          `json:"a,omitzero"`
+			St  struct{ X int } `json:"st,omitzero"`
+			Any any             `json:"any,omitzero"`
+		}{}},
+		{"kinds/nonzero", struct {
+			NegZero  float64         `json:"negzero,omitzero"`
+			EmptySl  []int           `json:"emptysl,omitzero"`
+			EmptyMap map[string]int  `json:"emptymap,omitzero"`
+			A        [2]int          `json:"a,omitzero"`
+			St       struct{ X int } `json:"st,omitzero"`
+			AnyNil   any             `json:"anynil,omitzero"`
+		}{
+			NegZero:  math.Copysign(0, -1),
+			EmptySl:  []int{},
+			EmptyMap: map[string]int{},
+			A:        [2]int{0, 1},
+			St:       struct{ X int }{1},
+			AnyNil:   (*int)(nil),
+		}},
+		{"both/empty_not_zero", struct {
+			Sl []int `json:"sl,omitempty,omitzero"`
+		}{Sl: []int{}}},
+		{"both/zero_not_empty", struct {
+			St struct{ X int } `json:"st,omitzero,omitempty"`
+		}{}},
+		{"both/neither", struct {
+			Sl []int `json:"sl,omitempty,omitzero"`
+		}{Sl: []int{1}}},
+		{"string_option", struct {
+			N int `json:"n,omitzero,string"`
+			M int `json:"m,omitzero,string"`
+		}{M: 7}},
+		{"embedded_pointer/nil", zOuter{}},
+		{"embedded_pointer/zero_fields", zOuter{zInner: &zInner{}}},
+		{"embedded_pointer/set", zOuter{zInner: &zInner{A: 1, B: 2}, C: 3}},
+		{"untagged_name", struct {
+			Field int `json:",omitzero"`
+		}{}},
+	}
+}
+
+// ansiRE matches the ANSI color sequences the Encoder emits.
+var ansiRE = regexp.MustCompile("\x1b\\[[0-9;]*m")
+
+// TestMarshal_OmitZeroMatchesStdlib verifies that the omitzero tag option
+// behaves as in encoding/json: through Marshal, MarshalIndent, and a colored,
+// indented Encoder, which use separate struct encoders.
+func TestMarshal_OmitZeroMatchesStdlib(t *testing.T) {
+	for _, tc := range omitZeroCases() {
+		t.Run(tc.name, func(t *testing.T) {
+			want, err := stdjson.Marshal(tc.v)
+			require.NoError(t, err)
+			got, err := jsoncolor.Marshal(tc.v)
+			require.NoError(t, err)
+			require.Equal(t, string(want), string(got), "Marshal")
+
+			want, err = stdjson.MarshalIndent(tc.v, "", "  ")
+			require.NoError(t, err)
+			got, err = jsoncolor.MarshalIndent(tc.v, "", "  ")
+			require.NoError(t, err)
+			require.Equal(t, string(want), string(got), "MarshalIndent")
+
+			if tc.name == "string_option" {
+				// Colored output of a ",string" field escapes the color codes
+				// into the quoted value, on master too; that is a separate bug
+				// in the colored encoder, unrelated to omitzero.
+				return
+			}
+
+			var buf bytes.Buffer
+			enc := jsoncolor.NewEncoder(&buf)
+			enc.SetColors(jsoncolor.DefaultColors())
+			enc.SetIndent("", "  ")
+			require.NoError(t, enc.Encode(tc.v))
+			require.Equal(t, string(want)+"\n", ansiRE.ReplaceAllString(buf.String(), ""), "colored Encoder")
+		})
+	}
+}
