@@ -164,8 +164,9 @@ func TestMarshal_OmitZeroMatchesStdlib(t *testing.T) {
 
 			if tc.name == "string_option" {
 				// Colored output of a ",string" field escapes the color codes
-				// into the quoted value, on master too; that is a separate bug
-				// in the colored encoder, unrelated to omitzero.
+				// into the quoted value, a separate bug in the colored encoder
+				// that is unrelated to omitzero; see
+				// https://github.com/neilotoole/jsoncolor/issues/94.
 				return
 			}
 
