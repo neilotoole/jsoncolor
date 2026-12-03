@@ -1,3 +1,9 @@
+//go:build goexperiment.jsonv2
+
+// These tests compare jsoncolor with encoding/json as of Go 1.27, whose
+// behavior they pin; under GOEXPERIMENT=nojsonv2, encoding/json is the older
+// implementation, and they are not built.
+
 package jsoncolor_test
 
 import (
@@ -7,7 +13,6 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
-	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -310,13 +315,6 @@ func TestMarshal_MethodsMatchStdlib(t *testing.T) {
 			gotErr = gotEnc.Encode(tc.v)
 			requireSameResult(t, wantBuf.Bytes(), wantErr, gotBuf.Bytes(), gotErr)
 
-			if strings.HasPrefix(tc.name, "key/int_") || strings.HasPrefix(tc.name, "key/uint_") ||
-				tc.name == "string_option/ptr_receiver_unaddressable" {
-				// Colored integer keys, and a colored ",string" field encoded
-				// without a method, carry escaped color codes (#94).
-				return
-			}
-
 			// The colored, indented path (encodeMap rather than
 			// encodeMapFast), with the color codes stripped.
 			want, wantErr = stdjson.MarshalIndent(tc.v, "", "  ")
@@ -409,10 +407,8 @@ func TestMarshal_TextKeyErrorReported(t *testing.T) {
 
 // TestMarshal_NilInterfaceKey verifies that a nil key in a map whose key type
 // is an interface is reported as encoding/json reports it, an
-// *UnsupportedValueError, sorted or not, and is never written as a bare
-// null. encoding/json's message also gives the member's path and output
-// offset, which jsoncolor does not track (#90), so only the start of the
-// message is compared.
+// *UnsupportedValueError with the same message, sorted or not, and is never
+// written as a bare null.
 func TestMarshal_NilInterfaceKey(t *testing.T) {
 	m := map[encoding.TextAppender]int{nil: 1}
 	_, wantErr := stdjson.Marshal(m)
@@ -424,7 +420,7 @@ func TestMarshal_NilInterfaceKey(t *testing.T) {
 		enc.SetSortMapKeys(sorted)
 		err := enc.Encode(m)
 		require.IsType(t, wantErr, err, "sorted=%v", sorted)
-		require.True(t, strings.HasPrefix(wantErr.Error(), err.Error()), "%q is not a prefix of %q", err, wantErr)
+		require.Equal(t, wantErr.Error(), err.Error(), "sorted=%v", sorted)
 		require.Empty(t, buf.String())
 	}
 }

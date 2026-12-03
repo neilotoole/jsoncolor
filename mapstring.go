@@ -73,6 +73,9 @@ func encodeMapStringValues[V any](e encoder, b []byte, m map[string]V, pool *map
 		return encodeMapStringValuesFast(e, b, m, pool, encodeValue)
 	}
 
+	if derr := e.enter(b); derr != nil {
+		return b, derr
+	}
 	start := len(b)
 	var err error
 	s := pool.get()
@@ -140,6 +143,9 @@ func encodeMapStringValues[V any](e encoder, b []byte, m map[string]V, pool *map
 // The caller must have checked that m is non-nil and e.clrs is nil;
 // indentation is decided here once.
 func encodeMapStringValuesFast[V any](e encoder, b []byte, m map[string]V, pool *mapEntriesPool[V], encodeValue encodeFunc) ([]byte, error) {
+	if derr := e.enter(b); derr != nil {
+		return b, derr
+	}
 	ind := e.indentr.enabled()
 	start := len(b)
 	var err error

@@ -1,0 +1,373 @@
+package jsoncolor
+
+import (
+	"encoding"
+	"errors"
+	"math"
+	"reflect"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+)
+
+// This file writes map keys as encoding/json does as of Go 1.27, for every
+// key type except plain strings and integers, which constructMapCodec
+// handles directly. encoding/json marshals a key with its type's ordinary
+// encoder in the position of an object member name, where:
+//
+//   - MarshalJSONTo and MarshalJSON are never called;
+//   - AppendText and MarshalText are called, except for a string kind;
+//   - a pointer is followed, after which pointer-receiver methods apply;
+//   - an interface uses the value it holds;
+//   - numbers are written quoted; strings as they are;
+//   - anything else (bool, struct, array, nil) fails with an
+//     *UnsupportedValueError naming the map's JSON pointer and the output
+//     offset; complex, chan and func types fail with *UnsupportedTypeError.
+
+// keyNameError reports a map key that cannot be written as a member name.
+// It travels up the encoders, which record the JSON pointer of the map as
+// it goes (path, innermost token first), and Append turns it into the
+// *UnsupportedValueError that encoding/json returns.
+type keyNameError struct {
+	key  reflect.Value
+	out  []byte   // the output when the key failed, ending before the map's '{'
+	path []string // JSON pointer tokens, innermost first
+}
+
+func (e *keyNameError) Error() string {
+	return "jsontext: object member name must be a string"
+}
+
+// withPath records a JSON pointer token for err, if it is a keyNameError.
+// The encoders call it only on their error paths.
+func withPath(err error, token string) error {
+	if kne, ok := err.(*keyNameError); ok { //nolint:errorlint // internal type, never wrapped
+		kne.path = append(kne.path, token)
+	}
+	return err
+}
+
+// withIndex records an array index as a JSON pointer token for err.
+func withIndex(err error, i int) error {
+	if kne, ok := err.(*keyNameError); ok { //nolint:errorlint // internal type, never wrapped
+		kne.path = append(kne.path, strconv.Itoa(i))
+	}
+	return err
+}
+
+// keyNameErrorAt records, in err if it is a keyNameError, the output b
+// written before the map whose key failed. The bytes are copied: callers
+// truncate b as the error unwinds.
+func keyNameErrorAt(err error, b []byte) error {
+	if kne, ok := err.(*keyNameError); ok && kne.out == nil { //nolint:errorlint // internal type, never wrapped
+		kne.out = append(make([]byte, 0, len(b)+1), b...)
+	}
+	return err
+}
+
+// memberToken returns the JSON pointer token of the i-th member of a map
+// being encoded: its name, or for a string or integer key, its decimal or
+// string form.
+func memberToken(keys []reflect.Value, names []string, i int) string {
+	if names != nil {
+		return names[i]
+	}
+	k := keys[i]
+	switch k.Kind() {
+	case reflect.String:
+		return k.String()
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		return strconv.FormatInt(k.Int(), 10)
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+		return strconv.FormatUint(k.Uint(), 10)
+	}
+	return ""
+}
+
+// finishError converts a keyNameError or depthError reaching the outermost
+// Append into the error encoding/json returns. start is where that Append's output
+// began. encoding/json reports the offset in its compact output, just past
+// the map's '{', so color codes and indentation are not counted.
+func finishError(err error, start int, indentr *Indenter) error {
+	if de, ok := err.(*depthError); ok { //nolint:errorlint // internal type, never wrapped
+		if cerr := de.cycleError(); cerr != nil {
+			return cerr
+		}
+		offset := de.extra
+		if start <= len(de.out) {
+			offset += compactLen(de.out[start:], indentr)
+		}
+		se := newMaxDepthError(int64(offset))
+		if de.method != "" {
+			return marshalerError(de.v, se, de.method)
+		}
+		return se
+	}
+
+	kne, ok := err.(*keyNameError) //nolint:errorlint // internal type, never wrapped
+	if !ok {
+		return err
+	}
+
+	b := make([]byte, 0, 64)
+	b = append(b, kne.Error()...)
+	if len(kne.path) != 0 {
+		var ptr []byte
+		for i := len(kne.path) - 1; i >= 0; i-- {
+			ptr = appendPointerToken(append(ptr, '/'), kne.path[i])
+		}
+		b = strconv.AppendQuote(append(b, " within "...), truncatePointer(string(ptr), 100))
+	}
+	offset := 2 // the '{', and one past it
+	if start <= len(kne.out) {
+		offset += compactLen(kne.out[start:], indentr)
+	}
+	b = strconv.AppendInt(append(b, " after offset "...), int64(offset), 10)
+	return &UnsupportedValueError{Value: kne.key, Str: string(b)}
+}
+
+// constructKeyNameFunc returns the function that names keys of type t,
+// which is not a plain string or integer key. The common cases, a key type
+// with a text method and a pointer to one, have it resolved here, once.
+func constructKeyNameFunc(t reflect.Type) func(reflect.Value) (string, error) {
+	methods := t
+	if t.Kind() == reflect.Pointer && t.Elem().Kind() != reflect.String {
+		// The pointer is followed, and its target's methods called, value
+		// and pointer receivers alike: the pointer's own method set. A
+		// pointer to a string kind is written as the string.
+		methods = t.Elem()
+	}
+	var name func(reflect.Value) (string, error)
+	switch {
+	case methods.Kind() == reflect.Interface || methods.Kind() == reflect.Pointer || methods.Kind() == reflect.String:
+	case t.Implements(textAppenderType):
+		name = callAppendText
+	case t.Implements(textMarshalerType):
+		name = callMarshalText
+	}
+	if name != nil {
+		if t.Kind() != reflect.Pointer {
+			return name
+		}
+		// A nil pointer key whose type has a text method is named "".
+		return func(k reflect.Value) (string, error) {
+			if k.IsNil() {
+				return "", nil
+			}
+			return name(k)
+		}
+	}
+
+	// A nil pointer key whose type has a text method is named "", even a
+	// pointer to a string kind.
+	nillable := t.Kind() == reflect.Pointer && (t.Implements(textMarshalerType) || t.Implements(textAppenderType))
+	return func(k reflect.Value) (string, error) {
+		if nillable && k.IsNil() {
+			return "", nil
+		}
+		name, err := keyName(k, false)
+		if errors.Is(err, errNonStringName) {
+			return "", &keyNameError{key: k}
+		}
+		return name, err
+	}
+}
+
+// errNonStringName is keyName's report that a key cannot be a member name;
+// constructKeyNameFunc turns it into a keyNameError.
+var errNonStringName = errors.New("non-string member name")
+
+// keyName names the key v. addr reports that v is addressable in the
+// sense encoding/json uses: reached through a pointer, so pointer-receiver
+// methods apply. Map keys themselves, and values held by interfaces, are
+// not.
+func keyName(v reflect.Value, addr bool) (string, error) {
+	t := v.Type()
+	switch t.Kind() {
+	case reflect.Interface:
+		if v.IsNil() {
+			return "", errNonStringName
+		}
+		d := v.Elem()
+		if d.Kind() == reflect.Pointer && d.IsNil() {
+			// A key of exactly a text interface holding a nil pointer calls
+			// the interface's method on it, as encoding/json does.
+			switch t {
+			case textAppenderType:
+				return callAppendText(v)
+			case textMarshalerType:
+				return callMarshalText(v)
+			}
+			return "", errNonStringName
+		}
+		if t.NumMethod() == 0 && d.Kind() == reflect.Float64 && d.Type() == float64Type {
+			// encoding/json writes a float64 held by an any unquoted, which
+			// is not a member name; Inf and NaN still fail as unsupported.
+			if f := d.Float(); !math.IsInf(f, 0) && !math.IsNaN(f) {
+				return "", errNonStringName
+			}
+		}
+		return keyName(d, false)
+
+	case reflect.Pointer:
+		if v.IsNil() {
+			return "", errNonStringName
+		}
+		return keyName(v.Elem(), true)
+	}
+
+	if t.Kind() != reflect.String {
+		switch {
+		case t.Implements(textAppenderType):
+			return callAppendText(v)
+		case addr && reflect.PointerTo(t).Implements(textAppenderType):
+			return callAppendText(v.Addr())
+		case t.Implements(textMarshalerType):
+			return callMarshalText(v)
+		case addr && reflect.PointerTo(t).Implements(textMarshalerType):
+			return callMarshalText(v.Addr())
+		}
+	}
+
+	switch t.Kind() {
+	case reflect.String:
+		return v.String(), nil
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		return strconv.FormatInt(v.Int(), 10), nil
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+		return strconv.FormatUint(v.Uint(), 10), nil
+	case reflect.Float32, reflect.Float64:
+		b, err := encoder{}.encodeFloat(nil, v.Float(), t.Bits())
+		return string(b), err
+	case reflect.Complex64, reflect.Complex128, reflect.Chan, reflect.Func, reflect.UnsafePointer:
+		return "", &UnsupportedTypeError{Type: t}
+	}
+	return "", errNonStringName // bool, struct, array
+}
+
+// callAppendText names a key through its AppendText method.
+func callAppendText(v reflect.Value) (string, error) {
+	ta, _ := v.Interface().(encoding.TextAppender)
+	b, err := ta.AppendText(nil)
+	if err != nil {
+		return "", marshalerError(v, err, "AppendText")
+	}
+	return string(b), nil
+}
+
+// callMarshalText names a key through its MarshalText method.
+func callMarshalText(v reflect.Value) (string, error) {
+	tm, _ := v.Interface().(encoding.TextMarshaler)
+	b, err := tm.MarshalText()
+	if err != nil {
+		return "", marshalerError(v, err, "MarshalText")
+	}
+	return string(b), nil
+}
+
+// appendPointerToken appends a JSON pointer token, escaping '~' and '/' as
+// RFC 6901 requires and replacing invalid UTF-8, as encoding/json does.
+func appendPointerToken(b []byte, tok string) []byte {
+	for _, r := range tok {
+		switch r {
+		case '~':
+			b = append(b, "~0"...)
+		case '/':
+			b = append(b, "~1"...)
+		default:
+			b = utf8.AppendRune(b, r)
+		}
+	}
+	return b
+}
+
+// truncatePointer shortens a JSON pointer to about n bytes for an error
+// message, keeping whole tokens at each end, as encoding/json does.
+func truncatePointer(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	i := n / 2
+	j := len(s) - n/2
+	if k := strings.LastIndexByte(s[:i], '/'); k > 0 {
+		i = k
+	}
+	if k := strings.IndexByte(s[j:], '/'); k >= 0 {
+		j += k + len("/")
+	}
+	for i > 0 {
+		if r, rn := utf8.DecodeLastRuneInString(s[:i]); r != utf8.RuneError || rn != 1 {
+			break
+		}
+		i--
+	}
+	for j < len(s) {
+		if r, rn := utf8.DecodeRuneInString(s[j:]); r != utf8.RuneError || rn != 1 {
+			break
+		}
+		j++
+	}
+	var middle string
+	switch strings.Count(s[i:j], "/") {
+	case 0:
+		middle = "…"
+	case 1:
+		middle = "…/…"
+	default:
+		middle = "…/…/…"
+	}
+	if strings.HasPrefix(s[i:j], "/") && middle != "…" {
+		middle = strings.TrimPrefix(middle, "…")
+	}
+	if strings.HasSuffix(s[i:j], "/") && middle != "…" {
+		middle = strings.TrimSuffix(middle, "…")
+	}
+	return s[:i] + middle + s[j:]
+}
+
+// compactLen returns the length b would have in compact, uncolored JSON:
+// without color codes and whitespace between tokens, and, when indentr is
+// enabled, without the prefixes and indents it adds after each newline.
+// Strings are counted as written.
+func compactLen(b []byte, indentr *Indenter) int {
+	indented := indentr.enabled()
+	n := 0
+	for i := 0; i < len(b); {
+		c := b[i]
+		switch {
+		case c == '"':
+			// A string, through its closing quote.
+			j := i + 1
+			for j < len(b) && b[j] != '"' {
+				if b[j] == '\\' {
+					j++
+				}
+				j++
+			}
+			j = min(j+1, len(b))
+			n += j - i
+			i = j
+		case c == 0x1b:
+			// A color code: ESC '[' ... 'm'.
+			j := i + 1
+			for j < len(b) && b[j] != 'm' {
+				j++
+			}
+			i = min(j+1, len(b))
+		case indented && c == '\n':
+			i++
+			if hasPrefix(b[i:], indentr.prefix) {
+				i += len(indentr.prefix)
+			}
+			for indentr.indent != "" && hasPrefix(b[i:], indentr.indent) {
+				i += len(indentr.indent)
+			}
+		case c == ' ' || c == '\t' || c == '\r' || c == '\n':
+			i++
+		default:
+			n++
+			i++
+		}
+	}
+	return n
+}

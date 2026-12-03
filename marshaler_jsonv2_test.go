@@ -83,6 +83,30 @@ func (u *uFromInt) UnmarshalJSONFrom(d *jsontext.Decoder) error {
 // TestMarshal_MarshalJSONToMatchesStdlib verifies MarshalJSONTo handling
 // against encoding/json, via Marshal and via an Encoder without HTML
 // escaping.
+// mToObj writes an object holding an array, so that its output is indented.
+type mToObj struct{}
+
+func (mToObj) MarshalJSONTo(e *jsontext.Encoder) error {
+	return e.WriteValue(jsontext.Value(`{"a":[1,"<b>"],"c":{}}`))
+}
+
+// mToDeep writes n nested arrays.
+type mToDeep int
+
+func (d mToDeep) MarshalJSONTo(e *jsontext.Encoder) error {
+	for i := 0; i < int(d); i++ {
+		if err := e.WriteToken(jsontext.BeginArray); err != nil {
+			return err
+		}
+	}
+	for i := 0; i < int(d); i++ {
+		if err := e.WriteToken(jsontext.EndArray); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func TestMarshal_MarshalJSONToMatchesStdlib(t *testing.T) {
 	cases := []struct {
 		name string
@@ -102,6 +126,8 @@ func TestMarshal_MarshalJSONToMatchesStdlib(t *testing.T) {
 		{"options_in_struct", struct{ A, B mToOpts }{}},
 		{"interface_field/nil_pointer_calls_method", struct{ A jsonv2.MarshalerTo }{(*mToNil)(nil)}},
 		{"interface_field/non_nil", struct{ A jsonv2.MarshalerTo }{&mToNil{}}},
+		{"object", mToObj{}},
+		{"object_in_struct", struct{ A, B mToObj }{}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -121,7 +147,35 @@ func TestMarshal_MarshalJSONToMatchesStdlib(t *testing.T) {
 			want, wantErr = stdjson.MarshalIndent(tc.v, "", "  ")
 			got, gotErr = jsoncolor.MarshalIndent(tc.v, "", "  ")
 			requireSameResult(t, want, wantErr, got, gotErr)
+
+			// A prefix and indent that are not whitespace: the method's
+			// output must be indented once, by jsoncolor, not also by the
+			// encoder that runs the method.
+			want, wantErr = stdjson.MarshalIndent(tc.v, ">>", "--")
+			got, gotErr = jsoncolor.MarshalIndent(tc.v, ">>", "--")
+			requireSameResult(t, want, wantErr, got, gotErr)
+
+			wantBuf.Reset()
+			gotBuf.Reset()
+			wantEnc = stdjson.NewEncoder(&wantBuf)
+			wantEnc.SetIndent(">>", "--")
+			gotEnc = jsoncolor.NewEncoder(&gotBuf)
+			gotEnc.SetIndent(">>", "--")
+			wantErr = wantEnc.Encode(tc.v)
+			gotErr = gotEnc.Encode(tc.v)
+			requireSameResult(t, wantBuf.Bytes(), wantErr, gotBuf.Bytes(), gotErr)
 		})
+	}
+}
+
+// TestMarshal_MarshalJSONToDepthMatchesStdlib verifies that MarshalJSONTo
+// output that, with the containers around it, nests more than 10000 deep
+// fails as it does in encoding/json.
+func TestMarshal_MarshalJSONToDepthMatchesStdlib(t *testing.T) {
+	for _, v := range []any{mToDeep(10000), mToDeep(10001), []mToDeep{10000}, map[string]any{"a": []mToDeep{9999}}} {
+		want, wantErr := stdjson.Marshal(v)
+		got, gotErr := jsoncolor.Marshal(v)
+		requireSameDepthResult(t, want, wantErr, got, gotErr)
 	}
 }
 

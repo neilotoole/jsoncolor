@@ -194,6 +194,7 @@ func constructCodec(t reflect.Type, seen structTypeCache, canAddr bool) (c codec
 
 	case reflect.Map:
 		c = constructMapCodec(t, seen)
+		c.encode = constructMapCycleEncodeFunc(t, c.encode)
 
 	case reflect.Struct:
 		c = constructStructCodec(t, seen, canAddr)
@@ -221,19 +222,38 @@ func constructCodec(t reflect.Type, seen structTypeCache, canAddr bool) (c codec
 	return c
 }
 
-func constructStringCodec(t reflect.Type, seen structTypeCache, canAddr bool) codec {
-	c := constructCodec(t, seen, canAddr)
+// constructIntKeyCodec returns the codec of a map key of integer kind t
+// without text methods: its decimal form, quoted, colored as a key.
+func constructIntKeyCodec(t reflect.Type, seen structTypeCache) codec {
+	c := constructCodec(t, seen, false)
 	return codec{
-		encode: constructStringEncodeFunc(c.encode),
+		encode: constructStringEncodeFunc(c.encode, keyColor, false),
 		decode: constructStringDecodeFunc(c.decode),
 	}
 }
 
-func constructStringEncodeFunc(encode encodeFunc) encodeFunc {
+// constructStringEncodeFunc returns an encoder that writes the encoding of
+// encode as a JSON string colored by color (see encodeToString). When
+// nilPtr is set, the value is a pointer, and a nil pointer is written as
+// null, not quoted, as encoding/json does for the "string" option.
+func constructStringEncodeFunc(encode encodeFunc, color func(*Colors) []byte, nilPtr bool) encodeFunc {
+	if nilPtr {
+		return func(e encoder, b []byte, p unsafe.Pointer) ([]byte, error) {
+			if *(*unsafe.Pointer)(p) == nil {
+				return e.clrs.appendNull(b), nil
+			}
+			return e.encodeToString(b, p, encode, color)
+		}
+	}
 	return func(e encoder, b []byte, p unsafe.Pointer) ([]byte, error) {
-		return e.encodeToString(b, p, encode)
+		return e.encodeToString(b, p, encode, color)
 	}
 }
+
+func keyColor(c *Colors) []byte    { return c.Key }
+func numberColor(c *Colors) []byte { return c.Number }
+func boolColor(c *Colors) []byte   { return c.Bool }
+func stringColor(c *Colors) []byte { return c.String }
 
 func constructStringDecodeFunc(decode decodeFunc) decodeFunc {
 	return func(d decoder, b []byte, p unsafe.Pointer) ([]byte, error) {
@@ -370,12 +390,13 @@ func constructMapCodec(t reflect.Type, seen structTypeCache) codec {
 		encode = constructMapStringStringSliceEncodeFunc(vc.encode)
 	}
 
-	// Map keys are encoded as encoding/json does as of Go 1.27. Keys are never
-	// addressable, so only value-receiver methods apply, and MarshalJSONTo
-	// and MarshalJSON are never used for a key. A key of string kind is
-	// written as its string, even when its type has text methods; any other
-	// key uses AppendText, then MarshalText (a nil pointer key is written as
-	// ""), then the decimal form of an integer.
+	// Map keys are encoded as encoding/json does as of Go 1.27 (see
+	// keyname.go). Keys are never addressable, so only value-receiver
+	// methods apply, and MarshalJSONTo and MarshalJSON are never used for a
+	// key. A key of string kind is written as its string, even when its type
+	// has text methods, and one of integer kind without a text method as its
+	// decimal form; both are handled here directly. Every other key is named
+	// by keyName, once per key, for sorting and for writing.
 	//
 	// Members are sorted by name. Keys of a plain string type sort by their
 	// raw string. Every other key, including a string-kind key whose type has
@@ -394,17 +415,10 @@ func constructMapCodec(t reflect.Type, seen structTypeCache) codec {
 			}
 		}
 
-	case k.Implements(textAppenderType) || k.Implements(textMarshalerType):
-		// The key's name is computed once, from its reflect.Value, and
-		// used both to sort and to write it. Going through the value also
-		// covers pointer and pointer-shaped keys, whose reflect.Value holds
-		// the key itself rather than its address.
-		keyName = textKeyName
-
-	case isIntKind(kind), isUintKind(kind):
+	case (isIntKind(kind) || isUintKind(kind)) && !k.Implements(textAppenderType) && !k.Implements(textMarshalerType):
 		// The decimal form only: MarshalJSON is never used for a key, so
 		// the key is encoded as its kind's plain type.
-		kc.encode = constructStringCodec(basicTypeOf(kind), seen, false).encode
+		kc.encode = constructIntKeyCodec(basicTypeOf(kind), seen).encode
 		if isIntKind(kind) {
 			sortKeys = func(keys []reflect.Value) {
 				sort.Slice(keys, func(i, j int) bool { return intStringsAreSorted(keys[i].Int(), keys[j].Int()) })
@@ -414,31 +428,36 @@ func constructMapCodec(t reflect.Type, seen structTypeCache) codec {
 				sort.Slice(keys, func(i, j int) bool { return uintStringsAreSorted(keys[i].Uint(), keys[j].Uint()) })
 			}
 		}
+
+	default:
+		// Named from the key's reflect.Value, which also covers pointer and
+		// pointer-shaped keys, whose reflect.Value holds the key itself
+		// rather than its address. A key that cannot be named fails when
+		// the map has members; an empty map is "{}" whatever its key type.
+		keyName = constructKeyNameFunc(k)
 	}
 
 	// A key is decoded through UnmarshalText when its type has one, even a
-	// string-kind key; MarshalText alone does not make a key decodable.
-	// Full key-decoding parity with Go 1.27 is tracked in
+	// string-kind key, or when it is a pointer to such a type, which is
+	// allocated; MarshalText alone does not make a key decodable. An integer
+	// key is decoded from its decimal form, without its type's
+	// UnmarshalJSON, which encoding/json never uses for keys. Full
+	// key-decoding parity with Go 1.27 is tracked in
 	// https://github.com/neilotoole/jsoncolor/issues/90.
 	switch kind := k.Kind(); {
 	case reflect.PointerTo(k).Implements(textUnmarshalerType):
 		kc.decode = constructTextUnmarshalerDecodeFunc(k, true)
+	case kind == reflect.Pointer && k.Implements(textUnmarshalerType):
+		kc.decode = constructPointerDecodeFunc(k.Elem(), constructTextUnmarshalerDecodeFunc(k.Elem(), true))
 	case kind == reflect.String:
 		kc.decode = decoder.decodeString
 	case isIntKind(kind), isUintKind(kind):
-		kc.decode = constructStringCodec(k, seen, false).decode
+		kc.decode = constructIntKeyCodec(basicTypeOf(kind), seen).decode
 	}
 
-	// A key type may be encodable but not decodable, or the reverse; the map
-	// then reports an unsupported type only for the direction it lacks.
-	canEncode := kc.encode != nil || keyName != nil
-	if !canEncode && kc.decode == nil {
-		return constructUnsupportedTypeCodec(t)
-	}
+	// Every key type can be encoded (a key that cannot be named fails when
+	// written); a key type that cannot be decoded makes decoding fail.
 	unsupported := constructUnsupportedTypeCodec(t)
-	if !canEncode {
-		encode = unsupported.encode
-	}
 
 	if inlined(v) {
 		vc.encode = constructInlineValueEncodeFunc(vc.encode)
@@ -494,10 +513,9 @@ func constructStructCodec(t reflect.Type, seen structTypeCache, canAddr bool) co
 }
 
 // structTypeKey identifies a structType within one codec construction.
-// Which marshaling methods a field uses, and how its IsZero method is
-// called, depend on whether the struct is addressable, so a type reached
-// both addressably (behind a pointer, in a slice) and not (by value, in a
-// map) gets a structType for each.
+// Which marshaling methods a field uses depends on whether the struct is
+// addressable, so a type reached both addressably (behind a pointer, in a
+// slice) and not (by value, in a map) gets a structType for each.
 type structTypeKey struct {
 	typ     reflect.Type
 	canAddr bool
@@ -828,9 +846,13 @@ func stringify(f *reflect.StructField, c codec, wrapEncode, wrapDecode bool) cod
 	// floating point, integer, or boolean types. This extra level of
 	// encoding is sometimes used when communicating with JavaScript
 	// programs:
+	//
+	// The quoted value is colored as its value would be: Number for
+	// integers and floats, Bool, String. A nil pointer is null.
 	typ := f.Type
+	ptr := typ.Kind() == reflect.Pointer
 
-	if typ.Kind() == reflect.Pointer {
+	if ptr {
 		typ = typ.Elem()
 	}
 
@@ -847,7 +869,7 @@ func stringify(f *reflect.StructField, c codec, wrapEncode, wrapDecode bool) cod
 		reflect.Uint32,
 		reflect.Uint64:
 		if wrapEncode {
-			c.encode = constructStringEncodeFunc(c.encode)
+			c.encode = constructStringEncodeFunc(c.encode, numberColor, ptr)
 		}
 		if wrapDecode {
 			c.decode = constructStringToIntDecodeFunc(typ, c.decode)
@@ -857,7 +879,14 @@ func stringify(f *reflect.StructField, c codec, wrapEncode, wrapDecode bool) cod
 		reflect.Float64,
 		reflect.String:
 		if wrapEncode {
-			c.encode = constructStringEncodeFunc(c.encode)
+			color := numberColor
+			switch typ.Kind() { //nolint:exhaustive // the kinds of this case
+			case reflect.Bool:
+				color = boolColor
+			case reflect.String:
+				color = stringColor
+			}
+			c.encode = constructStringEncodeFunc(c.encode, color, ptr)
 		}
 		if wrapDecode {
 			c.decode = constructStringDecodeFunc(c.decode)
@@ -878,7 +907,7 @@ func constructPointerCodec(t reflect.Type, seen structTypeCache) codec {
 	e := t.Elem()
 	c := constructCodec(e, seen, true)
 	return codec{
-		encode: constructPointerEncodeFunc(e, c.encode),
+		encode: constructPointerEncodeFunc(t, c.encode),
 		decode: constructPointerDecodeFunc(e, c.decode),
 	}
 }
@@ -1050,47 +1079,6 @@ func implementsAny(t reflect.Type, ifaces ...reflect.Type) bool {
 		}
 	}
 	return false
-}
-
-// textKeyName returns the member name of a map key written through its
-// AppendText or MarshalText method, chosen by the key's dynamic type. A nil
-// pointer key is named "", as in encoding/json, without calling the method.
-// A nil interface key has no name, and one holding a value of string kind
-// is named by that string: text methods are not used for string-kind keys.
-func textKeyName(k reflect.Value) (string, error) {
-	if k.Kind() == reflect.Interface {
-		if k.IsNil() {
-			// encoding/json also reports the member's JSON pointer path and
-			// output offset, which jsoncolor does not track (#90).
-			return "", &UnsupportedValueError{Value: k, Str: "jsontext: object member name must be a string"}
-		}
-		k = k.Elem()
-		if k.Kind() == reflect.String {
-			return k.String(), nil
-		}
-	}
-	if k.Kind() == reflect.Pointer && k.IsNil() {
-		return "", nil
-	}
-
-	switch m := k.Interface().(type) {
-	case encoding.TextAppender:
-		b, err := m.AppendText(nil)
-		if err != nil {
-			return "", marshalerError(k, err, "AppendText")
-		}
-		return string(b), nil
-	case encoding.TextMarshaler:
-		b, err := m.MarshalText()
-		if err != nil {
-			return "", marshalerError(k, err, "MarshalText")
-		}
-		return string(b), nil
-	}
-	// Unreachable: constructMapCodec chooses textKeyName only for key types
-	// with one of the methods, and an interface key's dynamic type has the
-	// interface's methods.
-	return "", &UnsupportedTypeError{Type: k.Type()}
 }
 
 // basicTypeOf returns the predeclared type of an integer kind, so that a
