@@ -17,10 +17,10 @@ jobs:
     strategy:
       matrix:
         os: [macos-latest, ubuntu-latest, windows-latest]
-        # go1.25 is the minimum version specified in go.mod. The newer
-        # version verifies the package still compiles and passes tests
-        # on recent toolchains.
-        go-version: ['1.25', '1.26']
+        # go1.26 is the minimum version specified in go.mod. go1.27 is not
+        # yet in the matrix: its json/v2-backed encoding/json changes error
+        # precedence that the stdlib parity tests compare against.
+        go-version: ['1.26']
 
     runs-on: ${{ matrix.os }}
 
