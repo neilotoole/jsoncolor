@@ -621,7 +621,7 @@ func promoteThroughPointer(embfield embeddedField, subfield structField) structF
 // building block promoteThroughPointer uses for inner embedded pointers.
 func pointerIsNil(p unsafe.Pointer) bool { return *(*unsafe.Pointer)(p) == nil }
 
-func appendStructFields(fields []structField, t reflect.Type, offset uintptr, seen map[reflect.Type]*structType, canAddr bool) []structField {
+func appendStructFields(fields []structField, t reflect.Type, offset uintptr, seen map[reflect.Type]*structType, canAddr bool) []structField { //nolint:gocognit // mirrors encoding/json's field-resolution rules
 	names := make(map[string]struct{})
 	embedded := make([]embeddedField, 0, 10)
 

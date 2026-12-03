@@ -983,12 +983,14 @@ func TestMarshal(t *testing.T) {
 var badUTF8 = []struct {
 	in, out string
 }{
-	{"hello\xffworld", `"hello\ufffdworld"`},
+	// As of Go 1.27, encoding/json writes U+FFFD as the raw rune rather
+	// than the \ufffd escape; these mirror the stdlib's v2_decode_test.go.
+	{"hello\xffworld", "\"hello\ufffdworld\""},
 	{"", `""`},
-	{"\xff", `"\ufffd"`},
-	{"\xff\xff", `"\ufffd\ufffd"`},
-	{"a\xffb", `"a\ufffdb"`},
-	{"\xe6\x97\xa5\xe6\x9c\xac\xff\xaa\x9e", `"日本\ufffd\ufffd\ufffd"`},
+	{"\xff", "\"\ufffd\""},
+	{"\xff\xff", "\"\ufffd\ufffd\""},
+	{"a\xffb", "\"a\ufffdb\""},
+	{"\xe6\x97\xa5\xe6\x9c\xac\xff\xaa\x9e", "\"日本\ufffd\ufffd\ufffd\""},
 }
 
 func TestMarshalBadUTF8(t *testing.T) {
