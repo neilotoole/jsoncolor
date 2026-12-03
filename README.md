@@ -314,7 +314,9 @@ the codebases have diverged significantly by now.
 #### Fixed
 
 - `omitempty` no longer omits an interface field holding a typed nil pointer or map, such as `any((*int)(nil))`; it is written as `null`, as in `encoding/json`. Only a nil interface is empty. (A typed nil func or chan is no longer omitted either, and so returns `*UnsupportedTypeError`, as `encoding/json` does.)
-- An unexported embedded field given a JSON name (`` inner `json:"x"` ``) is no longer written when its type is not a struct or pointer to one, or when it is tagged `omitzero` and its type has an `IsZero` method; `encoding/json` in Go 1.27 drops these fields, since it cannot call methods on an unexported field.
+- An unexported embedded field given a JSON name (`` inner `json:"x"` ``) is no longer written or decoded when its type is not a struct or pointer to one, when its type (or a pointer to it) has any marshaling or unmarshaling method (`MarshalJSON`, `MarshalText`, `AppendText`, `UnmarshalJSON`, `UnmarshalText`, or json/v2's `MarshalJSONTo` and `UnmarshalJSONFrom`), or when it is tagged `omitzero` and has `IsZero`. `encoding/json` in Go 1.27 drops these fields, since it cannot call methods on an unexported field.
+- A field promoted through an embedded struct pointer (`struct{ *Inner }`) is addressable even when the outer struct is passed by value, so its pointer-receiver methods (`MarshalJSON`, `MarshalText`, `IsZero`) now apply, as in `encoding/json`.
+- The pointer-receiver methods of a struct type's fields no longer depend on where else the type appears. A struct type reached both by value and addressably (say, as a field and in a slice) used one set of field encoders for both, whichever was built first, so a pointer-receiver `MarshalJSON` could apply where it should not, or not apply where it should.
 
 ### [v0.10.1](https://github.com/neilotoole/jsoncolor/releases/tag/v0.10.1)
 

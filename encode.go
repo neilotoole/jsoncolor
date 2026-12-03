@@ -578,6 +578,12 @@ func (e encoder) encodeMap(b []byte, p unsafe.Pointer, t reflect.Type, encodeKey
 		sortKeys(keys)
 	}
 
+	// Each value is read through reflect's MapIndex, which copies it out
+	// of the map into fresh memory: writable, so no struct in it needs to
+	// copy itself again.
+	ev := e
+	ev.flags |= writableCopy
+
 	start := len(b)
 	var err error
 	b = e.clrs.appendPunc(b, '{')
@@ -603,7 +609,7 @@ func (e encoder) encodeMap(b []byte, p unsafe.Pointer, t reflect.Type, encodeKey
 			b = e.clrs.appendPunc(b, ':')
 			b = e.indentr.appendByte(b, ' ')
 
-			if b, err = encodeValue(e, b, (*iface)(unsafe.Pointer(&v)).ptr); err != nil {
+			if b, err = encodeValue(ev, b, (*iface)(unsafe.Pointer(&v)).ptr); err != nil {
 				return b[:start], err
 			}
 		}
@@ -628,6 +634,12 @@ func (e encoder) encodeMapFast(b []byte, p unsafe.Pointer, t reflect.Type, encod
 	if sortKeys != nil && (e.flags&SortMapKeys) != 0 {
 		sortKeys(keys)
 	}
+
+	// Each value is read through reflect's MapIndex, which copies it out
+	// of the map into fresh memory: writable, so no struct in it needs to
+	// copy itself again.
+	ev := e
+	ev.flags |= writableCopy
 
 	ind := e.indentr.enabled()
 	start := len(b)
@@ -657,7 +669,7 @@ func (e encoder) encodeMapFast(b []byte, p unsafe.Pointer, t reflect.Type, encod
 		if ind {
 			b = append(b, ' ')
 		}
-		if b, err = encodeValue(e, b, (*iface)(unsafe.Pointer(&v)).ptr); err != nil {
+		if b, err = encodeValue(ev, b, (*iface)(unsafe.Pointer(&v)).ptr); err != nil {
 			return b[:start], err
 		}
 	}

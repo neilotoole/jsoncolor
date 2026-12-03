@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -90,6 +91,11 @@ func constructCachedCodec(t reflect.Type, cache map[unsafe.Pointer]codec) codec 
 
 	if inlined(t) {
 		c.encode = constructInlineValueEncodeFunc(c.encode)
+	} else if t.Kind() != reflect.Pointer && containsZeroOnCopy(t, map[reflect.Type]bool{}) {
+		// As encoding/json does, copy a value that holds, by value, a
+		// pointer-receiver IsZero field once, rather than once per
+		// struct inside it (for example, per element of an array).
+		c.encode = constructWritableCopyEncodeFunc(t, c.encode)
 	}
 
 	cacheStore(t, c, cache)
@@ -534,11 +540,13 @@ func constructStructEncodeFunc(st *structType) encodeFunc {
 	return func(e encoder, b []byte, p unsafe.Pointer) ([]byte, error) {
 		// encodeCopy is read here, not when the closure is built: a struct
 		// type that refers to itself gets its encoder before its fields,
-		// and so encodeCopy, are known.
-		if st.encodeCopy {
+		// and so encodeCopy, are known. A struct already inside a writable
+		// copy (a copied root or struct, or a map value) is not copied again.
+		if st.encodeCopy && e.flags&writableCopy == 0 {
 			c := reflect.New(st.typ)
 			c.Elem().Set(reflect.NewAt(st.typ, p).Elem())
 			p = c.UnsafePointer()
+			e.flags |= writableCopy
 		}
 		return e.encodeStruct(b, p, st)
 	}
@@ -700,14 +708,18 @@ func appendStructFields(fields []structField, t reflect.Type, offset uintptr, se
 
 		if unexported && isTag {
 			// An unexported embedded field given a JSON name is a regular
-			// field, which encoding/json drops unless it is a struct, or a
-			// pointer to one, whose IsZero it need not call for omitzero:
-			// methods of an unexported field cannot be called.
+			// field, which encoding/json drops, in both directions, unless it
+			// is a struct, or a pointer to one, that it never needs to call a
+			// method on: methods of an unexported field cannot be called. So
+			// it is dropped when its type has a marshaling or unmarshaling
+			// method, or IsZero under omitzero.
 			tf := f.Type
 			if tf.Kind() == reflect.Pointer && tf.Name() == "" {
 				tf = tf.Elem()
 			}
-			if tf.Kind() != reflect.Struct || (omitZero && implementsEither(tf, isZeroerType)) {
+			if tf.Kind() != reflect.Struct ||
+				implementsAny(tf, allMethodTypes()...) ||
+				(omitZero && implementsAny(tf, isZeroerType)) {
 				continue
 			}
 		}
@@ -1106,13 +1118,57 @@ var isZeroerType = reflect.TypeOf((*isZeroer)(nil)).Elem()
 func omitFuncOf(t reflect.Type, omitEmpty, omitZero bool) emptyFunc {
 	switch {
 	case omitEmpty && omitZero:
+		// IsZero runs first, as in encoding/json, so a method that writes
+		// to its receiver runs even when the value is empty.
 		isEmpty, isZero := emptyFuncOf(t), zeroFuncOf(t)
-		return func(p unsafe.Pointer) bool { return isEmpty(p) || isZero(p) }
+		return func(p unsafe.Pointer) bool { return isZero(p) || isEmpty(p) }
 	case omitZero:
 		return zeroFuncOf(t)
 	default:
 		return emptyFuncOf(t)
 	}
+}
+
+// constructWritableCopyEncodeFunc returns encode applied to a writable copy
+// of the value, marked as such (writableCopy).
+func constructWritableCopyEncodeFunc(t reflect.Type, encode encodeFunc) encodeFunc {
+	return func(e encoder, b []byte, p unsafe.Pointer) ([]byte, error) {
+		c := reflect.New(t)
+		c.Elem().Set(reflect.NewAt(t, p).Elem())
+		e.flags |= writableCopy
+		return encode(e, b, c.UnsafePointer())
+	}
+}
+
+// containsZeroOnCopy reports whether a value of type t holds, by value (in
+// its fields and array elements, not behind pointers, slices, maps or
+// interfaces), a field tagged omitzero whose type has IsZero only through a
+// pointer receiver. It may over-report, which costs only a copy.
+func containsZeroOnCopy(t reflect.Type, seen map[reflect.Type]bool) bool {
+	if seen[t] {
+		return false
+	}
+	seen[t] = true
+
+	switch t.Kind() {
+	case reflect.Array:
+		return containsZeroOnCopy(t.Elem(), seen)
+	case reflect.Struct:
+		for i := range t.NumField() {
+			f := t.Field(i)
+			parts := strings.Split(f.Tag.Get("json"), ",")
+			if parts[0] == "-" && len(parts) == 1 {
+				continue
+			}
+			if slices.Contains(parts[1:], "omitzero") && hasPointerIsZero(f.Type) {
+				return true
+			}
+			if containsZeroOnCopy(f.Type, seen) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // hasPointerIsZero reports whether t has IsZero only through a pointer
@@ -1126,9 +1182,26 @@ func hasPointerIsZero(t reflect.Type) bool {
 	return !t.Implements(isZeroerType) && reflect.PointerTo(t).Implements(isZeroerType)
 }
 
-// implementsEither reports whether t or *t implements iface.
-func implementsEither(t, iface reflect.Type) bool {
-	return t.Implements(iface) || reflect.PointerTo(t).Implements(iface)
+// implementsAny reports whether t or *t implements any of ifaces. A nil
+// entry, an interface absent from this build, is skipped.
+func implementsAny(t reflect.Type, ifaces ...reflect.Type) bool {
+	p := reflect.PointerTo(t)
+	for _, iface := range ifaces {
+		if iface != nil && (t.Implements(iface) || p.Implements(iface)) {
+			return true
+		}
+	}
+	return false
+}
+
+// allMethodTypes returns the marshaling and unmarshaling interfaces that
+// encoding/json (Go 1.27) recognizes. The json/v2 ones are nil without the
+// jsonv2 experiment.
+func allMethodTypes() []reflect.Type {
+	return []reflect.Type{
+		jsonMarshalerToType, jsonMarshalerType, textAppenderType, textMarshalerType,
+		jsonUnmarshalerFromType, jsonUnmarshalerType, textUnmarshalerType,
+	}
 }
 
 // zeroFuncOf returns the check behind the omitzero tag option, as in
@@ -1456,4 +1529,5 @@ var (
 	jsonUnmarshalerType = reflect.TypeOf((*Unmarshaler)(nil)).Elem()
 	textMarshalerType   = reflect.TypeOf((*encoding.TextMarshaler)(nil)).Elem()
 	textUnmarshalerType = reflect.TypeOf((*encoding.TextUnmarshaler)(nil)).Elem()
+	textAppenderType    = reflect.TypeOf((*encoding.TextAppender)(nil)).Elem()
 )

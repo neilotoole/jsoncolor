@@ -51,6 +51,13 @@ type UnsupportedValueError = json.UnsupportedValueError
 // applied when formatting json output.
 type AppendFlags int
 
+// writableCopy is an internal AppendFlags bit, never set by callers: the
+// value being encoded lives in a private, writable copy, so a struct
+// needing one for a pointer-receiver IsZero (structType.encodeCopy) need
+// not copy itself again. It is set where such a copy is made, and for map
+// values, which reflect copies out of the map; Append clears it.
+const writableCopy AppendFlags = 1 << 30
+
 const (
 	// EscapeHTML is a formatting flag used to to escape HTML in json strings.
 	EscapeHTML AppendFlags = 1 << iota
@@ -120,6 +127,10 @@ const (
 // construct an [Indenter] via [NewIndenter] to indent the output. The clrs
 // argument may be nil to disable colorization.
 func Append(b []byte, x interface{}, flags AppendFlags, clrs *Colors, indentr *Indenter) ([]byte, error) {
+	// x's memory, an interface's data, may not be writable, whatever the
+	// caller (or a re-entrant call from inside an encoding) says.
+	flags &^= writableCopy
+
 	if x == nil {
 		// Special case for nil values because it makes the rest of the code
 		// simpler to assume that it won't be seeing nil pointers.

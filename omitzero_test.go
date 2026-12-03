@@ -1,3 +1,8 @@
+// These tests compare with encoding/json as backed by json/v2, the Go 1.27
+// default that jsoncolor tracks; with GOEXPERIMENT=nojsonv2 it differs.
+
+//go:build goexperiment.jsonv2
+
 package jsoncolor_test
 
 import (
@@ -5,6 +10,7 @@ import (
 	stdjson "encoding/json"
 	"math"
 	"regexp"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -78,6 +84,17 @@ func (z zEmbValue) IsZero() bool { return z.N == 0 }
 
 func (z *zEmbPtr) IsZero() bool { return z.N == 0 }
 
+// Unexported types with marshaling methods, which encoding/json drops when
+// they are embedded under a JSON name, tagged omitzero or not.
+type (
+	zEmbUnmarshal struct{ N int }
+	zEmbPtrJSON   struct{ N int }
+)
+
+func (z *zEmbUnmarshal) UnmarshalText([]byte) error { return nil }
+
+func (*zEmbPtrJSON) MarshalJSON() ([]byte, error) { return []byte(`"m"`), nil }
+
 // omitZeroCases returns the values TestMarshal_OmitZeroMatchesStdlib encodes.
 func omitZeroCases() []struct {
 	name string
@@ -147,14 +164,14 @@ func omitZeroCases() []struct {
 			NegZero32 float32 `json:"negzero32,omitzero"`
 		}{NegZero: math.Copysign(0, -1), NegZero32: float32(math.Copysign(0, -1))}},
 		{"kinds/nonzero", struct {
-			NegZero  float64         `json:"negzero,omitzero"`
+			F        float64         `json:"f,omitzero"`
 			EmptySl  []int           `json:"emptysl,omitzero"`
 			EmptyMap map[string]int  `json:"emptymap,omitzero"`
 			A        [2]int          `json:"a,omitzero"`
 			St       struct{ X int } `json:"st,omitzero"`
 			AnyNil   any             `json:"anynil,omitzero"`
 		}{
-			NegZero:  math.Copysign(0, -1),
+			F:        1.5,
 			EmptySl:  []int{},
 			EmptyMap: map[string]int{},
 			A:        [2]int{0, 1},
@@ -210,6 +227,12 @@ func omitZeroCases() []struct {
 		{"unexported_embedded/IsZero_without_omitzero", struct {
 			zEmbValue `json:"v"`
 		}{zEmbValue{1}}},
+		{"unexported_embedded/UnmarshalText", struct {
+			zEmbUnmarshal `json:"u"`
+		}{zEmbUnmarshal{1}}},
+		{"unexported_embedded/ptr_MarshalJSON", struct {
+			zEmbPtrJSON `json:"m"`
+		}{zEmbPtrJSON{1}}},
 		{"unexported_embedded/plain_omitzero", struct {
 			zEmbPlain `json:"pl,omitzero"`
 		}{zEmbPlain{1}}},
@@ -363,6 +386,17 @@ type zCountInner struct {
 
 type zCountOuter struct{ *zCountInner }
 
+// zCountBoth has both options: encoding/json calls IsZero first, so it runs
+// (and writes) even though the value is empty.
+type zCountBoth struct {
+	C zCount `json:"c,omitempty,omitzero"`
+}
+
+type zCountNested struct {
+	A, B zCountInner
+	C    zCount `json:",omitzero"`
+}
+
 // TestMarshal_OmitZeroIsZeroMemory verifies that a pointer-receiver IsZero
 // runs on the memory that is then encoded, as in encoding/json: the field
 // itself when it is addressable (including through an embedded pointer, even
@@ -394,6 +428,22 @@ func TestMarshal_OmitZeroIsZeroMemory(t *testing.T) {
 			s := []zCountInner{{C: 1}}
 			return s, func() any { return s[0] }
 		}},
+		{"both_tags_empty_value/by_value", func() (any, func() any) {
+			v := zCountBoth{}
+			return v, func() any { return v }
+		}},
+		{"both_tags_empty_value/addressable", func() (any, func() any) {
+			v := &zCountBoth{}
+			return v, func() any { return *v }
+		}},
+		{"array_by_value", func() (any, func() any) {
+			a := [2]zCountInner{{C: 1}, {C: 5}}
+			return a, func() any { return a }
+		}},
+		{"nested_by_value", func() (any, func() any) {
+			v := zCountNested{A: zCountInner{C: 1}, B: zCountInner{C: 3}}
+			return v, func() any { return v }
+		}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -409,4 +459,44 @@ func TestMarshal_OmitZeroIsZeroMemory(t *testing.T) {
 			require.Equal(t, wantAfter, after(), "caller's value after encoding")
 		})
 	}
+}
+
+// TestMarshal_OmitZeroCopiesOnce verifies that a value holding pointer-
+// receiver IsZero fields by value is copied once per encode, as in
+// encoding/json, not once per struct inside it.
+func TestMarshal_OmitZeroCopiesOnce(t *testing.T) {
+	var one [1]zCountInner
+	var many [64]zCountInner
+	var nested zCountNested
+	// plainNested has zCountNested's layout, with plain ints.
+	type plainInner struct {
+		C int `json:",omitzero"`
+	}
+	type plainNested struct {
+		A, B plainInner
+		C    int `json:",omitzero"`
+	}
+	m := make(map[string]zCountNested, 64)
+	plain := make(map[string]plainNested, 64)
+	for i := range 64 {
+		m[strconv.Itoa(i)] = zCountNested{}
+		plain[strconv.Itoa(i)] = plainNested{}
+	}
+	buf := make([]byte, 0, 1<<14)
+	allocs := func(v any) float64 {
+		return testing.AllocsPerRun(50, func() {
+			var err error
+			buf, err = jsoncolor.Append(buf[:0], v, 0, nil, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+	var vOne, vMany, vNested any = one, many, nested
+	require.Equal(t, allocs(vOne), allocs(vMany), "array of 1 vs 64 by value")
+	require.LessOrEqual(t, allocs(vNested), float64(1), "nested structs by value")
+	// Each map value is copied out of the map by reflect, for any value
+	// type; the structs inside it must add no copies of their own.
+	var vMap, vPlain any = m, plain
+	require.Equal(t, allocs(vPlain), allocs(vMap), "map values")
 }
