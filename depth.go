@@ -1,6 +1,9 @@
 package jsoncolor
 
 import (
+	stdjson "encoding/json"
+	"errors"
+	"io"
 	"reflect"
 	"unsafe"
 )
@@ -20,10 +23,23 @@ const (
 // does not use, so that the encoder, which is passed by value to every
 // encodeFunc, stays three words. The 14 bits hold depths up to 16383, past
 // maxDepth+1, the most enter allows.
+//
+// Past depth startDetectingCyclesAfter, a cycle can also run through
+// pointers and interfaces alone (c = &c, for an any c), which opens no
+// containers and so never reaches maxDepth. The encoder therefore also
+// counts, in bits 3 to 15, the pointers followed since the last container
+// opened, and fails once maxPointerHops are followed in a row; see hop.
 const (
 	depthShift             = 16
 	depthUnit  AppendFlags = 1 << depthShift
 	depthMask  AppendFlags = (1<<14 - 1) << depthShift
+
+	hopShift             = 3
+	hopUnit  AppendFlags = 1 << hopShift
+	hopMask  AppendFlags = (1<<13 - 1) << hopShift
+
+	// internalFlags are the flag bits that are the encoder's own state.
+	internalFlags = depthMask | hopMask
 )
 
 // depth returns the number of JSON objects and arrays open around the value
@@ -41,8 +57,30 @@ func (e encoder) detectingCycles() bool {
 // many. It is called on the encoder that is passed on to the container's
 // members, so that they see the new depth.
 func (e *encoder) enter(b []byte) error {
-	if e.flags += depthUnit; e.flags&depthMask > maxDepth<<depthShift {
+	if e.flags = e.flags&^hopMask + depthUnit; e.flags&depthMask > maxDepth<<depthShift {
 		return &depthError{out: append([]byte(nil), b...), extra: 1}
+	}
+	return nil
+}
+
+// enterMaybeEmpty is enter for a map with n members. As in encoding/json,
+// an empty map in output without whitespace (not indented) is written
+// without checking the depth, so it is accepted one level past maxDepth.
+func (e *encoder) enterMaybeEmpty(b []byte, n int) error {
+	if n == 0 && !e.indentr.enabled() {
+		return nil
+	}
+	return e.enter(b)
+}
+
+// hop records that the encoder, past depth startDetectingCyclesAfter, is
+// following a pointer, failing once it has followed as many in a row, with
+// no container opened between them, as its 13 bits count (8191). A chain
+// that long is in practice a cycle, which finishError finds among the
+// pointers the error unwinds through.
+func (e *encoder) hop() error {
+	if e.flags += hopUnit; e.flags&hopMask == hopMask {
+		return &depthError{chain: true}
 	}
 	return nil
 }
@@ -69,6 +107,10 @@ type depthError struct {
 	method string
 
 	visits []reflect.Value
+
+	// chain reports that the error came from hop rather than enter: too
+	// many pointers in a row rather than too many containers.
+	chain bool
 }
 
 func (e *depthError) Error() string { return "exceeded max depth" }
@@ -137,7 +179,10 @@ func constructMapCycleEncodeFunc(t reflect.Type, encode encodeFunc) encodeFunc {
 
 // rawDepthError reports whether the JSON value s, written in an encoder
 // at depth e.depth(), would nest more than maxDepth deep, returning the
-// error to complete if so. b is the output before s.
+// error to complete if so. b is the output before s, and s is the value as
+// MarshalJSON returned it, or the RawMessage: encoding/json reports the
+// offset within it in its own bytes, whitespace and unescaped HTML
+// characters included, even though the output is compacted and escaped.
 func (e encoder) rawDepthError(b, s []byte, v reflect.Value, method string) error {
 	room := maxDepth - e.depth()
 	if len(s) <= 2*room {
@@ -157,7 +202,7 @@ func (e encoder) rawDepthError(b, s []byte, v reflect.Value, method string) erro
 			if depth++; depth > room {
 				return &depthError{
 					out:    append([]byte(nil), b...),
-					extra:  compactLen(s[:i], nil) + 1,
+					extra:  i + 1,
 					v:      v,
 					method: method,
 				}
@@ -167,6 +212,34 @@ func (e encoder) rawDepthError(b, s []byte, v reflect.Value, method string) erro
 		}
 	}
 	return nil
+}
+
+// marshalerToDepthOffset corrects the offset in err, a depthError for the
+// output of the MarshalJSONTo method of x, to the one encoding/json
+// reports: the offset in what the method wrote, which, unlike the stdlib
+// encoder's output that rawDepthError scanned, may hold whitespace and
+// unescaped HTML characters. That is known only to encoding/json, so the
+// method is called again, this once, through encoding/json, nested in as
+// many arrays as the encoder is deep, so that it fails as it would in
+// place; its offset, less those arrays' bytes, is the one to report. If it
+// does not fail the same way (a method whose output varies), the offset
+// rawDepthError computed stands.
+func (e encoder) marshalerToDepthOffset(err error, x any) error {
+	de, ok := err.(*depthError) //nolint:errorlint // internal type, never wrapped
+	if !ok {
+		return err
+	}
+	n := e.depth()
+	for range n {
+		x = []any{x}
+	}
+	enc := stdjson.NewEncoder(io.Discard)
+	enc.SetEscapeHTML(e.flags&EscapeHTML != 0)
+	var se *SyntaxError
+	if errors.As(enc.Encode(x), &se) && se.Offset > int64(n) {
+		de.extra = int(se.Offset) - n
+	}
+	return de
 }
 
 // newMaxDepthError returns the *SyntaxError that encoding/json returns for

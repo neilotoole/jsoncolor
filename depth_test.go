@@ -31,6 +31,29 @@ type (
 	dSlice []any
 )
 
+// dRawJSON's MarshalJSON returns itself.
+type dRawJSON string
+
+func (d dRawJSON) MarshalJSON() ([]byte, error) { return []byte(d), nil }
+
+// Types that refer to themselves other than through a struct.
+type (
+	dP *dP
+	dS []dS
+	dM map[string]dM
+	dA [1]*dA
+)
+
+// pointerChain returns 1 behind n distinct pointers, each held by an any.
+func pointerChain(n int) any {
+	var v any = 1
+	for range n {
+		x := v
+		v = &x
+	}
+	return v
+}
+
 // nestedArrays returns v inside n arrays.
 func nestedArrays(v any, n int) any {
 	for i := 0; i < n; i++ {
@@ -55,6 +78,29 @@ func depthCases() []struct {
 	anyMap := map[string]any{"k": nil}
 	anyMap["k"] = []any{anyMap}
 	shared := &dNode{Name: "shared"}
+
+	// Cycles through pointers and interfaces alone, which open no
+	// containers: encoding/json reports them past depth 1000.
+	var selfAny any
+	selfAny = &selfAny
+	var selfP dP
+	selfP = &selfP
+	var pingAny, pongAny any
+	pingAny, pongAny = &pongAny, &pingAny
+
+	// Output of a method or RawMessage that is too deep after whitespace or
+	// HTML characters, which encoding/json counts as they are in it.
+	deep := strings.Repeat("[", 9998) + "0" + strings.Repeat("]", 9998)
+	var rawPrefixed []any
+	for _, prefix := range []string{`{"a":"<","b":`, `{"a":"\u003c","b":`, "{\n \"a\"  :  \"<\", \"b\" : ", "  \n"} {
+		suffix := "}"
+		if !strings.HasPrefix(prefix, "{") {
+			suffix = ""
+		}
+		rawPrefixed = append(rawPrefixed,
+			nestedArrays(dRawJSON(prefix+deep+suffix), 3),
+			nestedArrays(stdjson.RawMessage(prefix+deep+suffix), 3))
+	}
 
 	var deepPtr *dNode
 	for i := 0; i < 10000; i++ {
@@ -85,6 +131,25 @@ func depthCases() []struct {
 		{"cycle/slice", s},
 		{"cycle/any", anyMap},
 		{"shared_not_cycle", []any{shared, shared, []*dNode{shared, shared}}},
+		{"cycle/pointer_only_any", nestedArrays(selfAny, 1002)},
+		{"cycle/pointer_only_named", nestedArrays(selfP, 1002)},
+		{"cycle/pointer_only_mutual", nestedArrays(pingAny, 1500)},
+		{"cycle/pointer_only_in_map", nestedArrays(map[string]any{"x": selfAny}, 1002)},
+		{"pointer_chain_not_cycle", nestedArrays(pointerChain(5000), 1002)},
+		{"empty/map", nestedArrays(map[string]int{}, 10000)},
+		{"empty/map_any", nestedArrays(map[string]any{}, 10000)},
+		{"empty/map_int_key", nestedArrays(map[int]int{}, 10000)},
+		{"empty/slice", nestedArrays([]int{}, 10000)},
+		{"empty/array", nestedArrays([0]int{}, 10000)},
+		{"empty/struct", nestedArrays(struct{}{}, 10000)},
+		{"raw/MarshalJSON_html", rawPrefixed[0]},
+		{"raw/RawMessage_html", rawPrefixed[1]},
+		{"raw/MarshalJSON_escaped", rawPrefixed[2]},
+		{"raw/RawMessage_escaped", rawPrefixed[3]},
+		{"raw/MarshalJSON_whitespace", rawPrefixed[4]},
+		{"raw/RawMessage_whitespace", rawPrefixed[5]},
+		{"raw/MarshalJSON_leading_whitespace", rawPrefixed[6]},
+		{"raw/RawMessage_leading_whitespace", rawPrefixed[7]},
 	}
 }
 
@@ -145,3 +210,51 @@ func TestEncode_DepthErrorResets(t *testing.T) {
 
 // errorsAs is errors.As, for a target of a concrete pointer type.
 func errorsAs[T error](err error, target *T) bool { return errors.As(err, target) }
+
+// TestMarshal_RecursiveTypes verifies that types that refer to themselves
+// other than through a struct (a named slice, map, array or pointer), which
+// once overflowed the stack while their codec was built, encode and decode
+// as in encoding/json.
+func TestMarshal_RecursiveTypes(t *testing.T) {
+	var p dP
+	for _, v := range []any{
+		dS{dS{}, nil}, dM{"a": dM{"b": nil}}, dA{}, dA{&dA{}}, dP(nil), &p,
+		struct{ T dM }{dM{"x": {}}},
+	} {
+		want, wantErr := stdjson.Marshal(v)
+		got, gotErr := jsoncolor.Marshal(v)
+		requireSameResult(t, want, wantErr, got, gotErr)
+	}
+
+	for _, in := range []string{`[[],[[]],null]`, `{"a":{"b":{}},"c":null}`} {
+		var wantS, gotS dS
+		var wantM, gotM dM
+		require.Equal(t, stdjson.Unmarshal([]byte(in), &wantS) == nil, jsoncolor.Unmarshal([]byte(in), &gotS) == nil)
+		require.Equal(t, wantS, gotS)
+		require.Equal(t, stdjson.Unmarshal([]byte(in), &wantM) == nil, jsoncolor.Unmarshal([]byte(in), &gotM) == nil)
+		require.Equal(t, wantM, gotM)
+	}
+}
+
+// TestMarshal_PointerShapedArrays verifies values whose type is an array of
+// one pointer-shaped element, which an interface holds directly rather than
+// by pointer, and which once crashed the encoder.
+func TestMarshal_PointerShapedArrays(t *testing.T) {
+	x := 7
+	type onePtr struct{ P *int }
+	for _, v := range []any{
+		[1]*int{&x}, [1]*int{}, [1]onePtr{{&x}}, [1][1]*int{{&x}},
+		struct{ A [1]*int }{[1]*int{&x}}, map[string][1]*int{"a": {&x}},
+		[1]map[string]int{{"a": 1}}, []any{[1]*int{&x}},
+	} {
+		want, wantErr := stdjson.Marshal(v)
+		got, gotErr := jsoncolor.Marshal(v)
+		requireSameResult(t, want, wantErr, got, gotErr)
+
+		var buf bytes.Buffer
+		enc := jsoncolor.NewEncoder(&buf)
+		enc.SetColors(jsoncolor.DefaultColors())
+		require.NoError(t, enc.Encode(v))
+		require.Equal(t, string(want)+"\n", methodANSI.ReplaceAllString(buf.String(), ""))
+	}
+}

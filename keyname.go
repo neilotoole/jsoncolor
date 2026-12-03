@@ -93,6 +93,11 @@ func finishError(err error, start int, indentr *Indenter) error {
 		if cerr := de.cycleError(); cerr != nil {
 			return cerr
 		}
+		if de.chain {
+			// 8191 pointers in a row that are not a cycle, which
+			// encoding/json would follow; jsoncolor gives up.
+			return &UnsupportedValueError{Str: "jsoncolor: too many pointers in a row past depth 1000"}
+		}
 		offset := de.extra
 		if start <= len(de.out) {
 			offset += compactLen(de.out[start:], indentr)

@@ -134,7 +134,7 @@ func Append(b []byte, x interface{}, flags AppendFlags, clrs *Colors, indentr *I
 	if !found {
 		c = constructCachedCodec(t, cache)
 	}
-	flags &^= depthMask // internal: the encoder's depth
+	flags &^= internalFlags // the encoder's own state
 	b, err := c.encode(encoder{flags: flags, clrs: clrs, indentr: indentr}, b, p)
 	runtime.KeepAlive(x)
 	if err != nil {

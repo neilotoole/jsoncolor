@@ -98,6 +98,28 @@ func constructCachedCodec(t reflect.Type, cache map[unsafe.Pointer]codec) codec 
 }
 
 func constructCodec(t reflect.Type, seen structTypeCache, canAddr bool) (c codec) {
+	// A named slice, array, map or pointer type can refer to itself (type
+	// Tree map[string]Tree), as a struct can. Like a struct (see
+	// constructStructType), it is registered in seen while its codec is
+	// built, and a reference back to it gets a codec that calls the one
+	// being built, once that is done. The entry is removed afterwards, so
+	// that only a recursive reference pays for the indirection.
+	if seen != nil && t.Name() != "" {
+		switch t.Kind() { //nolint:exhaustive // the kinds that can recurse other than structs
+		case reflect.Slice, reflect.Array, reflect.Map, reflect.Pointer:
+			key := structTypeKey{typ: t, canAddr: canAddr}
+			if st, ok := seen[key]; ok && st.pending != nil {
+				return st.pending.indirect()
+			}
+			pending := new(codec)
+			seen[key] = &structType{typ: t, pending: pending}
+			defer func() {
+				*pending = c
+				delete(seen, key)
+			}()
+		}
+	}
+
 	switch t {
 	case nullType, nil:
 		c = codec{encode: encoder.encodeNull, decode: decoder.decodeNull}
@@ -1233,17 +1255,23 @@ func align(align, size uintptr) uintptr {
 	return size
 }
 
+// inlined reports whether an interface holding a value of type t holds the
+// value itself in its data word, rather than a pointer to it: whether t is
+// pointer-shaped. Such values reach the encoders as the value, not its
+// address, and constructInlineValueEncodeFunc adapts them.
 func inlined(t reflect.Type) bool {
-	switch t.Kind() {
-	case reflect.Pointer:
-		return true
-	case reflect.Map:
-		return true
-	case reflect.Struct:
-		return t.NumField() == 1 && inlined(t.Field(0).Type)
-	default:
+	// The runtime's rule (pointers, maps, chans, funcs, and arrays of one
+	// and structs of one such element, recursively) is asked rather than
+	// restated: an interface holding the zero value of a pointer-shaped
+	// type has a nil data word, and one holding any other type points to
+	// memory. Restating it missed arrays, so [1]*T values crashed. An
+	// interface type is never pointer-shaped (its values are two words),
+	// but its zero value converts to a nil interface, so it is excluded.
+	if t.Kind() == reflect.Interface {
 		return false
 	}
+	x := reflect.Zero(t).Interface()
+	return (*iface)(unsafe.Pointer(&x)).ptr == nil
 }
 
 func isValidTag(s string) bool {
@@ -1357,6 +1385,21 @@ type structType struct {
 
 	// typ is the Go struct type, used in error messages.
 	typ reflect.Type
+
+	// pending is set instead of the fields above when the entry stands for
+	// a named slice, array, map or pointer type whose codec is being built;
+	// see constructCodec.
+	pending *codec
+}
+
+// indirect returns a codec that calls c's functions as they are when it is
+// called, for a type whose codec refers to itself and so is not finished
+// when the reference is made.
+func (c *codec) indirect() codec {
+	return codec{
+		encode: func(e encoder, b []byte, p unsafe.Pointer) ([]byte, error) { return c.encode(e, b, p) },
+		decode: func(d decoder, b []byte, p unsafe.Pointer) ([]byte, error) { return c.decode(d, b, p) },
+	}
 }
 
 // structField is the per-field entry in a structType. It is computed once

@@ -589,6 +589,12 @@ func (e encoder) encodeSlice(b []byte, p unsafe.Pointer, size uintptr, t reflect
 		return e.clrs.appendNull(b), nil
 	}
 
+	if s.len == 0 && !e.indentr.enabled() {
+		// As encoding/json does, an empty slice in output without
+		// whitespace is written without checking the depth.
+		b = e.clrs.appendPunc(b, '[')
+		return e.clrs.appendPunc(b, ']'), nil
+	}
 	if !e.detectingCycles() {
 		return e.encodeArray(b, s.data, s.len, size, t, encode)
 	}
@@ -648,7 +654,7 @@ func (e encoder) encodeMap(b []byte, p unsafe.Pointer, t reflect.Type, kenc mapK
 		return e.clrs.appendNull(b), nil
 	}
 
-	if derr := e.enter(b); derr != nil {
+	if derr := e.enterMaybeEmpty(b, m.Len()); derr != nil {
 		return b, derr
 	}
 	keys, names, err := e.mapKeys(m, kenc)
@@ -701,7 +707,7 @@ func (e encoder) encodeMapFast(b []byte, p unsafe.Pointer, t reflect.Type, kenc 
 		return e.clrs.appendNull(b), nil
 	}
 
-	if derr := e.enter(b); derr != nil {
+	if derr := e.enterMaybeEmpty(b, m.Len()); derr != nil {
 		return b, derr
 	}
 	keys, names, err := e.mapKeys(m, kenc)
@@ -800,7 +806,7 @@ func (e encoder) encodeMapStringInterface(b []byte, p unsafe.Pointer) ([]byte, e
 		return e.clrs.appendNull(b), nil
 	}
 
-	if derr := e.enter(b); derr != nil {
+	if derr := e.enterMaybeEmpty(b, len(m)); derr != nil {
 		return b, derr
 	}
 	start := len(b)
@@ -934,7 +940,7 @@ func (e encoder) encodeMapStringInterfaceFast(b []byte, p unsafe.Pointer) ([]byt
 		return e.clrs.appendNull(b), nil
 	}
 
-	if derr := e.enter(b); derr != nil {
+	if derr := e.enterMaybeEmpty(b, len(m)); derr != nil {
 		return b, derr
 	}
 	ind := e.indentr.enabled()
@@ -1004,7 +1010,7 @@ func (e encoder) encodeMapStringRawMessage(b []byte, p unsafe.Pointer) ([]byte, 
 		return e.clrs.appendNull(b), nil
 	}
 
-	if derr := e.enter(b); derr != nil {
+	if derr := e.enterMaybeEmpty(b, len(m)); derr != nil {
 		return b, derr
 	}
 	start := len(b)
@@ -1112,7 +1118,7 @@ func (e encoder) encodeMapStringRawMessageFast(b []byte, p unsafe.Pointer) ([]by
 		return e.clrs.appendNull(b), nil
 	}
 
-	if derr := e.enter(b); derr != nil {
+	if derr := e.enterMaybeEmpty(b, len(m)); derr != nil {
 		return b, derr
 	}
 	ind := e.indentr.enabled()
@@ -1410,8 +1416,11 @@ func (e encoder) encodePointer(b []byte, p unsafe.Pointer, t reflect.Type, encod
 		if !e.detectingCycles() {
 			return encode(e, b, q)
 		}
-		var err error
-		if b, err = encode(e, b, q); err != nil {
+		err := e.hop()
+		if err == nil {
+			b, err = encode(e, b, q)
+		}
+		if err != nil {
 			err = withVisit(err, visitedPointer(t, q))
 		}
 		return b, err
@@ -1456,12 +1465,10 @@ func (e encoder) encodeRawMessage(b []byte, p unsafe.Pointer) ([]byte, error) {
 
 	s := []byte(v)
 	if !trusted {
+		// encoding/json encodes a RawMessage through its MarshalJSON
+		// method, so it is checked as that method's output is.
 		var err error
-		s, _, err = parseValue(v)
-		if err != nil {
-			return b, &UnsupportedValueError{Value: reflect.ValueOf(v), Str: err.Error()}
-		}
-		if err = e.rawDepthError(b, s, reflect.ValueOf(v), "MarshalJSON"); err != nil {
+		if s, err = e.parseMarshaled(b, v, reflect.ValueOf(v)); err != nil {
 			return b, err
 		}
 	}
@@ -1694,9 +1701,19 @@ func (e encoder) encodeJSONMarshaler(b []byte, p unsafe.Pointer, t reflect.Type,
 		return appendValue(b, RawMessage(j), e)
 	}
 
-	// As in encoding/json, the output must be exactly one JSON value, with
-	// optional surrounding whitespace; it is rewritten compactly (and then
-	// indented and colored like any other value).
+	s, err := e.parseMarshaled(b, j, v)
+	if err != nil {
+		return b, err
+	}
+	return e.appendRawMessageTokens(b, s)
+}
+
+// parseMarshaled returns the JSON value in j, the output of v's MarshalJSON
+// method or the RawMessage v, checked as encoding/json checks it: j must be
+// exactly one JSON value, with optional surrounding whitespace, and nest no
+// deeper than maxDepth. The value is then rewritten compactly (and
+// indented and colored like any other value). b is the output before it.
+func (e encoder) parseMarshaled(b, j []byte, v reflect.Value) ([]byte, error) {
 	s, rest, perr := parseValue(trimJSONSpace(j))
 	if perr != nil || len(rest) != 0 {
 		// Report the syntax error as encoding/json does, in its wording,
@@ -1707,12 +1724,12 @@ func (e encoder) encodeJSONMarshaler(b []byte, p unsafe.Pointer, t reflect.Type,
 		if serr == nil {
 			serr = perr
 		}
-		return b, marshalerError(v, serr, "MarshalJSON")
+		return nil, marshalerError(v, serr, "MarshalJSON")
 	}
-	if err := e.rawDepthError(b, s, v, "MarshalJSON"); err != nil {
-		return b, err
+	if err := e.rawDepthError(b, j, v, "MarshalJSON"); err != nil {
+		return nil, err
 	}
-	return e.appendRawMessageTokens(b, s)
+	return s, nil
 }
 
 // encodeJSONMarshalerTo encodes a value through its json/v2 MarshalJSONTo
@@ -1758,7 +1775,7 @@ func (e encoder) encodeJSONMarshalerTo(b []byte, p unsafe.Pointer, t reflect.Typ
 	}
 	out := bytes.TrimSuffix(buf.Bytes(), []byte{'\n'})
 	if err := e.rawDepthError(b, out, v, "MarshalJSONTo"); err != nil {
-		return b, err
+		return b, e.marshalerToDepthOffset(err, x)
 	}
 	return e.appendRawMessageTokens(b, out)
 }

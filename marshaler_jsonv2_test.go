@@ -9,6 +9,7 @@ import (
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -89,6 +90,11 @@ type mToObj struct{}
 func (mToObj) MarshalJSONTo(e *jsontext.Encoder) error {
 	return e.WriteValue(jsontext.Value(`{"a":[1,"<b>"],"c":{}}`))
 }
+
+// mToValue writes itself as a JSON value.
+type mToValue string
+
+func (m mToValue) MarshalJSONTo(e *jsontext.Encoder) error { return e.WriteValue(jsontext.Value(m)) }
 
 // mToDeep writes n nested arrays.
 type mToDeep int
@@ -172,7 +178,14 @@ func TestMarshal_MarshalJSONToMatchesStdlib(t *testing.T) {
 // output that, with the containers around it, nests more than 10000 deep
 // fails as it does in encoding/json.
 func TestMarshal_MarshalJSONToDepthMatchesStdlib(t *testing.T) {
-	for _, v := range []any{mToDeep(10000), mToDeep(10001), []mToDeep{10000}, map[string]any{"a": []mToDeep{9999}}} {
+	deep := strings.Repeat("[", 9998) + "0" + strings.Repeat("]", 9998)
+	values := []any{mToDeep(10000), mToDeep(10001), []mToDeep{10000}, map[string]any{"a": []mToDeep{9999}}}
+	// encoding/json reports the offset in what the method wrote, before its
+	// whitespace is dropped and HTML characters escaped.
+	for _, prefix := range []string{`{"a":"<","b":`, `{"a":"\u003c","b":`, "{\n \"a\"  :  \"<\", \"b\" : "} {
+		values = append(values, [][][]mToValue{{{mToValue(prefix + deep + "}")}}})
+	}
+	for _, v := range values {
 		want, wantErr := stdjson.Marshal(v)
 		got, gotErr := jsoncolor.Marshal(v)
 		requireSameDepthResult(t, want, wantErr, got, gotErr)
