@@ -1319,8 +1319,16 @@ func constructTextUnmarshalerDecodeFunc(t reflect.Type, pointer bool) decodeFunc
 	}
 }
 
+// constructInlineValueEncodeFunc adapts encode, which takes the address of
+// a value, to a pointer-shaped value passed as itself (an interface's data
+// word, or a map value from reflect): it passes the address of p, a slot on
+// its own stack. That slot is not a writable copy in the sense of
+// writableCopy, even for a map value: a pointer-receiver IsZero that kept
+// its receiver would keep a pointer into a dead frame. A struct in it
+// makes its own heap copy instead, as encoding/json's copy is on the heap.
 func constructInlineValueEncodeFunc(encode encodeFunc) encodeFunc {
 	return func(e encoder, b []byte, p unsafe.Pointer) ([]byte, error) {
+		e.flags &^= writableCopy
 		return encode(e, b, noescape(unsafe.Pointer(&p)))
 	}
 }
@@ -1505,6 +1513,9 @@ func containsZeroOnCopy(t reflect.Type, seen map[reflect.Type]bool) bool {
 	case reflect.Struct:
 		for i := range t.NumField() {
 			f := t.Field(i)
+			if !f.IsExported() && !f.Anonymous {
+				continue // never encoded, so its IsZero never runs
+			}
 			parts := strings.Split(f.Tag.Get("json"), ",")
 			if parts[0] == "-" && len(parts) == 1 {
 				continue

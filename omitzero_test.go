@@ -336,6 +336,75 @@ func TestMarshal_OmitZeroIsZeroInInterface(t *testing.T) {
 	wg.Wait()
 }
 
+// zKeep has a pointer-receiver IsZero that keeps its receiver, as a method
+// may: the receiver must stay valid afterwards.
+type zKeep map[string]int
+
+var zKept []*zKeep
+
+func (k *zKeep) IsZero() bool { zKept = append(zKept, k); return false }
+
+// zKeepHolder is pointer-shaped: a map value of its type is passed to the
+// encoder as the value itself, in a stack slot, not by address.
+type zKeepHolder struct {
+	K zKeep `json:"k,omitzero"`
+}
+
+// TestMarshal_OmitZeroIsZeroReceiverOutlives verifies that a pointer-receiver
+// IsZero on a pointer-shaped map value is called on a heap copy, as in
+// encoding/json, not on the encoder's stack slot for the value, which a
+// receiver it kept would point into after the encoder returned.
+func TestMarshal_OmitZeroIsZeroReceiverOutlives(t *testing.T) {
+	marshalers := map[string]func(any) ([]byte, error){
+		"Marshal": jsoncolor.Marshal,
+		"colored": func(v any) ([]byte, error) {
+			return jsoncolor.Append(nil, v, jsoncolor.SortMapKeys, jsoncolor.DefaultColors(), nil)
+		},
+		"indented": func(v any) ([]byte, error) { return jsoncolor.MarshalIndent(v, "", "  ") },
+	}
+	for name, marshal := range marshalers {
+		t.Run(name, func(t *testing.T) {
+			zKept = nil
+			for _, v := range []any{
+				map[string]zKeepHolder{"a": {zKeep{"one": 1}}},
+				map[string]zKeepHolder{"a": {zKeep{"two": 2}}},
+				map[string][1]zKeepHolder{"a": {{zKeep{"three": 3}}}},
+			} {
+				_, err := marshal(v)
+				require.NoError(t, err)
+			}
+			require.Len(t, zKept, 3)
+			require.Equal(t, zKeep{"one": 1}, *zKept[0])
+			require.Equal(t, zKeep{"two": 2}, *zKept[1])
+			require.Equal(t, zKeep{"three": 3}, *zKept[2])
+			require.NotSame(t, zKept[0], zKept[1])
+		})
+	}
+}
+
+// zHidden has an unexported field tagged omitzero, which is never encoded,
+// beside a large field that is not encoded either.
+type zHidden struct {
+	Big  [1 << 16]byte `json:"-"`
+	priv zPtr          `json:",omitzero"` //nolint:govet // deliberately tagged; never encoded
+}
+
+// TestMarshal_OmitZeroHiddenFieldNoCopy verifies that a value whose only
+// pointer-receiver IsZero field is unexported, and so never encoded, is not
+// copied for it.
+func TestMarshal_OmitZeroHiddenFieldNoCopy(t *testing.T) {
+	var x any = &zHidden{}
+	var y any = zHidden{}
+	buf := make([]byte, 0, 64)
+	for _, v := range []any{x, y} {
+		allocs := testing.AllocsPerRun(20, func() {
+			buf, _ = jsoncolor.Append(buf[:0], v, 0, nil, nil)
+		})
+		require.Zero(t, allocs)
+	}
+	_ = zHidden{}.priv
+}
+
 // TestMarshal_OmitZeroAllocs verifies that omitzero adds no allocations for
 // fields checked through a value-receiver IsZero or by kind.
 func TestMarshal_OmitZeroAllocs(t *testing.T) {

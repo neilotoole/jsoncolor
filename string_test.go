@@ -1,3 +1,10 @@
+//go:build goexperiment.jsonv2
+
+// These tests compare jsoncolor with encoding/json as of Go 1.27, whose
+// escaping they pin; under GOEXPERIMENT=nojsonv2, encoding/json is the older
+// implementation, which spells some escapes differently, and they are not
+// built.
+
 package jsoncolor_test
 
 import (
