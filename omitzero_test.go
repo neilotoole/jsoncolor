@@ -260,14 +260,6 @@ func TestMarshal_OmitZeroMatchesStdlib(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, string(want), string(got), "MarshalIndent")
 
-			if tc.name == "string_option" {
-				// Colored output of a ",string" field escapes the color codes
-				// into the quoted value, a separate bug in the colored encoder
-				// that is unrelated to omitzero; see
-				// https://github.com/neilotoole/jsoncolor/issues/94.
-				return
-			}
-
 			var buf bytes.Buffer
 			enc := jsoncolor.NewEncoder(&buf)
 			enc.SetColors(jsoncolor.DefaultColors())
@@ -302,6 +294,41 @@ func TestMarshal_OmitZeroMutatingIsZeroByValue(t *testing.T) {
 		wg.Go(func() {
 			b, err := jsoncolor.Marshal(v)
 			if err != nil || string(b) != `{"c":{"N":3}}` {
+				t.Errorf("got %s, %v", b, err)
+			}
+		})
+	}
+	wg.Wait()
+}
+
+// TestMarshal_OmitZeroIsZeroInInterface verifies that a value held in an
+// interface gets its own copy for a pointer-receiver IsZero even when the
+// interface is in memory the encoder copied, such as a map value: that copy
+// holds the interface, not the value it points to, which the method must
+// not write.
+func TestMarshal_OmitZeroIsZeroInInterface(t *testing.T) {
+	for _, v := range []any{
+		map[string]any{"k": zCountInner{}},
+		map[string][]any{"k": {zCountInner{}}},
+		map[string]struct{ A any }{"k": {zCountInner{}}},
+	} {
+		for range 2 {
+			want, err := stdjson.Marshal(v)
+			require.NoError(t, err)
+			got, err := jsoncolor.Marshal(v)
+			require.NoError(t, err)
+			require.Equal(t, string(want), string(got))
+		}
+	}
+
+	// Marshaling it from several goroutines must not write to it either
+	// (checked under -race).
+	m := map[string]any{"k": zMutHolder{C: zMut{N: 3}}}
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() {
+			b, err := jsoncolor.Marshal(m)
+			if err != nil || string(b) != `{"k":{"c":{"N":3}}}` {
 				t.Errorf("got %s, %v", b, err)
 			}
 		})

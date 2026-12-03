@@ -61,7 +61,9 @@ type Colors struct {
 	// When unset (the zero value), it falls back to Punc.
 	Colon Color
 
-	// TextMarshaler is the color for values implementing encoding.TextMarshaler.
+	// TextMarshaler is the color for values encoded through their
+	// encoding.TextMarshaler or encoding.TextAppender method. Map keys
+	// written through those methods are colored by Key, like other keys.
 	// When unset (the zero value), it falls back to String.
 	TextMarshaler Color
 }
@@ -162,8 +164,8 @@ func (c *Colors) puncColor(v byte) Color {
 	return clr
 }
 
-// textMarshalerColor returns the Color to use for values implementing
-// encoding.TextMarshaler. When TextMarshaler is the zero value (unset), it
+// textMarshalerColor returns the Color to use for values encoded through
+// MarshalText or AppendText. When TextMarshaler is the zero value (unset), it
 // falls back to String. This preserves backward compatibility for callers
 // written before TextMarshaler was added to Colors.
 func (c *Colors) textMarshalerColor() Color {

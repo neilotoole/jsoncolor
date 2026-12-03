@@ -127,14 +127,50 @@ const (
 // construct an [Indenter] via [NewIndenter] to indent the output. The clrs
 // argument may be nil to disable colorization.
 func Append(b []byte, x interface{}, flags AppendFlags, clrs *Colors, indentr *Indenter) ([]byte, error) {
-	// x's memory, an interface's data, may not be writable, whatever the
-	// caller (or a re-entrant call from inside an encoding) says.
-	flags &^= writableCopy
+	if x == nil {
+		return clrs.appendNull(b), nil
+	}
 
+	// The body of appendValue, inlined by hand: Append is called once per
+	// value marshaled, and the extra call shows on small values.
+	start := len(b)
+	t := reflect.TypeOf(x)
+	p := (*iface)(unsafe.Pointer(&x)).ptr
+	cache := cacheLoad()
+	c, found := cache[typeid(t)]
+	if !found {
+		c = constructCachedCodec(t, cache)
+	}
+	// The encoder's own state, including writableCopy: x's memory, an
+	// interface's data, may not be writable, whatever the caller (or a
+	// re-entrant call from inside an encoding) says.
+	flags &^= internalFlags
+	b, err := c.encode(encoder{flags: flags, clrs: clrs, indentr: indentr}, b, p)
+	runtime.KeepAlive(x)
+	if err != nil {
+		if indentr != nil {
+			// A failed encode can return from inside a push/pop pair,
+			// leaving the Indenter at a stale depth that would poison later
+			// calls, since Encoder.Encode reuses its Indenter. Every caller
+			// enters Append at depth zero, so zeroing here leaves it clean.
+			// See issue #58.
+			indentr.depth = 0
+		}
+		err = finishError(err, start, indentr)
+	}
+	return b, err
+}
+
+// appendValue is the body of Append, which the encoders call for the
+// values they encode through interfaces, passing their own encoder so that
+// its depth carries over. Errors that encoding/json reports
+// with their position in the output (keyNameError, depthError) are left for
+// the outermost Append to complete.
+func appendValue(b []byte, x interface{}, e encoder) ([]byte, error) {
 	if x == nil {
 		// Special case for nil values because it makes the rest of the code
 		// simpler to assume that it won't be seeing nil pointers.
-		return clrs.appendNull(b), nil
+		return e.clrs.appendNull(b), nil
 	}
 
 	t := reflect.TypeOf(x)
@@ -147,17 +183,12 @@ func Append(b []byte, x interface{}, flags AppendFlags, clrs *Colors, indentr *I
 		c = constructCachedCodec(t, cache)
 	}
 
-	b, err := c.encode(encoder{flags: flags, clrs: clrs, indentr: indentr}, b, p)
-	if err != nil && indentr != nil {
-		// A failed encode can return from inside a push/pop pair, leaving
-		// the Indenter at a stale depth that would poison later calls, since
-		// Encoder.Encode reuses its Indenter. Every caller enters the
-		// outermost Append at depth zero, and the re-entrant calls made for
-		// interface, Marshaler and sorted-map values all unwind with the
-		// same error, so zeroing here leaves the outermost caller with a
-		// clean Indenter. See issue #58.
-		indentr.depth = 0
-	}
+	// x's memory, an interface's data, is not a writable copy, even if the
+	// value holding the interface is. (A type that needs a copy for IsZero
+	// gets one from its cached codec anyway, see constructCachedCodec; this
+	// keeps the flag true should that check ever miss one.)
+	e.flags &^= writableCopy
+	b, err := c.encode(e, b, p)
 	runtime.KeepAlive(x)
 	return b, err
 }
@@ -213,14 +244,29 @@ func marshalPooled(x interface{}, indentr *Indenter) ([]byte, error) {
 // Unmarshal is documented at https://golang.org/pkg/encoding/json/#Unmarshal
 func Unmarshal(b []byte, x interface{}) error {
 	r, err := Parse(b, x, 0)
-	if len(r) != 0 {
-		var e *SyntaxError
-		if !errors.As(err, &e) {
-			// The encoding/json package prioritizes reporting errors caused by
-			// unexpected trailing bytes over other issues; here we emulate this
-			// behavior by overriding the error.
-			err = syntaxError(r, "invalid character '%c' after top-level value", r[0])
-		}
+	if len(r) == 0 {
+		return err
+	}
+	var e *SyntaxError
+	if errors.As(err, &e) {
+		return err
+	}
+	if err == nil {
+		// The encoding/json package prioritizes reporting errors caused by
+		// unexpected trailing bytes over other issues; here we emulate this
+		// behavior by overriding the error.
+		return syntaxError(r, "invalid character '%c' after top-level value", r[0])
+	}
+	// A decoder that failed partway, such as on a map key's UnmarshalText
+	// error, leaves input that is not trailing. encoding/json reports a
+	// syntax error anywhere in the input first, so its error stands only if
+	// the input as a whole is valid.
+	_, rest, perr := parseValue(skipSpaces(b))
+	if perr != nil {
+		return perr
+	}
+	if rest = skipSpaces(rest); len(rest) != 0 {
+		return syntaxError(rest, "invalid character '%c' after top-level value", rest[0])
 	}
 	return err
 }
