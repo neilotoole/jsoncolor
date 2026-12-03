@@ -510,6 +510,12 @@ func constructStructType(t reflect.Type, seen structTypeCache, canAddr bool) *st
 		st.fields = appendStructFields(st.fields, t, 0, seen, canAddr)
 
 		for i := range st.fields {
+			if st.fields[i].flags&fieldZeroOnCopy != 0 {
+				st.encodeCopy = true
+			}
+		}
+
+		for i := range st.fields {
 			f := &st.fields[i]
 			s := strings.ToLower(f.name)
 			st.fieldsIndex[f.name] = f
@@ -526,6 +532,14 @@ func constructStructType(t reflect.Type, seen structTypeCache, canAddr bool) *st
 
 func constructStructEncodeFunc(st *structType) encodeFunc {
 	return func(e encoder, b []byte, p unsafe.Pointer) ([]byte, error) {
+		// encodeCopy is read here, not when the closure is built: a struct
+		// type that refers to itself gets its encoder before its fields,
+		// and so encodeCopy, are known.
+		if st.encodeCopy {
+			c := reflect.New(st.typ)
+			c.Elem().Set(reflect.NewAt(st.typ, p).Elem())
+			p = c.UnsafePointer()
+		}
 		return e.encodeStruct(b, p, st)
 	}
 }
@@ -711,7 +725,9 @@ func appendStructFields(fields []structField, t reflect.Type, offset uintptr, se
 				// up by offset from the address of the wrapping object, so we
 				// simply add the embedded struct fields to the list of fields
 				// of the current struct type.
-				subtype := constructStructType(typ, seen, canAddr)
+				// Fields reached through an embedded pointer are
+				// addressable, whatever the outer struct is.
+				subtype := constructStructType(typ, seen, canAddr || ptr)
 
 				for j := range subtype.fields {
 					embedded = append(embedded, embeddedField{
@@ -738,9 +754,12 @@ func appendStructFields(fields []structField, t reflect.Type, offset uintptr, se
 			c = stringify(&f, c)
 		}
 
-		empty := omitFuncOf(f.Type, omitEmpty, omitZero, canAddr)
+		empty := omitFuncOf(f.Type, omitEmpty, omitZero)
 		if omitEmpty || omitZero {
 			flags |= fieldOmitEmpty
+		}
+		if omitZero && !canAddr && hasPointerIsZero(f.Type) {
+			flags |= fieldZeroOnCopy
 		}
 
 		fields = append(fields, structField{
@@ -1063,8 +1082,9 @@ func emptyFuncOf(t reflect.Type) emptyFunc {
 		return func(p unsafe.Pointer) bool { return *(*unsafe.Pointer)(p) == nil }
 
 	case reflect.Interface:
-		// Only a nil interface is empty: one holding a typed nil pointer,
-		// map, chan or func has a nil data word but is written as null.
+		// Only a nil interface is empty: one holding a typed nil pointer or
+		// map has a nil data word but is written as null (and a nil chan or
+		// func is unsupported, as in encoding/json).
 		return func(p unsafe.Pointer) bool { return (*iface)(p).typ == nil }
 	}
 
@@ -1083,16 +1103,27 @@ var isZeroerType = reflect.TypeOf((*isZeroer)(nil)).Elem()
 // one check: the field is omitted when it is empty (omitempty), zero
 // (omitzero), or either (both options). A field with neither option keeps
 // its emptiness check, which is consulted only if fieldOmitEmpty is set.
-func omitFuncOf(t reflect.Type, omitEmpty, omitZero, canAddr bool) emptyFunc {
+func omitFuncOf(t reflect.Type, omitEmpty, omitZero bool) emptyFunc {
 	switch {
 	case omitEmpty && omitZero:
-		isEmpty, isZero := emptyFuncOf(t), zeroFuncOf(t, canAddr)
+		isEmpty, isZero := emptyFuncOf(t), zeroFuncOf(t)
 		return func(p unsafe.Pointer) bool { return isEmpty(p) || isZero(p) }
 	case omitZero:
-		return zeroFuncOf(t, canAddr)
+		return zeroFuncOf(t)
 	default:
 		return emptyFuncOf(t)
 	}
+}
+
+// hasPointerIsZero reports whether t has IsZero only through a pointer
+// receiver, which encoding/json calls on writable memory: the field itself
+// when it is addressable, otherwise a copy of the value being encoded.
+func hasPointerIsZero(t reflect.Type) bool {
+	switch t.Kind() {
+	case reflect.Pointer, reflect.Interface:
+		return false
+	}
+	return !t.Implements(isZeroerType) && reflect.PointerTo(t).Implements(isZeroerType)
 }
 
 // implementsEither reports whether t or *t implements iface.
@@ -1105,9 +1136,10 @@ func implementsEither(t, iface reflect.Type) bool {
 // when the type has no such method, if it is the zero value of its type
 // (reflect.Value.IsZero). The method is used whether it has a value or a
 // pointer receiver; a nil pointer or interface counts as zero without
-// calling it. canAddr reports whether the field is addressable, which
-// decides where a pointer-receiver IsZero is called.
-func zeroFuncOf(t reflect.Type, canAddr bool) emptyFunc {
+// calling it. A pointer-receiver IsZero is called on the field in place:
+// when the field is not addressable, the struct encoder first copies the
+// struct to writable memory (fieldZeroOnCopy).
+func zeroFuncOf(t reflect.Type) emptyFunc {
 	switch {
 	case t.Kind() == reflect.Interface && t.Implements(isZeroerType):
 		return func(p unsafe.Pointer) bool {
@@ -1135,21 +1167,8 @@ func zeroFuncOf(t reflect.Type, canAddr bool) emptyFunc {
 			return z.IsZero()
 		}
 	case reflect.PointerTo(t).Implements(isZeroerType):
-		if canAddr {
-			// Called on the field in place, as encoding/json does for an
-			// addressable value.
-			return func(p unsafe.Pointer) bool {
-				z, _ := reflect.NewAt(t, p).Interface().(isZeroer)
-				return z.IsZero()
-			}
-		}
-		// The field may not be writable, for example a struct literal
-		// passed by value lives in read-only memory, and IsZero may write
-		// to its receiver. Call it on a copy, as encoding/json does.
 		return func(p unsafe.Pointer) bool {
-			c := reflect.New(t)
-			c.Elem().Set(reflect.NewAt(t, p).Elem())
-			z, _ := c.Interface().(isZeroer)
+			z, _ := reflect.NewAt(t, p).Interface().(isZeroer)
 			return z.IsZero()
 		}
 	}
@@ -1224,6 +1243,13 @@ type structType struct {
 
 	// typ is the Go struct type, used in error messages.
 	typ reflect.Type
+
+	// encodeCopy reports that the struct, reached where it is not
+	// addressable, has a field whose pointer-receiver IsZero must run on
+	// writable memory. As encoding/json does, the encoder copies the struct
+	// and both checks and encodes the copy, so the method may write to its
+	// receiver and the output reflects what it wrote.
+	encodeCopy bool
 }
 
 // structField is the per-field entry in a structType. It is computed once
@@ -1309,6 +1335,11 @@ const (
 	// also synthesized for a field promoted through more than one level of
 	// embedded struct pointers, whose inner pointer may be nil.
 	fieldOmitEmpty fieldFlags = 1 << iota
+
+	// fieldZeroOnCopy marks an omitzero field, in a struct that is not
+	// addressable, whose type has IsZero only through a pointer receiver.
+	// The struct's encoder then works on a writable copy (encodeCopy).
+	fieldZeroOnCopy
 
 	// fieldViaPointer marks a field promoted through an embedded struct
 	// pointer. offset then addresses the outermost such pointer word in the

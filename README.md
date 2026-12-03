@@ -313,7 +313,7 @@ the codebases have diverged significantly by now.
 
 #### Fixed
 
-- `omitempty` no longer omits an interface field holding a typed nil pointer, map, chan or func, such as `any((*int)(nil))`; it is written as `null`, as in `encoding/json`. Only a nil interface is empty.
+- `omitempty` no longer omits an interface field holding a typed nil pointer or map, such as `any((*int)(nil))`; it is written as `null`, as in `encoding/json`. Only a nil interface is empty. (A typed nil func or chan is no longer omitted either, and so returns `*UnsupportedTypeError`, as `encoding/json` does.)
 - An unexported embedded field given a JSON name (`` inner `json:"x"` ``) is no longer written when its type is not a struct or pointer to one, or when it is tagged `omitzero` and its type has an `IsZero` method; `encoding/json` in Go 1.27 drops these fields, since it cannot call methods on an unexported field.
 
 ### [v0.10.1](https://github.com/neilotoole/jsoncolor/releases/tag/v0.10.1)

@@ -350,3 +350,63 @@ func BenchmarkEncodeOmitZero(b *testing.B) {
 		})
 	}
 }
+
+// zCount has a pointer-receiver IsZero that increments its receiver and
+// reports non-zero, so the output shows which memory the method ran on.
+type zCount int
+
+func (c *zCount) IsZero() bool { *c++; return false }
+
+type zCountInner struct {
+	C zCount `json:",omitzero"`
+}
+
+type zCountOuter struct{ *zCountInner }
+
+// TestMarshal_OmitZeroIsZeroMemory verifies that a pointer-receiver IsZero
+// runs on the memory that is then encoded, as in encoding/json: the field
+// itself when it is addressable (including through an embedded pointer, even
+// in a struct passed by value), otherwise a copy of the value, which is what
+// gets encoded. Each case is built afresh for each encoder, since IsZero
+// writes to it, and the caller's value is compared afterwards.
+func TestMarshal_OmitZeroIsZeroMemory(t *testing.T) {
+	cases := []struct {
+		name string
+		make func() (v any, after func() any)
+	}{
+		{"by_value", func() (any, func() any) {
+			v := zCountInner{C: 1}
+			return v, func() any { return v }
+		}},
+		{"addressable", func() (any, func() any) {
+			v := &zCountInner{C: 1}
+			return v, func() any { return *v }
+		}},
+		{"embedded_pointer_by_value", func() (any, func() any) {
+			in := &zCountInner{C: 1}
+			return zCountOuter{in}, func() any { return *in }
+		}},
+		{"map_value", func() (any, func() any) {
+			m := map[string]zCountInner{"a": {C: 1}}
+			return m, func() any { return m["a"] }
+		}},
+		{"slice_element", func() (any, func() any) {
+			s := []zCountInner{{C: 1}}
+			return s, func() any { return s[0] }
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			v, after := tc.make()
+			want, err := stdjson.Marshal(v)
+			require.NoError(t, err)
+			wantAfter := after()
+
+			v, after = tc.make()
+			got, err := jsoncolor.Marshal(v)
+			require.NoError(t, err)
+			require.Equal(t, string(want), string(got))
+			require.Equal(t, wantAfter, after(), "caller's value after encoding")
+		})
+	}
+}
