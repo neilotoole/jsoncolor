@@ -5,6 +5,7 @@ import (
 	stdjson "encoding/json"
 	"math"
 	"regexp"
+	"sync"
 	"testing"
 	"time"
 
@@ -39,6 +40,43 @@ type zOuter struct {
 	*zInner
 	C int `json:"c,omitzero"`
 }
+
+// zMut has a pointer-receiver IsZero that writes to its receiver, as one
+// that locks a mutex does.
+type zMut struct {
+	mu sync.Mutex
+	N  int
+}
+
+func (z *zMut) IsZero() bool {
+	z.mu.Lock()
+	defer z.mu.Unlock()
+	return z.N == 0
+}
+
+type zMutHolder struct {
+	C zMut `json:"c,omitzero"`
+}
+
+// zHolder holds a pointer-receiver IsZero field, to be reached both
+// addressably (in a slice) and not (by value) within one struct.
+type zHolder struct {
+	P zPtr `json:"p,omitzero"`
+}
+
+// Unexported types for embedding under a JSON name, which encoding/json
+// drops when it would have to call their methods, or when they are not
+// structs.
+type (
+	zEmbInt   int
+	zEmbValue struct{ N int }
+	zEmbPtr   struct{ N int }
+	zEmbPlain struct{ N int }
+)
+
+func (z zEmbValue) IsZero() bool { return z.N == 0 }
+
+func (z *zEmbPtr) IsZero() bool { return z.N == 0 }
 
 // omitZeroCases returns the values TestMarshal_OmitZeroMatchesStdlib encodes.
 func omitZeroCases() []struct {
@@ -104,6 +142,10 @@ func omitZeroCases() []struct {
 			St  struct{ X int } `json:"st,omitzero"`
 			Any any             `json:"any,omitzero"`
 		}{}},
+		{"kinds/negative_zero", struct {
+			NegZero   float64 `json:"negzero,omitzero"`
+			NegZero32 float32 `json:"negzero32,omitzero"`
+		}{NegZero: math.Copysign(0, -1), NegZero32: float32(math.Copysign(0, -1))}},
 		{"kinds/nonzero", struct {
 			NegZero  float64         `json:"negzero,omitzero"`
 			EmptySl  []int           `json:"emptysl,omitzero"`
@@ -138,6 +180,39 @@ func omitZeroCases() []struct {
 		{"untagged_name", struct {
 			Field int `json:",omitzero"`
 		}{}},
+		{"interface_typed_nil/omitempty", struct {
+			A any `json:"a,omitempty"`
+		}{A: (*int)(nil)}},
+		{"interface_typed_nil/both", struct {
+			A any `json:"a,omitempty,omitzero"`
+			M any `json:"m,omitzero,omitempty"`
+			N any `json:"n,omitempty,omitzero"`
+		}{A: (*int)(nil), M: map[string]int(nil)}},
+		{"mutating_IsZero/addressable", &zMutHolder{C: zMut{N: 1}}},
+		{"mutating_IsZero/slice", []zMutHolder{{}, {C: zMut{N: 2}}}},
+		{"addressability/slice_then_value", struct {
+			B []zHolder `json:"b"`
+			A zHolder   `json:"a"`
+		}{B: []zHolder{{P: zPtr{N: -1}}}, A: zHolder{P: zPtr{N: -1}}}},
+		{"addressability/value_then_slice", struct {
+			A zHolder   `json:"a"`
+			B []zHolder `json:"b"`
+		}{A: zHolder{P: zPtr{N: -1}}, B: []zHolder{{P: zPtr{N: -1}}}}},
+		{"unexported_embedded/non_struct", struct {
+			zEmbInt `json:"x"`
+		}{1}},
+		{"unexported_embedded/IsZero_value", struct {
+			zEmbValue `json:"v,omitzero"`
+		}{zEmbValue{1}}},
+		{"unexported_embedded/IsZero_pointer", struct {
+			*zEmbPtr `json:"p,omitzero"`
+		}{&zEmbPtr{1}}},
+		{"unexported_embedded/IsZero_without_omitzero", struct {
+			zEmbValue `json:"v"`
+		}{zEmbValue{1}}},
+		{"unexported_embedded/plain_omitzero", struct {
+			zEmbPlain `json:"pl,omitzero"`
+		}{zEmbPlain{1}}},
 	}
 }
 
@@ -176,6 +251,102 @@ func TestMarshal_OmitZeroMatchesStdlib(t *testing.T) {
 			enc.SetIndent("", "  ")
 			require.NoError(t, enc.Encode(tc.v))
 			require.Equal(t, string(want)+"\n", ansiRE.ReplaceAllString(buf.String(), ""), "colored Encoder")
+		})
+	}
+}
+
+// TestMarshal_OmitZeroMutatingIsZeroByValue verifies that a pointer-receiver
+// IsZero that writes to its receiver is not called on the caller's memory
+// when the field is not addressable. A struct literal passed by value can
+// live in read-only memory, where such a write faults; encoding/json calls
+// the method on a copy.
+func TestMarshal_OmitZeroMutatingIsZeroByValue(t *testing.T) {
+	want, err := stdjson.Marshal(zMutHolder{C: zMut{N: 1}})
+	require.NoError(t, err)
+	got, err := jsoncolor.Marshal(zMutHolder{C: zMut{N: 1}})
+	require.NoError(t, err)
+	require.Equal(t, string(want), string(got))
+
+	got, err = jsoncolor.Marshal(zMutHolder{})
+	require.NoError(t, err)
+	require.Equal(t, "{}", string(got))
+
+	// Copies of an interface share its data, so marshaling one value from
+	// several goroutines must not write to it (checked under -race).
+	var v any = zMutHolder{C: zMut{N: 3}}
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() {
+			b, err := jsoncolor.Marshal(v)
+			if err != nil || string(b) != `{"c":{"N":3}}` {
+				t.Errorf("got %s, %v", b, err)
+			}
+		})
+	}
+	wg.Wait()
+}
+
+// TestMarshal_OmitZeroAllocs verifies that omitzero adds no allocations for
+// fields checked through a value-receiver IsZero or by kind.
+func TestMarshal_OmitZeroAllocs(t *testing.T) {
+	v := &struct {
+		T   time.Time `json:"t,omitzero"`
+		F   float64   `json:"f,omitzero"`
+		F32 float32   `json:"f32,omitzero"`
+		I8  int8      `json:"i8,omitzero"`
+		I32 int32     `json:"i32,omitzero"`
+		U16 uint16    `json:"u16,omitzero"`
+	}{T: time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC), F: 1, F32: 1, I8: 1, I32: 1, U16: 1}
+	buf := make([]byte, 0, 256)
+	var x any = v
+	allocs := testing.AllocsPerRun(100, func() {
+		buf, _ = jsoncolor.Append(buf[:0], x, 0, nil, nil)
+	})
+	require.Zero(t, allocs)
+}
+
+// BenchmarkEncodeOmitZero measures structs whose fields are tagged omitzero,
+// each kind of check once, against the same fields tagged omitempty.
+func BenchmarkEncodeOmitZero(b *testing.B) {
+	type zeroFields struct {
+		T   time.Time `json:"t,omitzero"`
+		P   zPtr      `json:"p,omitzero"`
+		F   float64   `json:"f,omitzero"`
+		I32 int32     `json:"i32,omitzero"`
+		S   string    `json:"s,omitzero"`
+		Sl  []int     `json:"sl,omitzero"`
+		St  zInner    `json:"st,omitzero"`
+	}
+	type emptyFields struct {
+		T   time.Time `json:"t,omitempty"`
+		P   zPtr      `json:"p,omitempty"`
+		F   float64   `json:"f,omitempty"`
+		I32 int32     `json:"i32,omitempty"`
+		S   string    `json:"s,omitempty"`
+		Sl  []int     `json:"sl,omitempty"`
+		St  zInner    `json:"st,omitempty"`
+	}
+	t := time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC)
+	inputs := []struct {
+		name string
+		v    any
+	}{
+		{"omitzero/set", &zeroFields{T: t, P: zPtr{1}, F: 1, I32: 1, S: "s", Sl: []int{1}, St: zInner{A: 1}}},
+		{"omitzero/zero", &zeroFields{}},
+		{"omitempty/set", &emptyFields{T: t, P: zPtr{1}, F: 1, I32: 1, S: "s", Sl: []int{1}, St: zInner{A: 1}}},
+		{"omitempty/zero", &emptyFields{}},
+	}
+	for _, in := range inputs {
+		b.Run(in.name, func(b *testing.B) {
+			b.ReportAllocs()
+			buf := make([]byte, 0, 512)
+			for b.Loop() {
+				var err error
+				buf, err = jsoncolor.Append(buf[:0], in.v, 0, nil, nil)
+				if err != nil {
+					b.Fatal(err)
+				}
+			}
 		})
 	}
 }

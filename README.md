@@ -311,6 +311,11 @@ the codebases have diverged significantly by now.
 - Dependency bumps: `github.com/mattn/go-colorable` v0.1.15 → v0.1.16, `golang.org/x/sys` v0.47.0 → v0.50.0, `golang.org/x/term` v0.45.0 → v0.48.0.
 - Benchmarks: removed `BenchmarkTypeFieldsCache`, a stdlib port that timed an empty stub while building a million permanent `reflect` types, which slowed every later benchmark in the same run (a one-iteration pass of the whole suite drops from about 42s to 2s). Added `BenchmarkEncodeString`, and [`scripts/benchcmp.sh`](scripts/benchcmp.sh) to compare the working tree against a base revision in seconds; see [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
+#### Fixed
+
+- `omitempty` no longer omits an interface field holding a typed nil pointer, map, chan or func, such as `any((*int)(nil))`; it is written as `null`, as in `encoding/json`. Only a nil interface is empty.
+- An unexported embedded field given a JSON name (`` inner `json:"x"` ``) is no longer written when its type is not a struct or pointer to one, or when it is tagged `omitzero` and its type has an `IsZero` method; `encoding/json` in Go 1.27 drops these fields, since it cannot call methods on an unexported field.
+
 ### [v0.10.1](https://github.com/neilotoole/jsoncolor/releases/tag/v0.10.1)
 
 [`MarshalIndent`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#MarshalIndent) now indents inline, and the documentation is brought up to date.

@@ -49,8 +49,8 @@ type (
 	decodeFunc func(decoder, []byte, unsafe.Pointer) ([]byte, error)
 )
 
-// emptyFunc reports whether the value at p is empty for the purposes of the
-// omitempty tag; emptyFuncOf builds one per type. sortFunc orders a slice of
+// emptyFunc reports whether the value at p should be omitted under the
+// omitempty or omitzero tag options; emptyFuncOf and zeroFuncOf build them. sortFunc orders a slice of
 // map keys in place for SortMapKeys; constructMapCodec picks one by key type.
 type (
 	emptyFunc func(unsafe.Pointer) bool
@@ -86,7 +86,7 @@ func typeid(t reflect.Type) unsafe.Pointer {
 }
 
 func constructCachedCodec(t reflect.Type, cache map[unsafe.Pointer]codec) codec {
-	c := constructCodec(t, map[reflect.Type]*structType{}, t.Kind() == reflect.Pointer)
+	c := constructCodec(t, structTypeCache{}, t.Kind() == reflect.Pointer)
 
 	if inlined(t) {
 		c.encode = constructInlineValueEncodeFunc(c.encode)
@@ -96,7 +96,7 @@ func constructCachedCodec(t reflect.Type, cache map[unsafe.Pointer]codec) codec 
 	return c
 }
 
-func constructCodec(t reflect.Type, seen map[reflect.Type]*structType, canAddr bool) (c codec) {
+func constructCodec(t reflect.Type, seen structTypeCache, canAddr bool) (c codec) {
 	switch t {
 	case nullType, nil:
 		c = codec{encode: encoder.encodeNull, decode: decoder.decodeNull}
@@ -232,7 +232,7 @@ func constructCodec(t reflect.Type, seen map[reflect.Type]*structType, canAddr b
 	return c
 }
 
-func constructStringCodec(t reflect.Type, seen map[reflect.Type]*structType, canAddr bool) codec {
+func constructStringCodec(t reflect.Type, seen structTypeCache, canAddr bool) codec {
 	c := constructCodec(t, seen, canAddr)
 	return codec{
 		encode: constructStringEncodeFunc(c.encode),
@@ -258,7 +258,7 @@ func constructStringToIntDecodeFunc(t reflect.Type, decode decodeFunc) decodeFun
 	}
 }
 
-func constructArrayCodec(t reflect.Type, seen map[reflect.Type]*structType, canAddr bool) codec {
+func constructArrayCodec(t reflect.Type, seen structTypeCache, canAddr bool) codec {
 	e := t.Elem()
 	c := constructCodec(e, seen, canAddr)
 	s := alignedSize(e)
@@ -282,7 +282,7 @@ func constructArrayDecodeFunc(size uintptr, t reflect.Type, decode decodeFunc) d
 	}
 }
 
-func constructSliceCodec(t reflect.Type, seen map[reflect.Type]*structType) codec {
+func constructSliceCodec(t reflect.Type, seen structTypeCache) codec {
 	e := t.Elem()
 	s := alignedSize(e)
 
@@ -349,7 +349,7 @@ func constructSliceDecodeFunc(size uintptr, t reflect.Type, decode decodeFunc) d
 	}
 }
 
-func constructMapCodec(t reflect.Type, seen map[reflect.Type]*structType) codec {
+func constructMapCodec(t reflect.Type, seen structTypeCache) codec {
 	var sortKeys sortFunc
 	k := t.Key()
 	v := t.Elem()
@@ -469,7 +469,7 @@ func constructMapDecodeFunc(t reflect.Type, decodeKey, decodeValue decodeFunc) d
 	}
 }
 
-func constructStructCodec(t reflect.Type, seen map[reflect.Type]*structType, canAddr bool) codec {
+func constructStructCodec(t reflect.Type, seen structTypeCache, canAddr bool) codec {
 	st := constructStructType(t, seen, canAddr)
 	return codec{
 		encode: constructStructEncodeFunc(st),
@@ -477,10 +477,26 @@ func constructStructCodec(t reflect.Type, seen map[reflect.Type]*structType, can
 	}
 }
 
-func constructStructType(t reflect.Type, seen map[reflect.Type]*structType, canAddr bool) *structType {
+// structTypeKey identifies a structType within one codec construction.
+// Which marshaling methods a field uses, and how its IsZero method is
+// called, depend on whether the struct is addressable, so a type reached
+// both addressably (behind a pointer, in a slice) and not (by value, in a
+// map) gets a structType for each.
+type structTypeKey struct {
+	typ     reflect.Type
+	canAddr bool
+}
+
+// structTypeCache holds the structTypes built during one codec
+// construction. It also stops the recursion of types that refer to
+// themselves.
+type structTypeCache map[structTypeKey]*structType
+
+func constructStructType(t reflect.Type, seen structTypeCache, canAddr bool) *structType {
 	// Used for preventing infinite recursion on types that have pointers to
 	// themselves.
-	st := seen[t]
+	key := structTypeKey{typ: t, canAddr: canAddr}
+	st := seen[key]
 
 	if st == nil {
 		st = &structType{
@@ -490,7 +506,7 @@ func constructStructType(t reflect.Type, seen map[reflect.Type]*structType, canA
 			typ:         t,
 		}
 
-		seen[t] = st
+		seen[key] = st
 		st.fields = appendStructFields(st.fields, t, 0, seen, canAddr)
 
 		for i := range st.fields {
@@ -587,8 +603,8 @@ type embeddedField struct {
 //
 // The decode side keeps the wrapper at every level, because decoding must
 // allocate the embedded struct when the pointer is nil. The emptiness check
-// is wrapped in two cases: a field tagged omitempty must be tested through
-// the pointer (#59), and a field that is not omitempty but is itself promoted
+// is wrapped in two cases: a field tagged omitempty or omitzero must be
+// tested through the pointer (#59), and a field that is not omitempty but is itself promoted
 // through a further embedded pointer needs a check that the inner pointer is
 // non-nil, since the encoders read only the outermost pointer word, so that
 // check becomes a synthesized omitempty. The inner dereference that such a
@@ -621,7 +637,7 @@ func promoteThroughPointer(embfield embeddedField, subfield structField) structF
 // building block promoteThroughPointer uses for inner embedded pointers.
 func pointerIsNil(p unsafe.Pointer) bool { return *(*unsafe.Pointer)(p) == nil }
 
-func appendStructFields(fields []structField, t reflect.Type, offset uintptr, seen map[reflect.Type]*structType, canAddr bool) []structField { //nolint:gocognit // mirrors encoding/json's field-resolution rules
+func appendStructFields(fields []structField, t reflect.Type, offset uintptr, seen structTypeCache, canAddr bool) []structField { //nolint:gocognit // mirrors encoding/json's field-resolution rules
 	names := make(map[string]struct{})
 	embedded := make([]embeddedField, 0, 10)
 
@@ -668,6 +684,20 @@ func appendStructFields(fields []structField, t reflect.Type, offset uintptr, se
 			}
 		}
 
+		if unexported && isTag {
+			// An unexported embedded field given a JSON name is a regular
+			// field, which encoding/json drops unless it is a struct, or a
+			// pointer to one, whose IsZero it need not call for omitzero:
+			// methods of an unexported field cannot be called.
+			tf := f.Type
+			if tf.Kind() == reflect.Pointer && tf.Name() == "" {
+				tf = tf.Elem()
+			}
+			if tf.Kind() != reflect.Struct || (omitZero && implementsEither(tf, isZeroerType)) {
+				continue
+			}
+		}
+
 		if anonymous && !isTag { // embedded
 			typ := f.Type
 			ptr := f.Type.Kind() == reflect.Pointer
@@ -708,22 +738,9 @@ func appendStructFields(fields []structField, t reflect.Type, offset uintptr, se
 			c = stringify(&f, c)
 		}
 
-		// omitempty and omitzero share one check: the field is omitted when
-		// it is empty (omitempty), zero (omitzero), or either (both tags).
-		var empty emptyFunc
-		switch {
-		case omitEmpty && omitZero:
-			isEmpty, isZero := emptyFuncOf(f.Type), zeroFuncOf(f.Type)
-			empty = func(p unsafe.Pointer) bool { return isEmpty(p) || isZero(p) }
+		empty := omitFuncOf(f.Type, omitEmpty, omitZero, canAddr)
+		if omitEmpty || omitZero {
 			flags |= fieldOmitEmpty
-		case omitZero:
-			empty = zeroFuncOf(f.Type)
-			flags |= fieldOmitEmpty
-		case omitEmpty:
-			empty = emptyFuncOf(f.Type)
-			flags |= fieldOmitEmpty
-		default:
-			empty = emptyFuncOf(f.Type)
 		}
 
 		fields = append(fields, structField{
@@ -847,7 +864,7 @@ func encodeString(s string, flags AppendFlags) string {
 	return *(*string)(unsafe.Pointer(&b))
 }
 
-func constructPointerCodec(t reflect.Type, seen map[reflect.Type]*structType) codec {
+func constructPointerCodec(t reflect.Type, seen structTypeCache) codec {
 	e := t.Elem()
 	c := constructCodec(e, seen, true)
 	return codec{
@@ -1046,7 +1063,9 @@ func emptyFuncOf(t reflect.Type) emptyFunc {
 		return func(p unsafe.Pointer) bool { return *(*unsafe.Pointer)(p) == nil }
 
 	case reflect.Interface:
-		return func(p unsafe.Pointer) bool { return (*iface)(p).ptr == nil }
+		// Only a nil interface is empty: one holding a typed nil pointer,
+		// map, chan or func has a nil data word but is written as null.
+		return func(p unsafe.Pointer) bool { return (*iface)(p).typ == nil }
 	}
 
 	return func(unsafe.Pointer) bool { return false }
@@ -1060,13 +1079,35 @@ type isZeroer interface {
 
 var isZeroerType = reflect.TypeOf((*isZeroer)(nil)).Elem()
 
+// omitFuncOf returns a field's omission check. omitempty and omitzero share
+// one check: the field is omitted when it is empty (omitempty), zero
+// (omitzero), or either (both options). A field with neither option keeps
+// its emptiness check, which is consulted only if fieldOmitEmpty is set.
+func omitFuncOf(t reflect.Type, omitEmpty, omitZero, canAddr bool) emptyFunc {
+	switch {
+	case omitEmpty && omitZero:
+		isEmpty, isZero := emptyFuncOf(t), zeroFuncOf(t, canAddr)
+		return func(p unsafe.Pointer) bool { return isEmpty(p) || isZero(p) }
+	case omitZero:
+		return zeroFuncOf(t, canAddr)
+	default:
+		return emptyFuncOf(t)
+	}
+}
+
+// implementsEither reports whether t or *t implements iface.
+func implementsEither(t, iface reflect.Type) bool {
+	return t.Implements(iface) || reflect.PointerTo(t).Implements(iface)
+}
+
 // zeroFuncOf returns the check behind the omitzero tag option, as in
 // encoding/json: a field is zero if its type's IsZero method reports so, or,
 // when the type has no such method, if it is the zero value of its type
 // (reflect.Value.IsZero). The method is used whether it has a value or a
 // pointer receiver; a nil pointer or interface counts as zero without
-// calling it.
-func zeroFuncOf(t reflect.Type) emptyFunc {
+// calling it. canAddr reports whether the field is addressable, which
+// decides where a pointer-receiver IsZero is called.
+func zeroFuncOf(t reflect.Type, canAddr bool) emptyFunc {
 	switch {
 	case t.Kind() == reflect.Interface && t.Implements(isZeroerType):
 		return func(p unsafe.Pointer) bool {
@@ -1087,15 +1128,28 @@ func zeroFuncOf(t reflect.Type) emptyFunc {
 			return z.IsZero()
 		}
 	case t.Implements(isZeroerType):
+		// A value-receiver method is in *T's method set too; calling it
+		// through *T copies the receiver without boxing it on the heap.
 		return func(p unsafe.Pointer) bool {
-			z, _ := reflect.NewAt(t, p).Elem().Interface().(isZeroer)
+			z, _ := reflect.NewAt(t, p).Interface().(isZeroer)
 			return z.IsZero()
 		}
 	case reflect.PointerTo(t).Implements(isZeroerType):
-		// Called on the field in place, which encoding/json reaches through
-		// an addressable copy; IsZero is not expected to mutate.
+		if canAddr {
+			// Called on the field in place, as encoding/json does for an
+			// addressable value.
+			return func(p unsafe.Pointer) bool {
+				z, _ := reflect.NewAt(t, p).Interface().(isZeroer)
+				return z.IsZero()
+			}
+		}
+		// The field may not be writable, for example a struct literal
+		// passed by value lives in read-only memory, and IsZero may write
+		// to its receiver. Call it on a copy, as encoding/json does.
 		return func(p unsafe.Pointer) bool {
-			z, _ := reflect.NewAt(t, p).Interface().(isZeroer)
+			c := reflect.New(t)
+			c.Elem().Set(reflect.NewAt(t, p).Elem())
+			z, _ := c.Interface().(isZeroer)
 			return z.IsZero()
 		}
 	}
@@ -1107,8 +1161,21 @@ func zeroFuncOf(t reflect.Type) emptyFunc {
 		return func(p unsafe.Pointer) bool { return !*(*bool)(p) }
 	case reflect.Int, reflect.Uint:
 		return func(p unsafe.Pointer) bool { return *(*uint)(p) == 0 }
+	case reflect.Uintptr:
+		return func(p unsafe.Pointer) bool { return *(*uintptr)(p) == 0 }
+	case reflect.Int8, reflect.Uint8:
+		return func(p unsafe.Pointer) bool { return *(*uint8)(p) == 0 }
+	case reflect.Int16, reflect.Uint16:
+		return func(p unsafe.Pointer) bool { return *(*uint16)(p) == 0 }
+	case reflect.Int32, reflect.Uint32:
+		return func(p unsafe.Pointer) bool { return *(*uint32)(p) == 0 }
 	case reflect.Int64, reflect.Uint64:
 		return func(p unsafe.Pointer) bool { return *(*uint64)(p) == 0 }
+	case reflect.Float32:
+		// -0 is zero and NaN is not, as in reflect.Value.IsZero.
+		return func(p unsafe.Pointer) bool { return *(*float32)(p) == 0 }
+	case reflect.Float64:
+		return func(p unsafe.Pointer) bool { return *(*float64)(p) == 0 }
 	case reflect.Pointer, reflect.Map, reflect.Chan, reflect.Func, reflect.UnsafePointer:
 		return func(p unsafe.Pointer) bool { return *(*unsafe.Pointer)(p) == nil }
 	case reflect.Slice:
@@ -1118,8 +1185,8 @@ func zeroFuncOf(t reflect.Type) emptyFunc {
 		return func(p unsafe.Pointer) bool { return (*iface)(p).typ == nil }
 	}
 
-	// Floats (where -0 is not zero), structs, arrays and the remaining
-	// integer sizes: defer to reflect, whose definition encoding/json uses.
+	// Structs, arrays and complex numbers: defer to reflect, whose
+	// definition encoding/json uses.
 	return func(p unsafe.Pointer) bool { return reflect.NewAt(t, p).Elem().IsZero() }
 }
 
@@ -1140,8 +1207,8 @@ type slice struct {
 
 // structType is the cached description of a struct type that the struct
 // encoders and decoder walk. constructStructType builds it once per Go
-// type, including the fields promoted from embedded structs, and the codec
-// for the type closes over it.
+// type and addressability, including the fields promoted from embedded
+// structs, and the codec for the type closes over it.
 type structType struct {
 	// fields lists the members to encode, in output order.
 	fields []structField
