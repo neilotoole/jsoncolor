@@ -22,7 +22,7 @@ From the example [`jc`](./cmd/jc/main.go) app:
 
 ## Usage
 
-Get the package per the normal mechanism (requires Go 1.25+):
+Get the package per the normal mechanism (requires Go 1.26+):
 
 ```shell
 go get -u github.com/neilotoole/jsoncolor
@@ -297,6 +297,13 @@ encoding package, which itself was a fork of the
 [`segmentio/encoding`](https://github.com/segmentio/encoding) JSON encoding package. Note that the
 original `sq` JSON encoder was forked from Segment's codebase at `v0.1.14`, so
 the codebases have diverged significantly by now.
+
+### [Unreleased](https://github.com/neilotoole/jsoncolor/compare/v0.10.1...HEAD)
+
+#### Changed
+
+- Bumped the minimum Go version from 1.25 to 1.26, required by `golang.org/x/sys` v0.50.0. CI now tests on Go 1.26.
+- Dependency bumps: `github.com/mattn/go-colorable` v0.1.15 → v0.1.16, `golang.org/x/sys` v0.47.0 → v0.50.0, `golang.org/x/term` v0.45.0 → v0.48.0.
 
 ### [v0.10.1](https://github.com/neilotoole/jsoncolor/releases/tag/v0.10.1)
 
