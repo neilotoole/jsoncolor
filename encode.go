@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding"
 	"encoding/base64"
+	stdjson "encoding/json"
 	"math"
 	"reflect"
 	"sort"
@@ -1570,11 +1571,22 @@ func (e encoder) encodeJSONMarshaler(b []byte, p unsafe.Pointer, t reflect.Type,
 	m, _ := v.Interface().(Marshaler)
 	j, err := m.MarshalJSON()
 	if err != nil {
-		return b, err
+		return b, marshalerError(v, err, "MarshalJSON")
 	}
 
 	// We effectively delegate to the encodeRawMessage method.
-	return Append(b, RawMessage(j), e.flags, e.clrs, e.indentr)
+	out, err := Append(b, RawMessage(j), e.flags, e.clrs, e.indentr)
+	if err != nil {
+		// Invalid output from MarshalJSON is reported as encoding/json reports
+		// it: the syntax error, wrapped in a *MarshalerError. Asking the
+		// standard library for the syntax error costs nothing on the success
+		// path and keeps its wording.
+		if serr := stdjson.Compact(new(bytes.Buffer), j); serr != nil {
+			return b, marshalerError(v, serr, "MarshalJSON")
+		}
+		return b, err
+	}
+	return out, nil
 }
 
 func (e encoder) encodeTextMarshaler(b []byte, p unsafe.Pointer, t reflect.Type, pointer bool) ([]byte, error) {
@@ -1594,22 +1606,82 @@ func (e encoder) encodeTextMarshaler(b []byte, p unsafe.Pointer, t reflect.Type,
 	tm, _ := v.Interface().(encoding.TextMarshaler)
 	s, err := tm.MarshalText()
 	if err != nil {
-		return b, err
+		return b, marshalerError(v, err, "MarshalText")
 	}
 
+	return e.appendMarshaledText(b, s), nil
+}
+
+func (e encoder) encodeTextAppender(b []byte, p unsafe.Pointer, t reflect.Type, pointer bool) ([]byte, error) {
+	v := reflect.NewAt(t, p)
+
+	if !pointer {
+		v = v.Elem()
+	}
+
+	switch v.Kind() {
+	case reflect.Pointer, reflect.Interface:
+		if v.IsNil() {
+			return e.clrs.appendNull(b), nil
+		}
+	}
+
+	ta, _ := v.Interface().(encoding.TextAppender)
+	s, err := ta.AppendText(nil)
+	if err != nil {
+		return b, marshalerError(v, err, "AppendText")
+	}
+
+	return e.appendMarshaledText(b, s), nil
+}
+
+// appendMarshaledText appends text produced by MarshalText or AppendText as a
+// JSON string, colored by the TextMarshaler color when one is set.
+func (e encoder) appendMarshaledText(b, s []byte) []byte {
 	if e.clrs == nil {
-		return e.doEncodeString(b, unsafe.Pointer(&s)), nil
+		return e.doEncodeString(b, unsafe.Pointer(&s))
 	}
 
 	clr := e.clrs.textMarshalerColor()
 	if len(clr) == 0 {
-		return e.doEncodeString(b, unsafe.Pointer(&s)), nil
+		return e.doEncodeString(b, unsafe.Pointer(&s))
 	}
 
 	b = append(b, clr...)
 	b = e.doEncodeString(b, unsafe.Pointer(&s))
 	b = append(b, ansiReset...)
-	return b, nil
+	return b
+}
+
+// marshalerError wraps err, returned by (or about the output of) the
+// marshaling method named sourceFunc on v, as encoding/json does: in a
+// *MarshalerError whose Type is the pointer type the method was called
+// through, so the message reads "json: error calling <sourceFunc> for type
+// *T: ...".
+func marshalerError(v reflect.Value, err error, sourceFunc string) error {
+	if v.Kind() == reflect.Interface && !v.IsNil() {
+		v = v.Elem()
+	}
+	t := v.Type()
+	if t.Kind() != reflect.Pointer {
+		t = reflect.PointerTo(t)
+	}
+	me := &MarshalerError{Type: t, Err: err}
+	setMarshalerErrorSource(me, sourceFunc)
+	return me
+}
+
+// setMarshalerErrorSource sets the method name that MarshalerError.Error
+// reports. The field is unexported and the standard library has no
+// constructor for it, so it is set by name through reflect; if a future Go
+// release renames it, the message falls back to the standard library's
+// default ("MarshalJSON") rather than failing.
+func setMarshalerErrorSource(me *MarshalerError, sourceFunc string) {
+	f := reflect.ValueOf(me).Elem().FieldByName("sourceFunc")
+	if !f.IsValid() || f.Kind() != reflect.String {
+		return
+	}
+	reflect.NewAt(f.Type(), unsafe.Pointer(f.UnsafeAddr())).Elem().SetString(sourceFunc)
 }
 
 func appendCompactEscapeHTML(dst, src []byte) []byte {

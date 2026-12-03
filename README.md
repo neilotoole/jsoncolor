@@ -300,12 +300,23 @@ the codebases have diverged significantly by now.
 
 ### [Unreleased](https://github.com/neilotoole/jsoncolor/compare/v0.10.1...HEAD)
 
+#### Added
+
+- [#90](https://github.com/neilotoole/jsoncolor/issues/90): Values implementing [`encoding.TextAppender`](https://pkg.go.dev/encoding#TextAppender) are encoded with their `AppendText` method, as in `encoding/json` from Go 1.27: as a JSON string, colored like `MarshalText` output, and as map keys. `AppendText` ranks below `MarshalJSON` and above `MarshalText`.
+
 #### Changed
 
 - Bumped the minimum Go version from 1.25 to 1.27. jsoncolor now tracks Go 1.27's [`encoding/json`](https://pkg.go.dev/encoding/json), which is backed by json/v2 ([#90](https://github.com/neilotoole/jsoncolor/issues/90)); `golang.org/x/sys` v0.50.0 alone requires Go 1.26. CI tests on Go 1.27 and runs `golangci-lint` v2.15.0 (action `v9`).
 - [#90](https://github.com/neilotoole/jsoncolor/issues/90): Invalid UTF-8 in a string is now encoded as the raw replacement character U+FFFD instead of the `\ufffd` escape, matching `encoding/json` in Go 1.27. Both forms decode to the same string, but the output bytes differ.
 - Dependency bumps: `github.com/mattn/go-colorable` v0.1.15 → v0.1.16, `golang.org/x/sys` v0.47.0 → v0.50.0, `golang.org/x/term` v0.45.0 → v0.48.0.
 - Benchmarks: removed `BenchmarkTypeFieldsCache`, a stdlib port that timed an empty stub while building a million permanent `reflect` types, which slowed every later benchmark in the same run (a one-iteration pass of the whole suite drops from about 42s to 2s). Added `BenchmarkEncodeString`, and [`scripts/benchcmp.sh`](scripts/benchcmp.sh) to compare the working tree against a base revision in seconds; see [`CONTRIBUTING.md`](CONTRIBUTING.md).
+
+The following changes bring the encoder's handling of marshaling methods in line with `encoding/json` in Go 1.27 ([#90](https://github.com/neilotoole/jsoncolor/issues/90)). They can change output or error types for code that relied on the previous behavior:
+
+- **Method precedence.** A value uses the first of `MarshalJSON`, `AppendText`, `MarshalText` that its type has, or that its pointer type has when the value is addressable. Previously a value-receiver `MarshalText` could win over a pointer-receiver `MarshalJSON` on an addressable value; now `MarshalJSON` is used.
+- **String-kind map keys.** A map key whose type has string kind is written as its string, even when the type has `MarshalText` or `AppendText`; previously `MarshalText` was called.
+- **Map key order.** A map whose keys are written through `MarshalText` or `AppendText`, or whose string-kind key type has marshaling methods, is sorted by the member name as written, with each invalid UTF-8 byte already replaced by U+FFFD; previously by the raw text. Plain `string` keys still sort by their raw bytes.
+- **Method errors.** An error from `MarshalJSON`, `MarshalText` or `AppendText`, and invalid JSON returned by `MarshalJSON`, is returned as a [`*MarshalerError`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#MarshalerError) naming the method and the receiver's pointer type, which unwraps to the original error. Previously the method's error was returned unwrapped, and invalid `MarshalJSON` output as an `*UnsupportedValueError`.
 
 ### [v0.10.1](https://github.com/neilotoole/jsoncolor/releases/tag/v0.10.1)
 

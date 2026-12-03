@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 	"unicode"
+	"unicode/utf8"
 	"unsafe"
 )
 
@@ -206,20 +207,8 @@ func constructCodec(t reflect.Type, seen map[reflect.Type]*structType, canAddr b
 
 	p := reflect.PointerTo(t)
 
-	if canAddr {
-		switch {
-		case p.Implements(jsonMarshalerType):
-			c.encode = constructJSONMarshalerEncodeFunc(t, true)
-		case p.Implements(textMarshalerType):
-			c.encode = constructTextMarshalerEncodeFunc(t, true)
-		}
-	}
-
-	switch {
-	case t.Implements(jsonMarshalerType):
-		c.encode = constructJSONMarshalerEncodeFunc(t, false)
-	case t.Implements(textMarshalerType):
-		c.encode = constructTextMarshalerEncodeFunc(t, false)
+	if encode := constructMethodEncodeFunc(t, canAddr); encode != nil {
+		c.encode = encode
 	}
 
 	switch {
@@ -293,16 +282,8 @@ func constructSliceCodec(t reflect.Type, seen map[reflect.Type]*structType) code
 		p := reflect.PointerTo(e)
 		c := codec{}
 
-		switch {
-		case e.Implements(jsonMarshalerType):
-			c.encode = constructJSONMarshalerEncodeFunc(e, false)
-		case e.Implements(textMarshalerType):
-			c.encode = constructTextMarshalerEncodeFunc(e, false)
-		case p.Implements(jsonMarshalerType):
-			c.encode = constructJSONMarshalerEncodeFunc(e, true)
-		case p.Implements(textMarshalerType):
-			c.encode = constructTextMarshalerEncodeFunc(e, true)
-		}
+		// Slice elements are addressable, so pointer-receiver methods apply.
+		c.encode = constructMethodEncodeFunc(e, true)
 
 		switch {
 		case e.Implements(jsonUnmarshalerType):
@@ -386,57 +367,83 @@ func constructMapCodec(t reflect.Type, seen map[reflect.Type]*structType) codec 
 		encode = constructMapStringStringSliceEncodeFunc(vc.encode)
 	}
 
-	if k.Implements(textMarshalerType) || reflect.PointerTo(k).Implements(textUnmarshalerType) {
-		kc.encode = constructTextMarshalerEncodeFunc(k, false)
-		kc.decode = constructTextUnmarshalerDecodeFunc(k, true)
-
-		sortKeys = func(keys []reflect.Value) {
-			sort.Slice(keys, func(i, j int) bool {
-				// This is a performance abomination but the use case is rare
-				// enough that it shouldn't be a problem in practice.
-				tm1, _ := keys[i].Interface().(encoding.TextMarshaler)
-				tm2, _ := keys[j].Interface().(encoding.TextMarshaler)
-				k1, _ := tm1.MarshalText()
-				k2, _ := tm2.MarshalText()
-				return string(k1) < string(k2)
-			})
-		}
-	} else {
-		switch k.Kind() {
-		case reflect.String:
-			kc.encode = encoder.encodeKey
-			kc.decode = decoder.decodeString
-
+	// Map keys are encoded as encoding/json does as of Go 1.27. Keys are never
+	// addressable, so only value-receiver methods apply, and MarshalJSON is
+	// never used for a key. A key of string kind is written as its string,
+	// even when its type has text methods; any other key uses AppendText,
+	// then MarshalText, then the decimal form of an integer.
+	//
+	// Members are sorted by name. Keys of a plain string type sort by their
+	// raw string. Every other key, including a string-kind key whose type has
+	// marshaling methods, sorts by its name as written, in which each invalid
+	// UTF-8 byte has become U+FFFD.
+	switch kind := k.Kind(); {
+	case kind == reflect.String:
+		kc.encode = encoder.encodeKey
+		if hasMarshalingMethods(k) {
+			sortKeys = func(keys []reflect.Value) {
+				sortKeysByName(keys, func(k reflect.Value) string { return k.String() })
+			}
+		} else {
 			sortKeys = func(keys []reflect.Value) {
 				sort.Slice(keys, func(i, j int) bool { return keys[i].String() < keys[j].String() })
 			}
-
-		case reflect.Int,
-			reflect.Int8,
-			reflect.Int16,
-			reflect.Int32,
-			reflect.Int64:
-			kc = constructStringCodec(k, seen, false)
-
-			sortKeys = func(keys []reflect.Value) {
-				sort.Slice(keys, func(i, j int) bool { return intStringsAreSorted(keys[i].Int(), keys[j].Int()) })
-			}
-
-		case reflect.Uint,
-			reflect.Uintptr,
-			reflect.Uint8,
-			reflect.Uint16,
-			reflect.Uint32,
-			reflect.Uint64:
-			kc = constructStringCodec(k, seen, false)
-
-			sortKeys = func(keys []reflect.Value) {
-				sort.Slice(keys, func(i, j int) bool { return uintStringsAreSorted(keys[i].Uint(), keys[j].Uint()) })
-			}
-
-		default:
-			return constructUnsupportedTypeCodec(t)
 		}
+
+	case k.Implements(textAppenderType):
+		kc.encode = constructTextAppenderEncodeFunc(k, false)
+		sortKeys = func(keys []reflect.Value) {
+			sortKeysByName(keys, func(k reflect.Value) string {
+				// An error sorts the key as ""; encoding it then reports the error.
+				ta, _ := k.Interface().(encoding.TextAppender)
+				b, _ := ta.AppendText(nil)
+				return string(b)
+			})
+		}
+
+	case k.Implements(textMarshalerType):
+		kc.encode = constructTextMarshalerEncodeFunc(k, false)
+		sortKeys = func(keys []reflect.Value) {
+			sortKeysByName(keys, func(k reflect.Value) string {
+				// An error sorts the key as ""; encoding it then reports the error.
+				tm, _ := k.Interface().(encoding.TextMarshaler)
+				b, _ := tm.MarshalText()
+				return string(b)
+			})
+		}
+
+	case isIntKind(kind):
+		kc.encode = constructStringCodec(k, seen, false).encode
+		sortKeys = func(keys []reflect.Value) {
+			sort.Slice(keys, func(i, j int) bool { return intStringsAreSorted(keys[i].Int(), keys[j].Int()) })
+		}
+
+	case isUintKind(kind):
+		kc.encode = constructStringCodec(k, seen, false).encode
+		sortKeys = func(keys []reflect.Value) {
+			sort.Slice(keys, func(i, j int) bool { return uintStringsAreSorted(keys[i].Uint(), keys[j].Uint()) })
+		}
+	}
+
+	// Key decoding is unchanged; its parity with Go 1.27 is tracked in
+	// https://github.com/neilotoole/jsoncolor/issues/90.
+	switch kind := k.Kind(); {
+	case k.Implements(textMarshalerType) || reflect.PointerTo(k).Implements(textUnmarshalerType):
+		kc.decode = constructTextUnmarshalerDecodeFunc(k, true)
+	case kind == reflect.String:
+		kc.decode = decoder.decodeString
+	case isIntKind(kind), isUintKind(kind):
+		kc.decode = constructStringCodec(k, seen, false).decode
+	}
+
+	// A key type may be encodable but not decodable, or the reverse; the map
+	// then reports an unsupported type only for the direction it lacks.
+	if kc.encode == nil && kc.decode == nil {
+		return constructUnsupportedTypeCodec(t)
+	}
+	unsupported := constructUnsupportedTypeCodec(t)
+	if kc.encode == nil {
+		encode = unsupported.encode
 	}
 
 	if inlined(v) {
@@ -447,9 +454,14 @@ func constructMapCodec(t reflect.Type, seen map[reflect.Type]*structType) codec 
 		encode = constructMapEncodeFunc(t, kc.encode, vc.encode, sortKeys)
 	}
 
+	decode := unsupported.decode
+	if kc.decode != nil {
+		decode = constructMapDecodeFunc(t, kc.decode, vc.decode)
+	}
+
 	return codec{
 		encode: encode,
-		decode: constructMapDecodeFunc(t, kc.decode, vc.decode),
+		decode: decode,
 	}
 }
 
@@ -902,6 +914,116 @@ func constructTextMarshalerEncodeFunc(t reflect.Type, pointer bool) encodeFunc {
 	}
 }
 
+func constructTextAppenderEncodeFunc(t reflect.Type, pointer bool) encodeFunc {
+	return func(e encoder, b []byte, p unsafe.Pointer) ([]byte, error) {
+		return e.encodeTextAppender(b, p, t, pointer)
+	}
+}
+
+// constructMethodEncodeFunc returns the encodeFunc for a value of type t that
+// marshals itself, or nil if t's own encoding applies. As in encoding/json
+// (Go 1.27), the methods rank MarshalJSON, then AppendText, then MarshalText;
+// each counts when t has it, or when *t has it and the value is addressable
+// (canAddr). The first method found wins, so an addressable value whose
+// pointer has MarshalJSON uses it even if t itself has MarshalText.
+func constructMethodEncodeFunc(t reflect.Type, canAddr bool) encodeFunc {
+	p := reflect.PointerTo(t)
+	methods := [...]struct {
+		iface     reflect.Type
+		construct func(reflect.Type, bool) encodeFunc
+	}{
+		{jsonMarshalerType, constructJSONMarshalerEncodeFunc},
+		{textAppenderType, constructTextAppenderEncodeFunc},
+		{textMarshalerType, constructTextMarshalerEncodeFunc},
+	}
+	for _, m := range methods {
+		switch {
+		case t.Implements(m.iface):
+			return m.construct(t, false)
+		case canAddr && p.Implements(m.iface):
+			return m.construct(t, true)
+		}
+	}
+	return nil
+}
+
+// hasMarshalingMethods reports whether t, or a pointer to t, implements any
+// of the marshaling or unmarshaling interfaces encoding/json recognizes.
+// encoding/json (Go 1.27) sorts a map whose key type has any of them by
+// written member name rather than by raw key.
+func hasMarshalingMethods(t reflect.Type) bool {
+	p := reflect.PointerTo(t)
+	for _, iface := range [...]reflect.Type{
+		jsonMarshalerType, textAppenderType, textMarshalerType,
+		jsonUnmarshalerType, textUnmarshalerType,
+	} {
+		if t.Implements(iface) || p.Implements(iface) {
+			return true
+		}
+	}
+	return false
+}
+
+// sortKeysByName sorts map keys by member name, as encoding/json (Go 1.27)
+// does for keys that are not of a plain string type: by the name as written,
+// in which each invalid UTF-8 byte has become U+FFFD. name returns a key's
+// unescaped name; it is called once per key.
+func sortKeysByName(keys []reflect.Value, name func(reflect.Value) string) {
+	names := make([]string, len(keys))
+	for i, k := range keys {
+		names[i] = toValidUTF8(name(k))
+	}
+	sort.Sort(keysByName{keys: keys, names: names})
+}
+
+type keysByName struct {
+	keys  []reflect.Value
+	names []string
+}
+
+func (s keysByName) Len() int           { return len(s.keys) }
+func (s keysByName) Less(i, j int) bool { return s.names[i] < s.names[j] }
+func (s keysByName) Swap(i, j int) {
+	s.keys[i], s.keys[j] = s.keys[j], s.keys[i]
+	s.names[i], s.names[j] = s.names[j], s.names[i]
+}
+
+// toValidUTF8 replaces each invalid UTF-8 byte in s with U+FFFD, matching
+// what the encoder writes. Unlike strings.ToValidUTF8, it replaces every
+// invalid byte, not each run of them.
+func toValidUTF8(s string) string {
+	if utf8.ValidString(s) {
+		return s
+	}
+	b := make([]byte, 0, len(s)+8)
+	for i := 0; i < len(s); {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		if r == utf8.RuneError && size == 1 {
+			b = append(b, "\uFFFD"...)
+		} else {
+			b = append(b, s[i:i+size]...)
+		}
+		i += size
+	}
+	return string(b)
+}
+
+func isIntKind(k reflect.Kind) bool {
+	switch k {
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		return true
+	}
+	return false
+}
+
+func isUintKind(k reflect.Kind) bool {
+	switch k {
+	case reflect.Uint, reflect.Uintptr, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		return true
+	}
+	return false
+}
+
 func constructTextUnmarshalerDecodeFunc(t reflect.Type, pointer bool) decodeFunc {
 	return func(d decoder, b []byte, p unsafe.Pointer) ([]byte, error) {
 		return d.decodeTextUnmarshaler(b, p, t, pointer)
@@ -1263,5 +1385,6 @@ var (
 	jsonMarshalerType   = reflect.TypeOf((*Marshaler)(nil)).Elem()
 	jsonUnmarshalerType = reflect.TypeOf((*Unmarshaler)(nil)).Elem()
 	textMarshalerType   = reflect.TypeOf((*encoding.TextMarshaler)(nil)).Elem()
+	textAppenderType    = reflect.TypeOf((*encoding.TextAppender)(nil)).Elem()
 	textUnmarshalerType = reflect.TypeOf((*encoding.TextUnmarshaler)(nil)).Elem()
 )
