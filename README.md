@@ -305,6 +305,7 @@ the codebases have diverged significantly by now.
 - Bumped the minimum Go version from 1.25 to 1.27. jsoncolor now tracks Go 1.27's [`encoding/json`](https://pkg.go.dev/encoding/json), which is backed by json/v2 ([#90](https://github.com/neilotoole/jsoncolor/issues/90)); `golang.org/x/sys` v0.50.0 alone requires Go 1.26. CI tests on Go 1.27 and runs `golangci-lint` v2.15.0 (action `v9`).
 - [#90](https://github.com/neilotoole/jsoncolor/issues/90): Invalid UTF-8 in a string is now encoded as the raw replacement character U+FFFD instead of the `\ufffd` escape, matching `encoding/json` in Go 1.27. Both forms decode to the same string, but the output bytes differ.
 - Dependency bumps: `github.com/mattn/go-colorable` v0.1.15 → v0.1.16, `golang.org/x/sys` v0.47.0 → v0.50.0, `golang.org/x/term` v0.45.0 → v0.48.0.
+- Benchmarks: removed `BenchmarkTypeFieldsCache`, a stdlib port that timed an empty stub while building a million permanent `reflect` types, which slowed every later benchmark in the same run (a one-iteration pass of the whole suite drops from about 42s to 2s). Added `BenchmarkEncodeString`, and [`scripts/benchcmp.sh`](scripts/benchcmp.sh) to compare the working tree against a base revision in seconds; see [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ### [v0.10.1](https://github.com/neilotoole/jsoncolor/releases/tag/v0.10.1)
 
