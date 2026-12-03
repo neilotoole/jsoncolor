@@ -17,7 +17,7 @@ func typedslicecopy(elemType unsafe.Pointer, dst, src slice) int
 
 func extendSlice(t reflect.Type, s *slice, n int) slice {
 	elemTypeRef := t.Elem()
-	elemTypePtr := ((*iface)(unsafe.Pointer(&elemTypeRef))).ptr
+	elemTypePtr := (*iface)(unsafe.Pointer(&elemTypeRef)).ptr
 
 	d := slice{
 		data: unsafe_NewArray(elemTypePtr, n),

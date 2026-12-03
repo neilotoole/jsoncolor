@@ -22,7 +22,7 @@ From the example [`jc`](./cmd/jc/main.go) app:
 
 ## Usage
 
-Get the package per the normal mechanism (requires Go 1.26+):
+Get the package per the normal mechanism (requires Go 1.27+):
 
 ```shell
 go get -u github.com/neilotoole/jsoncolor
@@ -302,7 +302,8 @@ the codebases have diverged significantly by now.
 
 #### Changed
 
-- Bumped the minimum Go version from 1.25 to 1.26, required by `golang.org/x/sys` v0.50.0. CI now tests on Go 1.26.
+- Bumped the minimum Go version from 1.25 to 1.27. jsoncolor now tracks Go 1.27's [`encoding/json`](https://pkg.go.dev/encoding/json), which is backed by json/v2 ([#90](https://github.com/neilotoole/jsoncolor/issues/90)); `golang.org/x/sys` v0.50.0 alone requires Go 1.26. CI tests on Go 1.27 and runs `golangci-lint` v2.15.0 (action `v9`).
+- [#90](https://github.com/neilotoole/jsoncolor/issues/90): Invalid UTF-8 in a string is now encoded as the raw replacement character U+FFFD instead of the `\ufffd` escape, matching `encoding/json` in Go 1.27. Both forms decode to the same string, but the output bytes differ.
 - Dependency bumps: `github.com/mattn/go-colorable` v0.1.15 → v0.1.16, `golang.org/x/sys` v0.47.0 → v0.50.0, `golang.org/x/term` v0.45.0 → v0.48.0.
 
 ### [v0.10.1](https://github.com/neilotoole/jsoncolor/releases/tag/v0.10.1)

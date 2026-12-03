@@ -51,8 +51,10 @@ func cmpShapes(tb testing.TB) []struct {
 	}
 	structs := make([]cmpStruct, 100)
 	for i := range structs {
-		structs[i] = cmpStruct{ID: int64(i), Name: "Alice Example", Email: "alice@example.com", Active: i%2 == 0,
-			Score: float64(i) / 3, Count: i * 11, Tags: []string{"a", "bb", "ccc"}, Created: time.Unix(1631659220+int64(i), 0).UTC()}
+		structs[i] = cmpStruct{
+			ID: int64(i), Name: "Alice Example", Email: "alice@example.com", Active: i%2 == 0,
+			Score: float64(i) / 3, Count: i * 11, Tags: []string{"a", "bb", "ccc"}, Created: time.Unix(1631659220+int64(i), 0).UTC(),
+		}
 	}
 	rows := make([][]interface{}, 100)
 	for i := range rows {

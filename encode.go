@@ -323,8 +323,11 @@ func (e encoder) encodeString(b []byte, p unsafe.Pointer) ([]byte, error) {
 		r, size := utf8.DecodeRuneInString(s[j:])
 
 		if r == utf8.RuneError && size == 1 {
+			// Invalid UTF-8 is replaced with U+FFFD, written as the raw
+			// rune (not the \ufffd escape) to match encoding/json as of
+			// Go 1.27, whose json/v2 backend does the same.
 			b = append(b, s[i:j]...)
-			b = append(b, `\ufffd`...)
+			b = append(b, "\ufffd"...)
 			i = j + size
 			j = i
 			continue

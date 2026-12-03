@@ -13,8 +13,8 @@ that emits colorized JSON. It is layered onto a fork of
 
 ## Prerequisites
 
-- Go **1.26** or newer (see the `go` directive in [`go.mod`](go.mod)).
-- [`golangci-lint`](https://golangci-lint.run) v2 (CI runs v2.12.2).
+- Go **1.27** or newer (see the `go` directive in [`go.mod`](go.mod)).
+- [`golangci-lint`](https://golangci-lint.run) v2 (CI runs v2.15.0).
 
 ## Development
 
