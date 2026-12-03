@@ -4,24 +4,8 @@ package jsoncolor
 
 import (
 	"bytes"
-	"reflect"
-	"sync"
 	"testing"
 )
-
-// Field cache used in golang_bench_test.go
-var fieldCache = sync.Map{}
-
-func cachedTypeFields(reflect.Type) {}
-
-// Fake test env for golang_bench_test.go
-type testenvShim struct{}
-
-func (ts testenvShim) Builder() string {
-	return ""
-}
-
-var testenv testenvShim
 
 // Fake scanner for golang_decode_test.go
 type scanner struct{}

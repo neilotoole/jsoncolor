@@ -24,10 +24,24 @@ go test ./...
 golangci-lint run ./...
 ```
 
-Run the encoding benchmarks with:
+Run the encoding benchmark behind the README table with:
 
 ```shell
-go test -bench=BenchmarkEncode -benchtime=5s
+go test -run='^$' -bench='^BenchmarkEncode$' -benchtime=5s
+```
+
+The full suite has hundreds of benchmarks and takes several minutes at the
+default `-benchtime`, so select the ones you need. To check whether a change
+affects performance, compare the working tree against `master` with
+[`scripts/benchcmp.sh`](scripts/benchcmp.sh). It runs both sides in
+alternating rounds and summarizes them with
+[`benchstat`](https://pkg.go.dev/golang.org/x/perf/cmd/benchstat), in seconds
+rather than minutes:
+
+```shell
+scripts/benchcmp.sh                     # string encoding (BenchmarkEncodeString)
+scripts/benchcmp.sh -r '^(BenchmarkEncodeString|BenchmarkCodeEncoder|BenchmarkCodeMarshal)$'
+scripts/benchcmp.sh -h                  # options: base revision, regex, benchtime, rounds
 ```
 
 ## Submitting a change

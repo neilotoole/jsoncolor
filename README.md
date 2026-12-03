@@ -304,6 +304,7 @@ the codebases have diverged significantly by now.
 
 - Bumped the minimum Go version from 1.25 to 1.26, required by `golang.org/x/sys` v0.50.0. CI now tests on Go 1.26.
 - Dependency bumps: `github.com/mattn/go-colorable` v0.1.15 → v0.1.16, `golang.org/x/sys` v0.47.0 → v0.50.0, `golang.org/x/term` v0.45.0 → v0.48.0.
+- Benchmarks: removed `BenchmarkTypeFieldsCache`, a stdlib port that timed an empty stub while building a million permanent `reflect` types, which slowed every later benchmark in the same run (a one-iteration pass of the whole suite drops from about 42s to 2s). Added `BenchmarkEncodeString`, and [`scripts/benchcmp.sh`](scripts/benchcmp.sh) to compare the working tree against a base revision in seconds; see [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ### [v0.10.1](https://github.com/neilotoole/jsoncolor/releases/tag/v0.10.1)
 
