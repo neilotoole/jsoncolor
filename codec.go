@@ -519,10 +519,8 @@ func constructMapEncodeFunc(t reflect.Type, keys mapKeyEncoding, encodeValue enc
 func constructMapDecodeFunc(t reflect.Type, decodeKey, decodeValue decodeFunc) decodeFunc {
 	kt := t.Key()
 	vt := t.Elem()
-	kz := reflect.Zero(kt)
-	vz := reflect.Zero(vt)
 	return func(d decoder, b []byte, p unsafe.Pointer) ([]byte, error) {
-		return d.decodeMap(b, p, t, kt, vt, kz, vz, decodeKey, decodeValue)
+		return d.decodeMap(b, p, t, kt, vt, decodeKey, decodeValue)
 	}
 }
 
@@ -776,8 +774,11 @@ func appendStructFields(fields []structField, t reflect.Type, offset uintptr, se
 
 		if stringifyEnabled {
 			// A marshaling method takes precedence over the string option,
-			// in each direction, as in encoding/json.
-			wrapEncode := constructMethodEncodeFunc(f.Type, canAddr) == nil
+			// in each direction, as in encoding/json. Number has one (in
+			// Go 1.27, MarshalJSONTo), which quotes it under the option, but
+			// is encoded here without it, so it is quoted here too.
+			wrapEncode := constructMethodEncodeFunc(f.Type, canAddr) == nil ||
+				f.Type == numberType || f.Type == numberPtrType
 			wrapDecode := !hasUnmarshalingMethods(f.Type)
 			c = stringify(&f, c, wrapEncode, wrapDecode)
 		}
@@ -908,7 +909,17 @@ func stringify(f *reflect.StructField, c codec, wrapEncode, wrapDecode bool) cod
 			case reflect.String:
 				color = stringColor
 			}
-			c.encode = constructStringEncodeFunc(c.encode, color, ptr)
+			encode := c.encode
+			if typ == numberType {
+				// A Number is written quoted, and an invalid one fails
+				// naming the quoted value, as in encoding/json.
+				color = numberColor
+				encode = encoder.encodeQuotedNumber
+				if ptr {
+					encode = constructPointerEncodeFunc(numberPtrType, encode)
+				}
+			}
+			c.encode = constructStringEncodeFunc(encode, color, ptr)
 		}
 		if wrapDecode {
 			c.decode = constructStringDecodeFunc(c.decode)
@@ -1067,10 +1078,42 @@ func constructNilPointerMethodEncodeFunc(t reflect.Type, method encodeFunc) enco
 	dynamic := constructMaybeEmptyInterfaceEncoderFunc(t)
 	return func(e encoder, b []byte, p unsafe.Pointer) ([]byte, error) {
 		if v := reflect.NewAt(t, p).Elem(); !v.IsNil() && v.Elem().Kind() == reflect.Pointer && v.Elem().IsNil() {
-			return method(e, b, p)
+			var err error
+			b, err = method(e, b, p)
+			return b, nilReceiverError(err, t)
 		}
 		return dynamic(e, b, p)
 	}
+}
+
+// nilReceiverTypes maps each marshaler interface whose method encoding/json
+// calls on a nil pointer to the receiver type its errors then name. It
+// cannot call the method on the nil pointer itself, so it wraps the
+// pointer in a struct that embeds the interface and calls the method
+// promoted from there: a *MarshalerError names that struct's pointer type.
+var nilReceiverTypes = map[reflect.Type]reflect.Type{
+	jsonMarshalerType: reflect.TypeFor[*struct{ Marshaler }](),
+	textMarshalerType: reflect.TypeFor[*struct{ encoding.TextMarshaler }](),
+	textAppenderType:  reflect.TypeFor[*struct{ encoding.TextAppender }](),
+}
+
+// nilReceiverError returns err, the error of the method of the interface
+// type t called on a nil pointer, naming the receiver type encoding/json
+// names; see nilReceiverTypes.
+func nilReceiverError(err error, t reflect.Type) error {
+	w := nilReceiverTypes[t]
+	if w == nil {
+		return err
+	}
+	switch err := err.(type) { //nolint:errorlint // errors made here, never wrapped
+	case *MarshalerError:
+		err.Type = w
+	case *depthError:
+		if err.method != "" {
+			err.v = reflect.Zero(w)
+		}
+	}
+	return err
 }
 
 // hasMarshalingMethods reports whether t, or a pointer to t, implements any
@@ -1267,7 +1310,9 @@ func inlined(t reflect.Type) bool {
 	// memory. Restating it missed arrays, so [1]*T values crashed. An
 	// interface type is never pointer-shaped (its values are two words),
 	// but its zero value converts to a nil interface, so it is excluded.
-	if t.Kind() == reflect.Interface {
+	// So is every type that is not one word in size, before its zero
+	// value, which could be gigabytes (*[1 << 31]byte), is made.
+	if t.Kind() == reflect.Interface || t.Size() != unsafe.Sizeof(uintptr(0)) {
 		return false
 	}
 	x := reflect.Zero(t).Interface()

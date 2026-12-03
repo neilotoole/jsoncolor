@@ -6,6 +6,8 @@ import (
 	"bytes"
 	stdjson "encoding/json"
 	"errors"
+	"runtime"
+	"runtime/debug"
 	"strings"
 	"testing"
 
@@ -150,6 +152,13 @@ func depthCases() []struct {
 		{"raw/RawMessage_whitespace", rawPrefixed[5]},
 		{"raw/MarshalJSON_leading_whitespace", rawPrefixed[6]},
 		{"raw/RawMessage_leading_whitespace", rawPrefixed[7]},
+		// Invalid output, too deep before, or after, its syntax error;
+		// invalid output can be too deep in fewer than two bytes a level.
+		{"raw/MarshalJSON_deep_then_invalid", []any{dRawJSON(strings.Repeat("[", 10001) + "1 2")}},
+		{"raw/MarshalJSON_short_deep_then_invalid", []any{dRawJSON(strings.Repeat("[", 10000) + "1 2")}},
+		{"raw/MarshalJSON_unclosed_deep", map[string]any{"a": dRawJSON(strings.Repeat("[", 10000))}},
+		{"raw/MarshalJSON_invalid_then_deep", []any{dRawJSON("[1 2," + strings.Repeat("[", 10001))}},
+		{"raw/RawMessage_invalid_then_deep", []any{stdjson.RawMessage(`{"a" ` + strings.Repeat("[", 10001))}},
 	}
 }
 
@@ -185,11 +194,6 @@ func TestMarshal_DepthMatchesStdlib(t *testing.T) {
 func requireSameDepthResult(t *testing.T, want []byte, wantErr error, got []byte, gotErr error) {
 	t.Helper()
 	requireSameResult(t, want, wantErr, got, gotErr)
-	var wantSE, gotSE *stdjson.SyntaxError
-	if errorsAs(wantErr, &wantSE) {
-		require.True(t, errorsAs(gotErr, &gotSE), "got %T, want a *SyntaxError", gotErr)
-		require.Equal(t, wantSE.Offset, gotSE.Offset)
-	}
 }
 
 // TestEncode_DepthErrorResets verifies that an Encoder that fails on a
@@ -211,6 +215,39 @@ func TestEncode_DepthErrorResets(t *testing.T) {
 // errorsAs is errors.As, for a target of a concrete pointer type.
 func errorsAs[T error](err error, target *T) bool { return errors.As(err, target) }
 
+// TestMarshal_VeryDeepRawOutput verifies that MarshalJSON output and a
+// RawMessage nested far past the maximum depth fail as in encoding/json
+// rather than overflowing the stack while they are parsed, which once
+// recursed once per level before the depth was checked. The stack is
+// limited, so that the old code fails quickly.
+func TestMarshal_VeryDeepRawOutput(t *testing.T) {
+	defer debug.SetMaxStack(debug.SetMaxStack(64 << 20))
+	const n = 1_000_000
+	deep := strings.Repeat("[", n) + strings.Repeat("]", n)
+	for _, v := range []any{dRawJSON(deep), []any{stdjson.RawMessage(deep)}} {
+		want, wantErr := stdjson.Marshal(v)
+		got, gotErr := jsoncolor.Marshal(v)
+		requireSameResult(t, want, wantErr, got, gotErr)
+	}
+}
+
+// TestMarshal_LargeArrayMapValues verifies that building the encoder for a
+// map whose values are large arrays does not allocate an array, as it once
+// did (twice) to learn whether the array type was pointer-shaped.
+func TestMarshal_LargeArrayMapValues(t *testing.T) {
+	type big struct {
+		M map[string][1 << 28]byte
+		P *[1 << 28]byte
+	}
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	got, err := jsoncolor.Marshal(big{})
+	runtime.ReadMemStats(&after)
+	require.NoError(t, err)
+	require.Equal(t, `{"M":null,"P":null}`, string(got))
+	require.Less(t, after.TotalAlloc-before.TotalAlloc, uint64(64<<20))
+}
+
 // TestMarshal_RecursiveTypes verifies that types that refer to themselves
 // other than through a struct (a named slice, map, array or pointer), which
 // once overflowed the stack while their codec was built, encode and decode
@@ -218,7 +255,11 @@ func errorsAs[T error](err error, target *T) bool { return errors.As(err, target
 func TestMarshal_RecursiveTypes(t *testing.T) {
 	var p dP
 	for _, v := range []any{
-		dS{dS{}, nil}, dM{"a": dM{"b": nil}}, dA{}, dA{&dA{}}, dP(nil), &p,
+		dS{dS{}, nil},
+		dM{"a": dM{"b": nil}},
+		dA{},
+		dA{&dA{}},
+		dP(nil), &p,
 		struct{ T dM }{dM{"x": {}}},
 	} {
 		want, wantErr := stdjson.Marshal(v)
@@ -243,9 +284,14 @@ func TestMarshal_PointerShapedArrays(t *testing.T) {
 	x := 7
 	type onePtr struct{ P *int }
 	for _, v := range []any{
-		[1]*int{&x}, [1]*int{}, [1]onePtr{{&x}}, [1][1]*int{{&x}},
-		struct{ A [1]*int }{[1]*int{&x}}, map[string][1]*int{"a": {&x}},
-		[1]map[string]int{{"a": 1}}, []any{[1]*int{&x}},
+		[1]*int{&x},
+		[1]*int{},
+		[1]onePtr{{&x}},
+		[1][1]*int{{&x}},
+		struct{ A [1]*int }{[1]*int{&x}},
+		map[string][1]*int{"a": {&x}},
+		[1]map[string]int{{"a": 1}},
+		[]any{[1]*int{&x}},
 	} {
 		want, wantErr := stdjson.Marshal(v)
 		got, gotErr := jsoncolor.Marshal(v)

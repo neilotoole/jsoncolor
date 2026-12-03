@@ -179,7 +179,14 @@ func TestMarshal_MarshalJSONToMatchesStdlib(t *testing.T) {
 // fails as it does in encoding/json.
 func TestMarshal_MarshalJSONToDepthMatchesStdlib(t *testing.T) {
 	deep := strings.Repeat("[", 9998) + "0" + strings.Repeat("]", 9998)
-	values := []any{mToDeep(10000), mToDeep(10001), []mToDeep{10000}, map[string]any{"a": []mToDeep{9999}}}
+	values := []any{
+		mToDeep(10000), mToDeep(10001),
+		[]mToDeep{10000},
+		map[string]any{"a": []mToDeep{9999}},
+		// Too deep on its own as well as in place.
+		map[string]any{"abc": []any{1, mToDeep(10001)}},
+		[]any{"<", mToDeep(10001)},
+	}
 	// encoding/json reports the offset in what the method wrote, before its
 	// whitespace is dropped and HTML characters escaped.
 	for _, prefix := range []string{`{"a":"<","b":`, `{"a":"\u003c","b":`, "{\n \"a\"  :  \"<\", \"b\" : "} {

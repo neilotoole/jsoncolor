@@ -229,14 +229,29 @@ func marshalPooled(x interface{}, indentr *Indenter) ([]byte, error) {
 // Unmarshal is documented at https://golang.org/pkg/encoding/json/#Unmarshal
 func Unmarshal(b []byte, x interface{}) error {
 	r, err := Parse(b, x, 0)
-	if len(r) != 0 {
-		var e *SyntaxError
-		if !errors.As(err, &e) {
-			// The encoding/json package prioritizes reporting errors caused by
-			// unexpected trailing bytes over other issues; here we emulate this
-			// behavior by overriding the error.
-			err = syntaxError(r, "invalid character '%c' after top-level value", r[0])
-		}
+	if len(r) == 0 {
+		return err
+	}
+	var e *SyntaxError
+	if errors.As(err, &e) {
+		return err
+	}
+	if err == nil {
+		// The encoding/json package prioritizes reporting errors caused by
+		// unexpected trailing bytes over other issues; here we emulate this
+		// behavior by overriding the error.
+		return syntaxError(r, "invalid character '%c' after top-level value", r[0])
+	}
+	// A decoder that failed partway, such as on a map key's UnmarshalText
+	// error, leaves input that is not trailing. encoding/json reports a
+	// syntax error anywhere in the input first, so its error stands only if
+	// the input as a whole is valid.
+	_, rest, perr := parseValue(skipSpaces(b))
+	if perr != nil {
+		return perr
+	}
+	if rest = skipSpaces(rest); len(rest) != 0 {
+		return syntaxError(rest, "invalid character '%c' after top-level value", rest[0])
 	}
 	return err
 }

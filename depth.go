@@ -111,9 +111,30 @@ type depthError struct {
 	// chain reports that the error came from hop rather than enter: too
 	// many pointers in a row rather than too many containers.
 	chain bool
+
+	// syntax, when set, is not about depth: the output of method was
+	// invalid, at syntax.Offset within it. Like the depth, encoding/json
+	// reports it at its offset in the output as a whole, so it is
+	// completed in the same way.
+	syntax *SyntaxError
 }
 
-func (e *depthError) Error() string { return "exceeded max depth" }
+// methodSyntaxError returns serr, the error for the invalid output of v's
+// MarshalJSON method, or invalid RawMessage v, written after b, for Append
+// to complete; see depthError.syntax.
+func methodSyntaxError(b []byte, serr error, v reflect.Value) error {
+	var se *SyntaxError
+	if errors.As(serr, &se) {
+		return &depthError{out: append([]byte(nil), b...), syntax: se, v: v, method: "MarshalJSON"}
+	}
+	return marshalerError(v, serr, "MarshalJSON")
+}
+
+func (e *depthError) Error() string { return maxDepthMessage }
+
+// maxDepthMessage is the message of encoding/json's *SyntaxError for a value
+// nested too deeply.
+const maxDepthMessage = "exceeded max depth"
 
 // withVisit records v, a pointer, map or slice that err, if it is a
 // depthError, unwinds through. The encoders call it only past depth
@@ -142,7 +163,8 @@ func (e *depthError) cycleError() error {
 			k.len = v.Len()
 		}
 		if _, ok := seen[k]; ok {
-			return &UnsupportedValueError{Value: v, Str: "encountered a cycle via " + v.Type().String()}
+			// encoding/json leaves Value unset for a cycle.
+			return &UnsupportedValueError{Str: "encountered a cycle via " + v.Type().String()}
 		}
 		seen[k] = struct{}{}
 	}
@@ -183,10 +205,14 @@ func constructMapCycleEncodeFunc(t reflect.Type, encode encodeFunc) encodeFunc {
 // MarshalJSON returned it, or the RawMessage: encoding/json reports the
 // offset within it in its own bytes, whitespace and unescaped HTML
 // characters included, even though the output is compacted and escaped.
-func (e encoder) rawDepthError(b, s []byte, v reflect.Value, method string) error {
+// Unless invalid is set, s is scanned only if it is long enough to be too
+// deep if it is valid JSON.
+func (e encoder) rawDepthError(b, s []byte, v reflect.Value, method string, invalid bool) error {
 	room := maxDepth - e.depth()
-	if len(s) <= 2*room {
-		// Every level takes at least two bytes, so s cannot be too deep.
+	if !invalid && len(s) <= 2*room {
+		// Every level of valid JSON takes at least two bytes, so s cannot
+		// be too deep. (Nor can parsing it, invalid or not, overflow the
+		// stack.)
 		return nil
 	}
 	depth := 0
@@ -250,7 +276,7 @@ func newMaxDepthError(offset int64) *SyntaxError {
 	se := &SyntaxError{Offset: offset}
 	f := reflect.ValueOf(se).Elem().FieldByName("msg")
 	if f.IsValid() && f.Kind() == reflect.String {
-		reflect.NewAt(f.Type(), unsafe.Pointer(f.UnsafeAddr())).Elem().SetString("exceeded max depth")
+		reflect.NewAt(f.Type(), unsafe.Pointer(f.UnsafeAddr())).Elem().SetString(maxDepthMessage)
 	}
 	return se
 }

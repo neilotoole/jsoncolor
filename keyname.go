@@ -29,7 +29,6 @@ import (
 // it goes (path, innermost token first), and Append turns it into the
 // *UnsupportedValueError that encoding/json returns.
 type keyNameError struct {
-	key  reflect.Value
 	out  []byte   // the output when the key failed, ending before the map's '{'
 	path []string // JSON pointer tokens, innermost first
 }
@@ -90,6 +89,15 @@ func memberToken(keys []reflect.Value, names []string, i int) string {
 // the map's '{', so color codes and indentation are not counted.
 func finishError(err error, start int, indentr *Indenter) error {
 	if de, ok := err.(*depthError); ok { //nolint:errorlint // internal type, never wrapped
+		if de.syntax != nil {
+			// A syntax error in a method's output, at its offset in the
+			// output as a whole.
+			se := *de.syntax
+			if start <= len(de.out) {
+				se.Offset += int64(compactLen(de.out[start:], indentr))
+			}
+			return marshalerError(de.v, &se, de.method)
+		}
 		if cerr := de.cycleError(); cerr != nil {
 			return cerr
 		}
@@ -128,7 +136,8 @@ func finishError(err error, start int, indentr *Indenter) error {
 		offset += compactLen(kne.out[start:], indentr)
 	}
 	b = strconv.AppendInt(append(b, " after offset "...), int64(offset), 10)
-	return &UnsupportedValueError{Value: kne.key, Str: string(b)}
+	// encoding/json leaves Value unset.
+	return &UnsupportedValueError{Str: string(b)}
 }
 
 // constructKeyNameFunc returns the function that names keys of type t,
@@ -172,7 +181,7 @@ func constructKeyNameFunc(t reflect.Type) func(reflect.Value) (string, error) {
 		}
 		name, err := keyName(k, false)
 		if errors.Is(err, errNonStringName) {
-			return "", &keyNameError{key: k}
+			return "", &keyNameError{}
 		}
 		return name, err
 	}
@@ -197,15 +206,21 @@ func keyName(v reflect.Value, addr bool) (string, error) {
 		if d.Kind() == reflect.Pointer && d.IsNil() {
 			// A key of exactly a text interface holding a nil pointer calls
 			// the interface's method on it, as encoding/json does.
+			var name string
+			var err error
 			switch t {
 			case textAppenderType:
-				return callAppendText(v)
+				name, err = callAppendText(v)
 			case textMarshalerType:
-				return callMarshalText(v)
+				name, err = callMarshalText(v)
+			default:
+				return "", errNonStringName
 			}
-			return "", errNonStringName
+			return name, nilReceiverError(err, t)
 		}
-		if t.NumMethod() == 0 && d.Kind() == reflect.Float64 && d.Type() == float64Type {
+		// Only for exactly any: any other interface type, even an empty
+		// one (type I interface{}), quotes the float as other keys.
+		if t == interfaceType && d.Kind() == reflect.Float64 && d.Type() == float64Type {
 			// encoding/json writes a float64 held by an any unquoted, which
 			// is not a member name; Inf and NaN still fail as unsupported.
 			if f := d.Float(); !math.IsInf(f, 0) && !math.IsNaN(f) {
@@ -333,10 +348,15 @@ func truncatePointer(s string, n int) string {
 // compactLen returns the length b would have in compact, uncolored JSON:
 // without color codes and whitespace between tokens, and, when indentr is
 // enabled, without the prefixes and indents it adds after each newline.
-// Strings are counted as written.
+// Strings are counted as written. The prefix and indent need not be
+// whitespace, so after a newline exactly as many indents are skipped as
+// were written: one per open object or array before a member, one fewer
+// before the closing '}' or ']', which follows a value rather than '{',
+// '[' or ','.
 func compactLen(b []byte, indentr *Indenter) int {
 	indented := indentr.enabled()
-	n := 0
+	n, depth := 0, 0
+	var last byte // the last byte counted outside strings
 	for i := 0; i < len(b); {
 		c := b[i]
 		switch {
@@ -352,6 +372,7 @@ func compactLen(b []byte, indentr *Indenter) int {
 			j = min(j+1, len(b))
 			n += j - i
 			i = j
+			last = '"'
 		case c == 0x1b:
 			// A color code: ESC '[' ... 'm'.
 			j := i + 1
@@ -364,14 +385,25 @@ func compactLen(b []byte, indentr *Indenter) int {
 			if hasPrefix(b[i:], indentr.prefix) {
 				i += len(indentr.prefix)
 			}
-			for indentr.indent != "" && hasPrefix(b[i:], indentr.indent) {
+			k := depth
+			if last != '{' && last != '[' && last != ',' {
+				k-- // before the closing bracket
+			}
+			for ; k > 0 && indentr.indent != "" && hasPrefix(b[i:], indentr.indent); k-- {
 				i += len(indentr.indent)
 			}
 		case c == ' ' || c == '\t' || c == '\r' || c == '\n':
 			i++
 		default:
+			switch c {
+			case '{', '[':
+				depth++
+			case '}', ']':
+				depth--
+			}
 			n++
 			i++
+			last = c
 		}
 	}
 	return n

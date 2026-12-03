@@ -100,6 +100,32 @@ type mBadJSON int
 
 func (mBadJSON) MarshalJSON() ([]byte, error) { return []byte(`{bad`), nil }
 
+// Methods that return errors.ErrUnsupported, which encoding/json replaces.
+type (
+	mUnsupText int
+	mUnsupApp  int
+	mUnsupJSON int
+)
+
+func (mUnsupText) MarshalText() ([]byte, error) {
+	return nil, fmt.Errorf("x: %w", errors.ErrUnsupported)
+}
+
+func (mUnsupApp) AppendText(b []byte) ([]byte, error) { return b, errors.ErrUnsupported }
+
+func (mUnsupJSON) MarshalJSON() ([]byte, error) { return nil, errors.ErrUnsupported }
+
+// Pointer-receiver methods that fail, called on nil pointers held by
+// marshaler interfaces.
+type (
+	mNilErrText struct{}
+	mNilBadJSON struct{}
+)
+
+func (*mNilErrText) MarshalText() ([]byte, error) { return nil, errors.New("boom") }
+
+func (*mNilBadJSON) MarshalJSON() ([]byte, error) { return []byte(`[1 2]`), nil }
+
 type mEscApp int
 
 func (mEscApp) AppendText(b []byte) ([]byte, error) { return append(b, "<a>&\xff\xfe\"\n "...), nil }
@@ -292,8 +318,45 @@ func methodCases() []struct {
 			B []mHoldPtrJSONValText
 			A mHoldPtrJSONValText
 		}{B: []mHoldPtrJSONValText{{}}, A: mHoldPtrJSONValText{}}},
+		{"ErrUnsupported/MarshalText", []mUnsupText{1}},
+		{"ErrUnsupported/MarshalText_key", map[mUnsupText]int{1: 1}},
+		{"ErrUnsupported/AppendText", mUnsupApp(1)},
+		{"ErrUnsupported/AppendText_key", map[mUnsupApp]int{1: 1}},
+		{"ErrUnsupported/MarshalJSON", []any{mUnsupJSON(1)}},
+		{"nil_receiver/Marshaler_field_error", struct{ M stdjson.Marshaler }{(*mErrPtrJSON)(nil)}},
+		{"nil_receiver/Marshaler_slice_error", []stdjson.Marshaler{(*mErrPtrJSON)(nil)}},
+		{"nil_receiver/Marshaler_bad_output", struct{ M stdjson.Marshaler }{(*mNilBadJSON)(nil)}},
+		{"nil_receiver/TextMarshaler_field_error", struct{ T encoding.TextMarshaler }{(*mNilErrText)(nil)}},
+		{"nil_receiver/TextMarshaler_key_error", map[encoding.TextMarshaler]int{(*mNilErrText)(nil): 1}},
+		{"MarshalJSON_output/invalid_nested", []any{1, mBadJSON(1)}},
+		{"MarshalJSON_output/invalid_after_html", struct {
+			A string
+			B mRawJ
+		}{"<&>", mRawJ{" [1 2]"}}},
+		{"RawMessage/invalid_nested", map[string]any{"a": stdjson.RawMessage(`{"x" 1}`)}},
+		{"Number/string_option", struct {
+			N stdjson.Number  `json:",string"`
+			P *stdjson.Number `json:",string"`
+			Z stdjson.Number  `json:",string"`
+			U *stdjson.Number `json:",string"`
+		}{"12", &number, "", nil}},
+		{"Number/invalid", []any{stdjson.Number("01")}},
+		{"Number/invalid_hex_in_map", map[string]stdjson.Number{"a": "0x10"}},
+		{"Number/invalid_space", stdjson.Number(" 1")},
+		{"Number/invalid_word", &badNumber},
+		{"Number/invalid_string_option", struct {
+			N stdjson.Number `json:",string"`
+		}{"01"}},
+		{"Number/invalid_pointer_string_option", struct {
+			N *stdjson.Number `json:",string"`
+		}{&badNumber}},
 	}
 }
+
+var (
+	number    = stdjson.Number("-1.5e3")
+	badNumber = stdjson.Number("abc")
+)
 
 // TestMarshal_MethodsMatchStdlib verifies that values with marshaling methods
 // (MarshalJSON, AppendText, MarshalText), including as map keys, encode as
@@ -338,6 +401,23 @@ func requireSameResult(t *testing.T, want []byte, wantErr error, got []byte, got
 		require.Error(t, gotErr, "encoding/json returned: %v", wantErr)
 		require.IsType(t, wantErr, gotErr)
 		require.Equal(t, wantErr.Error(), gotErr.Error())
+
+		// The fields the message does not show.
+		var wantME, gotME *stdjson.MarshalerError
+		if errorsAs(wantErr, &wantME) {
+			require.True(t, errorsAs(gotErr, &gotME))
+			require.Equal(t, wantME.Type, gotME.Type, "MarshalerError.Type")
+		}
+		var wantUV, gotUV *stdjson.UnsupportedValueError
+		if errorsAs(wantErr, &wantUV) {
+			require.True(t, errorsAs(gotErr, &gotUV))
+			require.Equal(t, wantUV.Value.IsValid(), gotUV.Value.IsValid(), "UnsupportedValueError.Value set")
+		}
+		var wantSE, gotSE *stdjson.SyntaxError
+		if errorsAs(wantErr, &wantSE) {
+			require.True(t, errorsAs(gotErr, &gotSE), "got %T, want a *SyntaxError", gotErr)
+			require.Equal(t, wantSE.Offset, gotSE.Offset, "SyntaxError.Offset")
+		}
 		return
 	}
 	require.NoError(t, gotErr)

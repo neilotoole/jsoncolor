@@ -646,7 +646,7 @@ func (d decoder) decodeSlice(b []byte, p unsafe.Pointer, size uintptr, t reflect
 	}
 }
 
-func (d decoder) decodeMap(b []byte, p unsafe.Pointer, t, kt, vt reflect.Type, kz, vz reflect.Value, decodeKey, decodeValue decodeFunc) ([]byte, error) {
+func (d decoder) decodeMap(b []byte, p unsafe.Pointer, t, kt, vt reflect.Type, decodeKey, decodeValue decodeFunc) ([]byte, error) {
 	if hasNullPrefix(b) {
 		*(*unsafe.Pointer)(p) = nil
 		return b[4:], nil
@@ -672,8 +672,10 @@ func (d decoder) decodeMap(b []byte, p unsafe.Pointer, t, kt, vt reflect.Type, k
 	var err error
 	b = b[1:]
 	for {
-		k.Set(kz)
-		v.Set(vz)
+		// SetZero rather than Set from a zero Value made in advance,
+		// which for a large type is a large allocation.
+		k.SetZero()
+		v.SetZero()
 		b = skipSpaces(b)
 
 		if len(b) != 0 && b[0] == '}' {

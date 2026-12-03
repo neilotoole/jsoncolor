@@ -5,6 +5,8 @@ import (
 	"encoding"
 	"encoding/base64"
 	stdjson "encoding/json"
+	"errors"
+	"fmt"
 	"math"
 	"reflect"
 	"sort"
@@ -169,9 +171,7 @@ func (e encoder) encodeNumber(b []byte, p unsafe.Pointer) ([]byte, error) {
 	if n == "" {
 		n = "0"
 	}
-
-	_, _, err := parseNumber(stringToBytes(string(n)))
-	if err != nil {
+	if err := checkNumber(n, false); err != nil {
 		return b, err
 	}
 
@@ -183,6 +183,39 @@ func (e encoder) encodeNumber(b []byte, p unsafe.Pointer) ([]byte, error) {
 	b = append(b, n...)
 	b = append(b, ansiReset...)
 	return b, nil
+}
+
+// encodeQuotedNumber is encodeNumber for a Number with the "string" option,
+// which encodeToString then quotes.
+func (e encoder) encodeQuotedNumber(b []byte, p unsafe.Pointer) ([]byte, error) {
+	if err := checkNumber(cmpOr(*(*Number)(p), "0"), true); err != nil {
+		return b, err
+	}
+	return e.encodeNumber(b, p)
+}
+
+// checkNumber returns encoding/json's error if n is not a valid JSON number,
+// which it would write quoted if quoted is set. In Go 1.27 that error is
+// from Number's MarshalJSONTo method, and names what it would have written.
+func checkNumber(n Number, quoted bool) error {
+	if _, rest, err := parseNumber(stringToBytes(string(n))); err == nil && len(rest) == 0 {
+		return nil
+	}
+	if jsonMarshalerToType == nil {
+		return errors.New("json: invalid number literal " + strconv.Quote(string(n)))
+	}
+	val := string(n)
+	if quoted {
+		val = `"` + val + `"`
+	}
+	return marshalerError(reflect.ValueOf(n), fmt.Errorf("cannot parse %q as JSON number: %w", val, strconv.ErrSyntax), "MarshalJSONTo")
+}
+
+func cmpOr(n, def Number) Number {
+	if n == "" {
+		return def
+	}
+	return n
 }
 
 // encodeKey is the encodeFunc form of appendKey, installed as the key codec
@@ -1714,6 +1747,11 @@ func (e encoder) encodeJSONMarshaler(b []byte, p unsafe.Pointer, t reflect.Type,
 // deeper than maxDepth. The value is then rewritten compactly (and
 // indented and colored like any other value). b is the output before it.
 func (e encoder) parseMarshaled(b, j []byte, v reflect.Value) ([]byte, error) {
+	// The depth is checked first, by a loop: parseValue recurses once per
+	// level, so output nested millions deep would overflow the stack.
+	if err := e.rawDepthError(b, j, v, "MarshalJSON", false); err != nil {
+		return nil, firstMarshaledError(b, j, v, err)
+	}
 	s, rest, perr := parseValue(trimJSONSpace(j))
 	if perr != nil || len(rest) != 0 {
 		// Report the syntax error as encoding/json does, in its wording,
@@ -1724,12 +1762,33 @@ func (e encoder) parseMarshaled(b, j []byte, v reflect.Value) ([]byte, error) {
 		if serr == nil {
 			serr = perr
 		}
-		return nil, marshalerError(v, serr, "MarshalJSON")
-	}
-	if err := e.rawDepthError(b, j, v, "MarshalJSON"); err != nil {
-		return nil, err
+		// Invalid output can be too deep even though it is short, which
+		// rawDepthError assumed above; encoding/json reports whichever
+		// error comes first.
+		if derr := e.rawDepthError(b, j, v, "MarshalJSON", true); derr != nil {
+			return nil, firstMarshaledError(b, j, v, derr)
+		}
+		return nil, methodSyntaxError(b, serr, v)
 	}
 	return s, nil
+}
+
+// firstMarshaledError returns derr, the depth error for the output j of v's
+// MarshalJSON method, or RawMessage v, written after b, unless j has a
+// syntax error before it, which encoding/json, reading j in order, reports
+// instead. A valid but truncated prefix of j fails only at its end.
+func firstMarshaledError(b, j []byte, v reflect.Value, derr error) error {
+	de, ok := derr.(*depthError) //nolint:errorlint // internal type, never wrapped
+	if !ok {
+		return derr
+	}
+	prefix := j[:de.extra]
+	var se *SyntaxError
+	if serr := stdjson.Compact(new(bytes.Buffer), prefix); errors.As(serr, &se) &&
+		se.Offset < int64(len(prefix)) && se.Error() != maxDepthMessage {
+		return methodSyntaxError(b, serr, v)
+	}
+	return derr
 }
 
 // encodeJSONMarshalerTo encodes a value through its json/v2 MarshalJSONTo
@@ -1771,10 +1830,18 @@ func (e encoder) encodeJSONMarshalerTo(b []byte, p unsafe.Pointer, t reflect.Typ
 	enc := stdjson.NewEncoder(&buf)
 	enc.SetEscapeHTML(e.flags&EscapeHTML != 0)
 	if err := enc.Encode(x); err != nil {
+		// Output too deep on its own fails standalone, at its offset from
+		// the top level; encoding/json reports it in place, past the
+		// output before it, and sooner by the depth around it.
+		var se *SyntaxError
+		if e.depth() > 0 && errors.As(err, &se) && se.Error() == maxDepthMessage {
+			de := &depthError{out: append([]byte(nil), b...), extra: int(se.Offset), v: v, method: "MarshalJSONTo"}
+			return b, e.marshalerToDepthOffset(de, x)
+		}
 		return b, err
 	}
 	out := bytes.TrimSuffix(buf.Bytes(), []byte{'\n'})
-	if err := e.rawDepthError(b, out, v, "MarshalJSONTo"); err != nil {
+	if err := e.rawDepthError(b, out, v, "MarshalJSONTo", false); err != nil {
 		return b, e.marshalerToDepthOffset(err, x)
 	}
 	return e.appendRawMessageTokens(b, out)
@@ -1868,6 +1935,12 @@ func marshalerError(v reflect.Value, err error, sourceFunc string) error {
 	t := v.Type()
 	if t.Kind() != reflect.Pointer {
 		t = reflect.PointerTo(t)
+	}
+	if jsonMarshalerToType != nil && errors.Is(err, errors.ErrUnsupported) {
+		// Go 1.27's encoding/json reserves errors.ErrUnsupported (for
+		// json/v2's methods, to fall back to the default encoding), and so
+		// replaces it from MarshalJSON, MarshalText and AppendText.
+		err = errors.New(sourceFunc + " method may not return errors.ErrUnsupported")
 	}
 	me := &MarshalerError{Type: t, Err: err}
 	setMarshalerErrorSource(me, sourceFunc)

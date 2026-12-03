@@ -26,6 +26,7 @@ type (
 	kPtrStructText struct{ A int }
 	kErrText       struct{}
 	kInner         struct{ M map[bool]int }
+	kAny           interface{} // an empty interface that is not any
 )
 
 func (kJSONInt) MarshalJSON() ([]byte, error) { return []byte(`"J"`), nil }
@@ -113,6 +114,8 @@ func mapKeyCases() []struct {
 		{"any/text_unaddressable", map[any]int{kPtrStructText{3}: 3}},
 		{"any/nil_pointer", map[any]int{(*int)(nil): 1}},
 		{"any/pointer", map[any]int{&one: 1}},
+		{"any_named/float64", map[kAny]int{1.5: 1, 2: 2}},
+		{"any_named/bool", map[kAny]int{true: 1}},
 		{"ptr/int", map[*int]int{&one: 1}},
 		{"ptr/int_nil", map[*int]int{nil: 1}},
 		{"ptr/int_MarshalJSON", map[*kJSONInt]int{new(kJSONInt): 1}},
@@ -149,9 +152,13 @@ func TestMarshal_MapKeysMatchStdlib(t *testing.T) {
 			got, gotErr := jsoncolor.Marshal(tc.v)
 			requireSameResult(t, want, wantErr, got, gotErr)
 
-			want, wantErr = stdjson.MarshalIndent(tc.v, ">>", "\t")
-			got, gotErr = jsoncolor.MarshalIndent(tc.v, ">>", "\t")
-			requireSameResult(t, want, wantErr, got, gotErr)
+			// Prefixes and indents that are not whitespace, and that begin
+			// as the tokens after them do.
+			for _, pi := range [][2]string{{">>", "\t"}, {"", `"`}, {"]", "{"}, {"}", "["}} {
+				want, wantErr = stdjson.MarshalIndent(tc.v, pi[0], pi[1])
+				got, gotErr = jsoncolor.MarshalIndent(tc.v, pi[0], pi[1])
+				requireSameResult(t, want, wantErr, got, gotErr)
+			}
 
 			want, wantErr = stdjson.MarshalIndent(tc.v, "", "  ")
 			var buf bytes.Buffer
@@ -178,6 +185,18 @@ func TestDecode_MapKeys(t *testing.T) {
 		require.Equal(t, want, got)
 	})
 
+	// A key's UnmarshalText error, which a decoder that stops there once
+	// replaced with a syntax error about the rest of the input. A real
+	// syntax error later in the input still comes first.
+	t.Run("UnmarshalText_error", func(t *testing.T) {
+		for _, in := range []string{`{"bad":1}`, `{"a":1,"bad":2}`, `{"bad":1} x`} {
+			var wantV, gotV map[kUnTextErr]int
+			requireSameDecodeError(t, stdjson.Unmarshal([]byte(in), &wantV), jsoncolor.Unmarshal([]byte(in), &gotV))
+			var wantP, gotP map[*kUnTextErr]int
+			requireSameDecodeError(t, stdjson.Unmarshal([]byte(in), &wantP), jsoncolor.Unmarshal([]byte(in), &gotP))
+		}
+	})
+
 	t.Run("ptr_UnmarshalText", func(t *testing.T) {
 		const in = `{"x":1}`
 		var want, got map[*kUnText]int
@@ -197,7 +216,32 @@ func TestDecode_MapKeys(t *testing.T) {
 type (
 	kUnJSONInt int
 	kUnText    string
+	kUnTextErr string
 )
+
+func (k *kUnTextErr) UnmarshalText(b []byte) error {
+	if string(b) == "bad" {
+		return errors.New("bad key")
+	}
+	*k = kUnTextErr(b)
+	return nil
+}
+
+// requireSameDecodeError requires that, where encoding/json fails with a
+// syntax error, so does jsoncolor (its messages differ, #90), and that
+// other errors are the same.
+func requireSameDecodeError(t *testing.T, wantErr, gotErr error) {
+	t.Helper()
+	require.Equal(t, wantErr == nil, gotErr == nil, "want %v, got %v", wantErr, gotErr)
+	var se *stdjson.SyntaxError
+	if errorsAs(wantErr, &se) {
+		require.True(t, errorsAs(gotErr, &se), "got %T %v, want a *SyntaxError", gotErr, gotErr)
+		return
+	}
+	if wantErr != nil {
+		require.EqualError(t, gotErr, wantErr.Error())
+	}
+}
 
 func (k *kUnJSONInt) UnmarshalJSON([]byte) error { *k = 99; return nil }
 
