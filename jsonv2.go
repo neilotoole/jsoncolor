@@ -1,0 +1,17 @@
+//go:build goexperiment.jsonv2
+
+package jsoncolor
+
+import (
+	jsonv2 "encoding/json/v2"
+	"reflect"
+)
+
+// The MarshalJSONTo and UnmarshalJSONFrom methods of json/v2, which back
+// encoding/json in Go 1.27. Their package exists only with the jsonv2
+// experiment, which is on by default; with GOEXPERIMENT=nojsonv2,
+// encoding/json ignores these methods and so does jsoncolor (nojsonv2.go).
+var (
+	jsonMarshalerToType     = reflect.TypeFor[jsonv2.MarshalerTo]()
+	jsonUnmarshalerFromType = reflect.TypeFor[jsonv2.UnmarshalerFrom]()
+)

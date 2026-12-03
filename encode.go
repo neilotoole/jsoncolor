@@ -564,9 +564,46 @@ func (e encoder) encodeSlice(b []byte, p unsafe.Pointer, size uintptr, t reflect
 	return e.encodeArray(b, s.data, s.len, size, t, encode)
 }
 
-func (e encoder) encodeMap(b []byte, p unsafe.Pointer, t reflect.Type, encodeKey, encodeValue encodeFunc, sortKeys sortFunc) ([]byte, error) {
+// mapKeys returns the keys of m in the order they are written and, when the
+// keys are written by name (kenc.name), each key's name. Names are computed
+// once per key, for sorting and for writing, so a failing method is reported
+// before anything is written.
+func (e encoder) mapKeys(m reflect.Value, kenc mapKeyEncoding) ([]reflect.Value, []string, error) {
+	keys := m.MapKeys()
+	sorted := (e.flags & SortMapKeys) != 0
+
+	if kenc.name == nil {
+		if sorted && kenc.sort != nil {
+			kenc.sort(keys)
+		}
+		return keys, nil, nil
+	}
+
+	names := make([]string, len(keys))
+	for i, k := range keys {
+		var err error
+		if names[i], err = kenc.name(k); err != nil {
+			return nil, nil, err
+		}
+	}
+	if sorted {
+		sortKeysAndNames(keys, names)
+	}
+	return keys, names, nil
+}
+
+// encodeMapKey writes the i-th key: by name when the keys have names, else
+// through the key codec, from the key's address.
+func (e encoder) encodeMapKey(b []byte, keys []reflect.Value, names []string, i int, encodeKey encodeFunc) ([]byte, error) {
+	if names != nil {
+		return e.appendKey(b, names[i]), nil
+	}
+	return encodeKey(e, b, (*iface)(unsafe.Pointer(&keys[i])).ptr)
+}
+
+func (e encoder) encodeMap(b []byte, p unsafe.Pointer, t reflect.Type, kenc mapKeyEncoding, encodeValue encodeFunc) ([]byte, error) {
 	if e.clrs == nil {
-		return e.encodeMapFast(b, p, t, encodeKey, encodeValue, sortKeys)
+		return e.encodeMapFast(b, p, t, kenc, encodeValue)
 	}
 
 	m := reflect.NewAt(t, p).Elem()
@@ -574,13 +611,12 @@ func (e encoder) encodeMap(b []byte, p unsafe.Pointer, t reflect.Type, encodeKey
 		return e.clrs.appendNull(b), nil
 	}
 
-	keys := m.MapKeys()
-	if sortKeys != nil && (e.flags&SortMapKeys) != 0 {
-		sortKeys(keys)
+	keys, names, err := e.mapKeys(m, kenc)
+	if err != nil {
+		return b, err
 	}
 
 	start := len(b)
-	var err error
 	b = e.clrs.appendPunc(b, '{')
 
 	if len(keys) != 0 {
@@ -597,7 +633,7 @@ func (e encoder) encodeMap(b []byte, p unsafe.Pointer, t reflect.Type, encodeKey
 			}
 
 			b = e.indentr.appendIndent(b)
-			if b, err = encodeKey(e, b, (*iface)(unsafe.Pointer(&k)).ptr); err != nil {
+			if b, err = e.encodeMapKey(b, keys, names, i, kenc.encode); err != nil {
 				return b[:start], err
 			}
 
@@ -619,15 +655,15 @@ func (e encoder) encodeMap(b []byte, p unsafe.Pointer, t reflect.Type, encodeKey
 
 // encodeMapFast is the colorless path for encodeMap. The caller must have
 // checked that e.clrs is nil; indentation is decided here once.
-func (e encoder) encodeMapFast(b []byte, p unsafe.Pointer, t reflect.Type, encodeKey, encodeValue encodeFunc, sortKeys sortFunc) ([]byte, error) {
+func (e encoder) encodeMapFast(b []byte, p unsafe.Pointer, t reflect.Type, kenc mapKeyEncoding, encodeValue encodeFunc) ([]byte, error) {
 	m := reflect.NewAt(t, p).Elem()
 	if m.IsNil() {
 		return e.clrs.appendNull(b), nil
 	}
 
-	keys := m.MapKeys()
-	if sortKeys != nil && (e.flags&SortMapKeys) != 0 {
-		sortKeys(keys)
+	keys, names, err := e.mapKeys(m, kenc)
+	if err != nil {
+		return b, err
 	}
 
 	ind := e.indentr.enabled()
@@ -650,8 +686,7 @@ func (e encoder) encodeMapFast(b []byte, p unsafe.Pointer, t reflect.Type, encod
 			b = e.indentr.appendIndentFast(b)
 		}
 
-		var err error
-		if b, err = encodeKey(e, b, (*iface)(unsafe.Pointer(&k)).ptr); err != nil {
+		if b, err = e.encodeMapKey(b, keys, names, i, kenc.encode); err != nil {
 			return b[:start], err
 		}
 		b = append(b, ':')
@@ -1574,19 +1609,68 @@ func (e encoder) encodeJSONMarshaler(b []byte, p unsafe.Pointer, t reflect.Type,
 		return b, marshalerError(v, err, "MarshalJSON")
 	}
 
-	// We effectively delegate to the encodeRawMessage method.
-	out, err := Append(b, RawMessage(j), e.flags, e.clrs, e.indentr)
-	if err != nil {
-		// Invalid output from MarshalJSON is reported as encoding/json reports
-		// it: the syntax error, wrapped in a *MarshalerError. Asking the
-		// standard library for the syntax error costs nothing on the success
-		// path and keeps its wording.
-		if serr := stdjson.Compact(new(bytes.Buffer), j); serr != nil {
-			return b, marshalerError(v, serr, "MarshalJSON")
+	if e.flags&TrustRawMessage != 0 {
+		// The output is trusted like a RawMessage: written as given, without
+		// validation, as before TrustRawMessage was extended to it.
+		return Append(b, RawMessage(j), e.flags, e.clrs, e.indentr)
+	}
+
+	// As in encoding/json, the output must be exactly one JSON value, with
+	// optional surrounding whitespace; it is rewritten compactly (and then
+	// indented and colored like any other value).
+	s, rest, perr := parseValue(trimJSONSpace(j))
+	if perr != nil || len(rest) != 0 {
+		// Report the syntax error as encoding/json does, in its wording,
+		// wrapped in a *MarshalerError. This runs only for invalid output.
+		// Trailing bytes are not whitespace, so the standard library rejects
+		// them too; only a stricter parseValue can leave serr nil.
+		serr := stdjson.Compact(new(bytes.Buffer), j)
+		if serr == nil {
+			serr = perr
 		}
+		return b, marshalerError(v, serr, "MarshalJSON")
+	}
+	return e.appendRawMessageTokens(b, s)
+}
+
+// encodeJSONMarshalerTo encodes a value through its json/v2 MarshalJSONTo
+// method, which encoding/json in Go 1.27 prefers to every other method. The
+// standard library calls the method, with encoding/json's options, and its
+// output is then written like a RawMessage. An error is returned as the
+// standard library reports it.
+func (e encoder) encodeJSONMarshalerTo(b []byte, p unsafe.Pointer, t reflect.Type, pointer bool) ([]byte, error) {
+	v := reflect.NewAt(t, p)
+
+	if !pointer {
+		v = v.Elem()
+	}
+
+	switch v.Kind() {
+	case reflect.Pointer, reflect.Interface:
+		if v.IsNil() {
+			return e.clrs.appendNull(b), nil
+		}
+	}
+
+	var buf bytes.Buffer
+	enc := stdjson.NewEncoder(&buf)
+	enc.SetEscapeHTML(false) // applied below, per e.flags
+	if err := enc.Encode(v.Interface()); err != nil {
 		return b, err
 	}
-	return out, nil
+	return e.appendRawMessageTokens(b, bytes.TrimSuffix(buf.Bytes(), []byte{'\n'}))
+}
+
+// trimJSONSpace trims JSON whitespace from both ends of b.
+func trimJSONSpace(b []byte) []byte {
+	isSpace := func(c byte) bool { return c == ' ' || c == '\t' || c == '\n' || c == '\r' }
+	for len(b) > 0 && isSpace(b[0]) {
+		b = b[1:]
+	}
+	for len(b) > 0 && isSpace(b[len(b)-1]) {
+		b = b[:len(b)-1]
+	}
+	return b
 }
 
 func (e encoder) encodeTextMarshaler(b []byte, p unsafe.Pointer, t reflect.Type, pointer bool) ([]byte, error) {

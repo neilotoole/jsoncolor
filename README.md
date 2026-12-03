@@ -302,7 +302,9 @@ the codebases have diverged significantly by now.
 
 #### Added
 
-- [#90](https://github.com/neilotoole/jsoncolor/issues/90): Values implementing [`encoding.TextAppender`](https://pkg.go.dev/encoding#TextAppender) are encoded with their `AppendText` method, as in `encoding/json` from Go 1.27: as a JSON string, colored like `MarshalText` output, and as map keys. `AppendText` ranks below `MarshalJSON` and above `MarshalText`.
+- [#90](https://github.com/neilotoole/jsoncolor/issues/90): Values implementing [`encoding.TextAppender`](https://pkg.go.dev/encoding#TextAppender) are encoded with their `AppendText` method, as in `encoding/json` from Go 1.27: as a JSON string, colored like `MarshalText` output, and as map keys.
+- [#90](https://github.com/neilotoole/jsoncolor/issues/90): Values implementing json/v2's [`MarshalerTo`](https://pkg.go.dev/encoding/json/v2#MarshalerTo) are encoded with their `MarshalJSONTo` method, which Go 1.27's `encoding/json` prefers to every other method. The standard library calls the method; jsoncolor then colors and indents its output. Without the default `jsonv2` experiment (`GOEXPERIMENT=nojsonv2`), the method is ignored, as `encoding/json` ignores it.
+- [#90](https://github.com/neilotoole/jsoncolor/issues/90): Map keys of pointer type, or of a pointer-shaped type such as a struct with a single pointer field, are supported when the type has `AppendText` or `MarshalText`, as in Go 1.27. A nil pointer key is written as `""`.
 
 #### Changed
 
@@ -313,10 +315,20 @@ the codebases have diverged significantly by now.
 
 The following changes bring the encoder's handling of marshaling methods in line with `encoding/json` in Go 1.27 ([#90](https://github.com/neilotoole/jsoncolor/issues/90)). They can change output or error types for code that relied on the previous behavior:
 
-- **Method precedence.** A value uses the first of `MarshalJSON`, `AppendText`, `MarshalText` that its type has, or that its pointer type has when the value is addressable. Previously a value-receiver `MarshalText` could win over a pointer-receiver `MarshalJSON` on an addressable value; now `MarshalJSON` is used.
-- **String-kind map keys.** A map key whose type has string kind is written as its string, even when the type has `MarshalText` or `AppendText`; previously `MarshalText` was called.
-- **Map key order.** A map whose keys are written through `MarshalText` or `AppendText`, or whose string-kind key type has marshaling methods, is sorted by the member name as written, with each invalid UTF-8 byte already replaced by U+FFFD; previously by the raw text. Plain `string` keys still sort by their raw bytes.
+- **Method precedence.** A value uses the first of `MarshalJSONTo`, `MarshalJSON`, `AppendText`, `MarshalText` that its type has, or that its pointer type has when the value is addressable. Previously a value-receiver `MarshalText` could win over a pointer-receiver `MarshalJSON` on an addressable value; now `MarshalJSON` is used. Fields reached through an embedded struct pointer (`struct{ *Inner }`) count as addressable, so their pointer-receiver methods now apply.
+- **Interface fields.** A field of interface type is encoded by the methods of the value it holds, not those its interface type declares: a field of type `encoding.TextMarshaler` holding a value with `MarshalJSON` now uses `MarshalJSON`. As in `encoding/json`, a field whose type is exactly `json.Marshaler`, `encoding.TextMarshaler` or `encoding.TextAppender` and that holds a nil pointer still calls that method on the nil pointer.
+- **The `string` option.** A `,string` field whose type has a marshaling method is encoded by the method alone, and one with an unmarshaling method is decoded by it alone, as in `encoding/json`. Previously the method's output was quoted again (`"\"app\""` instead of `"app"`).
+- **`MarshalJSON` output.** As in `encoding/json`, the output must be exactly one JSON value: `nil` output, previously written as `null`, and a value followed by more data (`1 2`), previously truncated to the first value, are now errors. Surrounding whitespace, previously an error, is accepted. With `TrustRawMessage`, the output is still written unvalidated.
+- **String-kind map keys.** A map key whose type has string kind is written as its string, even when the type has `MarshalText` or `AppendText`; previously `MarshalText` was called. A map key of integer kind is written as its decimal number even when its type has `MarshalJSON`, which `encoding/json` never uses for keys; previously `MarshalJSON` was called.
+- **Map key color.** Keys written through `MarshalText` or `AppendText` are colored by `Colors.Key`, like every other key, rather than by `Colors.TextMarshaler`.
+- **Map key order.** A map whose keys are written through `MarshalText` or `AppendText`, or whose string-kind key type has marshaling methods, is sorted by the member name as written, with each invalid UTF-8 byte already replaced by U+FFFD; previously by the raw text. Plain `string` keys still sort by their raw bytes. A key's method now runs once per key; previously it ran again while sorting, and an error from that call was ignored.
 - **Method errors.** An error from `MarshalJSON`, `MarshalText` or `AppendText`, and invalid JSON returned by `MarshalJSON`, is returned as a [`*MarshalerError`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#MarshalerError) naming the method and the receiver's pointer type, which unwraps to the original error. Previously the method's error was returned unwrapped, and invalid `MarshalJSON` output as an `*UnsupportedValueError`.
+
+#### Fixed
+
+- Encoding a map whose key type is a pointer with `MarshalText`, or a pointer-shaped type, no longer reads invalid memory and crashes the process.
+- Decoding into a map whose key type has `MarshalText` but no `UnmarshalText` no longer panics. A string-kind key of that type is decoded as its string, as in `encoding/json`; other such key types return an error. Matching `encoding/json`'s error type there is part of [#90](https://github.com/neilotoole/jsoncolor/issues/90).
+- A nil key in a map whose key type is an interface is reported as an `*UnsupportedValueError` instead of panicking, or, with key sorting off, writing the invalid JSON `{null:1}`. `encoding/json` also names the member's JSON path and output offset in the message, which jsoncolor does not yet ([#90](https://github.com/neilotoole/jsoncolor/issues/90)).
 
 ### [v0.10.1](https://github.com/neilotoole/jsoncolor/releases/tag/v0.10.1)
 
