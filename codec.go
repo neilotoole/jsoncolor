@@ -52,8 +52,9 @@ type (
 )
 
 // emptyFunc reports whether the value at p should be omitted under the
-// omitempty or omitzero tag options; emptyFuncOf and zeroFuncOf build them. sortFunc orders a slice of
-// map keys in place for SortMapKeys; constructMapCodec picks one by key type.
+// omitempty or omitzero tag options; emptyFuncOf and zeroFuncOf build them.
+// sortFunc orders a slice of map keys in place for SortMapKeys;
+// constructMapCodec picks one by key type.
 type (
 	emptyFunc func(unsafe.Pointer) bool
 	sortFunc  func([]reflect.Value)
