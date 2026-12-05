@@ -84,6 +84,57 @@ type (
 		eDupTags
 		Y int `json:"x2"`
 	}
+
+	// A struct embedded more than once contributes its own fields each
+	// time, at their depth, but the structs it embeds only the first time:
+	// eShared, reached twice at depth 2 (and again at depth 3 through
+	// eDetour), promotes eLeaf's X once, from eLeft, as in encoding/json.
+	eLeaf   struct{ X int }
+	eShared struct {
+		eLeaf
+		S int
+	}
+	eLeft   struct{ eShared }
+	eDetour struct{ eShared }
+	eRight  struct {
+		eShared
+		eDetour
+	}
+	eRoot struct {
+		eLeft
+		eRight
+	}
+	eDiamondRight struct{ eShared }
+	eDiamond      struct {
+		eLeft
+		eDiamondRight
+	}
+
+	// EDense* embed each other, by pointer, all ways round.
+	EDense0 struct {
+		X0 int
+		*EDense1
+		*EDense2
+		*EDense3
+	}
+	EDense1 struct {
+		X1 int
+		*EDense0
+		*EDense2
+		*EDense3
+	}
+	EDense2 struct {
+		X2 int
+		*EDense0
+		*EDense1
+		*EDense3
+	}
+	EDense3 struct {
+		X3 int
+		*EDense0
+		*EDense1
+		*EDense2
+	}
 )
 
 // TestMarshal_EmbeddedFieldsMatchStdlib verifies that the fields promoted
@@ -106,6 +157,11 @@ func TestMarshal_EmbeddedFieldsMatchStdlib(t *testing.T) {
 		eHolder{ECycA{X: 1, ECycB: &ECycB{Y: 2}}, []ECycB{{Y: 3, ECycA: &ECycA{X: 4}}}},
 		&eHolder{ECycA{X: 1, ECycB: &ECycB{Y: 2}}, []ECycB{{Y: 3, ECycA: &ECycA{X: 4}}}},
 		eDupTags{1, 2}, eDupOneTag{1, 2}, eDupEmbedded{eDupTags{1, 2}, 3},
+		eRoot{eLeft{eShared{eLeaf{1}, 2}}, eRight{eShared{eLeaf{3}, 4}, eDetour{eShared{eLeaf{5}, 6}}}},
+		eDiamond{eLeft{eShared{eLeaf{1}, 2}}, eDiamondRight{eShared{eLeaf{3}, 4}}},
+		eLeft{eShared{eLeaf{1}, 2}},
+		&EDense0{X0: 1, EDense1: &EDense1{X1: 2, EDense2: &EDense2{X2: 3}}, EDense3: &EDense3{X3: 4}},
+		EDense2{X2: 1, EDense3: &EDense3{X3: 2, EDense0: &EDense0{X0: 3}}},
 	} {
 		t.Run(fmt.Sprintf("%T", v), func(t *testing.T) {
 			requireFieldsMatchStdlib(t, v)
@@ -190,6 +246,13 @@ func TestMarshal_EmbeddedFieldsRandomMatchStdlib(t *testing.T) {
 	rng := rand.New(rand.NewPCG(3, 4))
 	names := []string{"A", "B", "C"}
 	var next int
+	// built holds struct types built so far, which are sometimes embedded
+	// again, so that one type is reached more than once.
+	type builtType struct {
+		typ reflect.Type
+		val reflect.Value
+	}
+	var built []builtType
 	// build returns a random struct type and a value of it with distinct
 	// numbers in its fields.
 	var build func(depth int) (reflect.Type, reflect.Value)
@@ -200,7 +263,14 @@ func TestMarshal_EmbeddedFieldsRandomMatchStdlib(t *testing.T) {
 		used := map[string]bool{}
 		for i := range n {
 			if depth < 3 && rng.IntN(3) == 0 {
-				st, sv := build(depth + 1)
+				var st reflect.Type
+				var sv reflect.Value
+				if len(built) > 0 && rng.IntN(3) == 0 {
+					b := built[rng.IntN(len(built))]
+					st, sv = b.typ, b.val
+				} else {
+					st, sv = build(depth + 1)
+				}
 				name := "E" + strconv.Itoa(depth) + strconv.Itoa(i)
 				f := reflect.StructField{Name: name, Type: st, Anonymous: true}
 				if rng.IntN(2) == 0 {
@@ -235,9 +305,13 @@ func TestMarshal_EmbeddedFieldsRandomMatchStdlib(t *testing.T) {
 				sv.Field(i).SetInt(int64(next))
 			}
 		}
+		built = append(built, builtType{st, sv})
 		return st, sv
 	}
 	for i := range 3000 {
+		if len(built) > 50 {
+			built = built[:0]
+		}
 		_, v := build(0)
 		ok := t.Run(strconv.Itoa(i), func(t *testing.T) {
 			requireFieldsMatchStdlib(t, v.Interface())
