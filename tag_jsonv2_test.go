@@ -51,7 +51,7 @@ func TestMarshal_TagsMatchStdlib(t *testing.T) {
 
 // requireTagsMatchStdlib checks that jsoncolor encodes v as encoding/json
 // does, unless encoding/json fails, and decodes that output, and the output
-// in upper and in lower case, into the same fields.
+// with its member names in upper and in lower case, into the same fields.
 func requireTagsMatchStdlib(t *testing.T, v any) {
 	t.Helper()
 	want, err := stdjson.Marshal(v)
@@ -66,13 +66,36 @@ func requireTagsMatchStdlib(t *testing.T, v any) {
 	require.Equal(t, string(want), string(got), "%T", v)
 
 	typ := reflect.TypeOf(v)
-	for _, in := range [][]byte{want, bytes.ToUpper(want), bytes.ToLower(want)} {
+	for _, in := range [][]byte{want, withNamesCase(t, want, strings.ToUpper), withNamesCase(t, want, strings.ToLower)} {
 		wantV, gotV := reflect.New(typ), reflect.New(typ)
 		wantErr := stdjson.Unmarshal(in, wantV.Interface())
 		gotErr := jsoncolor.Unmarshal(in, gotV.Interface())
 		require.Equal(t, wantErr == nil, gotErr == nil, "decoding %s: %v, encoding/json: %v", in, gotErr, wantErr)
 		require.Equal(t, wantV.Elem().Interface(), gotV.Elem().Interface(), "decoding %s", in)
 	}
+}
+
+// withNamesCase returns the JSON object doc with each member name changed
+// by toCase and encoded again, so that escapes in it stay valid.
+func withNamesCase(t *testing.T, doc []byte, toCase func(string) string) []byte {
+	t.Helper()
+	dec := stdjson.NewDecoder(bytes.NewReader(doc))
+	_, err := dec.Token() // {
+	require.NoError(t, err)
+	out := []byte{'{'}
+	for dec.More() {
+		name, err := dec.Token()
+		require.NoError(t, err)
+		var value stdjson.RawMessage
+		require.NoError(t, dec.Decode(&value))
+		if len(out) > 1 {
+			out = append(out, ',')
+		}
+		key, err := stdjson.Marshal(toCase(name.(string)))
+		require.NoError(t, err)
+		out = append(append(append(out, key...), ':'), value...)
+	}
+	return append(out, '}')
 }
 
 // TestMarshal_RandomTagsMatchStdlib builds struct types whose int fields
