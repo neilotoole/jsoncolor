@@ -184,8 +184,10 @@ func (e encoder) appendRawFallbackMembers(b, r []byte, n int, ind bool) ([]byte,
 		return fail("embedded raw value must be a JSON object")
 	}
 	// Checked by a scan that stops at the depth limit, so that output nested
-	// too deeply cannot overflow the stack while it is parsed below.
-	if serr := scanJSON(s, maxDepth-e.depth()); serr != nil {
+	// too deeply cannot overflow the stack while it is parsed below. The
+	// struct's own object, already counted in e.depth(), takes the place of
+	// r's, which the scan counts too, so it is allowed one more level.
+	if serr := scanJSON(s, maxDepth-e.depth()+1); serr != nil {
 		return fail(serr.syntaxError().Error())
 	}
 
@@ -250,13 +252,16 @@ func (d decoder) decodeFallbackMember(b []byte, p unsafe.Pointer, fb *structFall
 		if perr != nil {
 			return b, perr
 		}
+		// As in encoding/json, the object is reopened and the member
+		// appended in place, so that the buffer grows as append grows it,
+		// across the members of the struct.
 		r := (*RawMessage)(q)
-		out := make([]byte, 0, len(*r)+len(quoted)+len(val)+3)
-		if len(*r) == 0 {
-			out = append(out, '{')
+		t := *r
+		if len(t) == 0 {
+			t = append(t, '{')
 		} else {
 			// Only trailing space is trimmed, as in encoding/json.
-			t := trimRightJSONSpace(*r)
+			t = trimRightJSONSpace(t)
 			if len(t) == 0 || t[len(t)-1] != '}' {
 				return rest, rawFallbackNotObjectError()
 			}
@@ -264,16 +269,15 @@ func (d decoder) decodeFallbackMember(b []byte, p unsafe.Pointer, fb *structFall
 			if len(t) == 0 {
 				return rest, rawFallbackNotObjectError()
 			}
-			out = append(out, t...)
 			if c := t[len(t)-1]; c != ',' && c != '{' {
-				out = append(out, ',')
+				t = append(t, ',')
 			}
 		}
-		out = append(out, quoted...)
-		out = append(out, ':')
-		out = append(out, val...)
-		out = append(out, '}')
-		*r = out
+		t = append(t, quoted...)
+		t = append(t, ':')
+		t = append(t, val...)
+		t = append(t, '}')
+		*r = t
 		return rest, nil
 	}
 

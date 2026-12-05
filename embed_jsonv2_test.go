@@ -605,3 +605,22 @@ func TestUnmarshal_EmbedFallbackMatchesStdlib(t *testing.T) {
 	require.NoError(t, jdec.Decode(&got))
 	require.Equal(t, want, got)
 }
+
+// TestMarshal_EmbedFallbackDepthMatchesStdlib verifies that a RawMessage
+// catch-all may nest as deep as encoding/json allows: its own braces are
+// not written, the struct's taking their place, so its members may be
+// nested to the limit counted from the struct.
+func TestMarshal_EmbedFallbackDepthMatchesStdlib(t *testing.T) {
+	type R struct {
+		R stdjson.RawMessage `json:",embed"`
+	}
+	for _, n := range []int{9997, 9998, 9999, 10000} {
+		raw := `{"a":` + strings.Repeat("[", n) + "0" + strings.Repeat("]", n) + "}"
+		for _, v := range []any{R{stdjson.RawMessage(raw)}, []any{R{stdjson.RawMessage(raw)}}} {
+			want, wantErr := stdjson.Marshal(v)
+			got, gotErr := jsoncolor.Marshal(v)
+			require.Equal(t, wantErr == nil, gotErr == nil, "n=%d %T: %v, encoding/json: %v", n, v, gotErr, wantErr)
+			require.Equal(t, string(want), string(got), "n=%d %T", n, v)
+		}
+	}
+}

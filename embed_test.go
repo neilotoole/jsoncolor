@@ -1,6 +1,9 @@
 package jsoncolor_test
 
 import (
+	"fmt"
+	"runtime"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -38,4 +41,32 @@ func TestUnmarshal_EmbedFallbackUnexportedNilPointer(t *testing.T) {
 	var v outer
 	err := jsoncolor.Unmarshal([]byte(`{"X":1,"k":2}`), &v)
 	require.ErrorContains(t, err, "cannot set embedded pointer to unexported struct")
+}
+
+// TestUnmarshal_EmbedFallbackRawLinear verifies that decoding many members
+// into a RawMessage catch-all allocates in proportion to the input, not to
+// the square of the number of members, as it did when each member copied
+// the members before it.
+func TestUnmarshal_EmbedFallbackRawLinear(t *testing.T) {
+	type R struct {
+		R jsoncolor.RawMessage `json:",embed"`
+	}
+	in := []byte{'{'}
+	for i := range 8000 {
+		if i > 0 {
+			in = append(in, ',')
+		}
+		in = strconv.AppendQuote(in, fmt.Sprintf("k%06d", i))
+		in = append(in, ':', '1')
+	}
+	in = append(in, '}')
+
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	var v R
+	require.NoError(t, jsoncolor.Unmarshal(in, &v))
+	runtime.ReadMemStats(&after)
+	require.Equal(t, string(in), string(v.R))
+	require.Less(t, after.TotalAlloc-before.TotalAlloc, uint64(20*len(in)))
 }
