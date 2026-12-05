@@ -200,10 +200,10 @@ func TestUnmarshal_CaseInsensitiveMatchesStdlib(t *testing.T) {
 	}
 }
 
-// TestMarshal_EmbedOptionKeepsOmitEmpty verifies that a field of a type Go
-// 1.27 inlines under json/v2's embed option, which jsoncolor does not yet
-// (#103), keeps its omitempty, so that empty, it adds nothing, as the
-// inlined field would.
+// TestMarshal_EmbedOptionKeepsOmitEmpty verifies that an empty field
+// tagged `,omitempty,embed` adds nothing, as in encoding/json: a struct is
+// inlined, and a map or RawMessage, which Go 1.27 inlines as a catch-all
+// and jsoncolor does not yet (#103), keeps its omitempty.
 func TestMarshal_EmbedOptionKeepsOmitEmpty(t *testing.T) {
 	type inner struct{ A int }
 	for _, v := range []any{

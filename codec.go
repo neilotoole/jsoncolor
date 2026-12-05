@@ -818,9 +818,12 @@ func structFieldCandidates(root reflect.Type, canAddr bool) []fieldCandidate {
 
 			index := append(slices.Clip(qe.index), i)
 
-			if anonymous && !isTag { // embedded
+			// A Go embedded field, or one tagged with json/v2's embed
+			// option, without a name: a struct, or unnamed pointer to one,
+			// has its fields inlined.
+			if (anonymous || tag.embed) && !isTag { // embedded
 				typ := f.Type
-				ptr := f.Type.Kind() == reflect.Pointer
+				ptr := f.Type.Kind() == reflect.Pointer && f.Type.Name() == ""
 
 				if ptr {
 					typ = f.Type.Elem()
@@ -1577,14 +1580,15 @@ func containsZeroOnCopy(t reflect.Type, seen map[reflect.Type]bool) bool {
 			omitZero := tag.omitZero
 
 			// As in appendStructFields: an embedded struct without a JSON
-			// name has its fields promoted, and its own options ignored; an
+			// name (a Go embedded field, or one with the embed option) has
+			// its fields promoted, and its own options ignored; an
 			// unexported field is written only if embedded, and then only if
 			// it is a struct, or, given a JSON name, if it is not dropped.
 			ft := f.Type
-			if ft.Kind() == reflect.Pointer {
+			if ft.Kind() == reflect.Pointer && ft.Name() == "" {
 				ft = ft.Elem()
 			}
-			promoted := f.Anonymous && !tag.hasName && ft.Kind() == reflect.Struct
+			promoted := (f.Anonymous || tag.embed) && !tag.hasName && ft.Kind() == reflect.Struct
 			if !f.IsExported() {
 				switch {
 				case !f.Anonymous:

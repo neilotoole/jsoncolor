@@ -47,11 +47,13 @@ type jsonTag struct {
 
 // dropEmbedOptions applies json/v2's embed option, if the tag has it and
 // no name, to a field of type t: like a Go embedded struct, the field
-// takes no options. Go 1.27 inlines a struct, a map with plain string keys
-// or a RawMessage so tagged, which jsoncolor does not do yet (#103); a
-// field of such a type keeps its options until it does, so that, say,
-// omitempty still leaves out an empty map, as the inlined map would add
-// nothing. A field of any other type is a regular field, without options.
+// takes no options. A struct is inlined (see structFieldCandidates), and a
+// field of a type that is not inlined is a regular field. Go 1.27 also
+// inlines a map with plain string keys or a RawMessage so tagged, as a
+// catch-all for members no field matches, which jsoncolor does not do yet
+// (#103); a field of such a type keeps its options until it does, so that,
+// say, omitempty still leaves out an empty map, as the inlined map would
+// add nothing.
 func (t *jsonTag) dropEmbedOptions(typ reflect.Type) {
 	if !t.embed || t.hasName {
 		return
@@ -60,7 +62,7 @@ func (t *jsonTag) dropEmbedOptions(typ reflect.Type) {
 		typ = typ.Elem()
 	}
 	switch {
-	case typ.Kind() == reflect.Struct, typ == rawMessageType,
+	case typ == rawMessageType,
 		typ.Kind() == reflect.Map && typ.Key().Kind() == reflect.String && !hasMarshalingMethods(typ.Key()):
 		return
 	}

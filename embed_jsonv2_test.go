@@ -143,7 +143,49 @@ type (
 		*EDense1
 		*EDense2
 	}
+
+	// json/v2's embed option inlines a named struct field without a name,
+	// as if it were embedded (#103).
+	eOptIn    struct{ A, B int }
+	eOptValue struct {
+		N eOptIn `json:",embed"`
+	}
+	eOptPtr struct {
+		N *eOptIn `json:",embed"`
+	}
+	eOptOuter struct {
+		A int
+		N eOptIn `json:",embed"`
+	}
+	eOptOptions struct {
+		N *eOptIn `json:",omitempty,string,embed"`
+	}
+	eOptNamed struct {
+		N eOptIn `json:"n,embed"`
+	}
+	eOptNested struct {
+		X int
+		N eOptValue `json:",embed"`
+	}
+	eOptAndAnon struct {
+		eOptIn
+		N eOptIn `json:",embed"`
+	}
+	EOptSelf struct {
+		X int
+		N *EOptSelf `json:",embed"`
+	}
+	eOptNamedPtr  *eOptIn
+	eOptNamedPtrs struct {
+		P eOptNamedPtr `json:",embed"`
+	}
+	eOptMarshaler   struct{ V int }
+	eOptOfMarshaler struct {
+		M eOptMarshaler `json:",embed"`
+	}
 )
+
+func (eOptMarshaler) MarshalJSON() ([]byte, error) { return []byte(`"m"`), nil }
 
 // TestMarshal_EmbeddedFieldsMatchStdlib verifies that the fields promoted
 // from embedded structs, including ones whose types refer back to the
@@ -169,6 +211,11 @@ func TestMarshal_EmbeddedFieldsMatchStdlib(t *testing.T) {
 		eRoot{eLeft{eShared{eLeaf{1}, 2}}, eRight{eShared{eLeaf{3}, 4}, eDetour{eShared{eLeaf{5}, 6}}}},
 		eDiamond{eLeft{eShared{eLeaf{1}, 2}}, eDiamondRight{eShared{eLeaf{3}, 4}}},
 		eLeft{eShared{eLeaf{1}, 2}},
+		eOptValue{eOptIn{1, 2}}, eOptPtr{&eOptIn{1, 2}}, eOptPtr{}, &eOptPtr{},
+		eOptOuter{9, eOptIn{1, 2}}, eOptOptions{}, eOptOptions{&eOptIn{1, 2}},
+		eOptNamed{eOptIn{1, 2}}, eOptNested{1, eOptValue{eOptIn{2, 3}}},
+		eOptAndAnon{eOptIn{1, 2}, eOptIn{3, 4}}, EOptSelf{1, &EOptSelf{2, nil}},
+		eOptNamedPtrs{&eOptIn{1, 2}}, eOptOfMarshaler{eOptMarshaler{3}},
 		&EDense0{X0: 1, EDense1: &EDense1{X1: 2, EDense2: &EDense2{X2: 3}}, EDense3: &EDense3{X3: 4}},
 		EDense2{X2: 1, EDense3: &EDense3{X3: 2, EDense0: &EDense0{X0: 3}}},
 	} {
@@ -280,6 +327,10 @@ func TestMarshal_EmbeddedFieldsRandomMatchStdlib(t *testing.T) {
 				}
 				name := "E" + strconv.Itoa(depth) + strconv.Itoa(i)
 				f := reflect.StructField{Name: name, Type: st, Anonymous: true}
+				if rng.IntN(4) == 0 {
+					// A named field inlined by json/v2's embed option.
+					f.Anonymous, f.Tag = false, `json:",embed"`
+				}
 				if rng.IntN(2) == 0 {
 					f.Type = reflect.PointerTo(st)
 					if rng.IntN(4) == 0 {
