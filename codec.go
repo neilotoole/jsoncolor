@@ -761,22 +761,8 @@ func appendStructFields(fields []structField, t reflect.Type, offset uintptr, se
 			}
 		}
 
-		if unexported && isTag {
-			// An unexported embedded field given a JSON name is a regular
-			// field, which encoding/json drops, in both directions, unless it
-			// is a struct, or a pointer to one, that it never needs to call a
-			// method on: methods of an unexported field cannot be called. So
-			// it is dropped when its type has a marshaling or unmarshaling
-			// method, or IsZero under omitzero.
-			tf := f.Type
-			if tf.Kind() == reflect.Pointer && tf.Name() == "" {
-				tf = tf.Elem()
-			}
-			if tf.Kind() != reflect.Struct ||
-				hasMarshalingMethods(tf) ||
-				(omitZero && implementsAny(tf, isZeroerType)) {
-				continue
-			}
+		if unexported && isTag && unexportedNamedFieldDropped(f.Type, omitZero) {
+			continue
 		}
 
 		if anonymous && !isTag { // embedded
@@ -1497,10 +1483,29 @@ func constructWritableCopyEncodeFunc(t reflect.Type, encode encodeFunc) encodeFu
 	}
 }
 
-// containsZeroOnCopy reports whether a value of type t holds, by value (in
-// its fields and array elements, not behind pointers, slices, maps or
-// interfaces), a field tagged omitzero whose type has IsZero only through a
-// pointer receiver. It may over-report, which costs only a copy.
+// unexportedNamedFieldDropped reports whether an unexported embedded field
+// of type t, given a JSON name, is dropped, in both directions. Such a field
+// is a regular field, which encoding/json in Go 1.27 keeps only if it is a
+// struct, or a pointer to one, that it never needs to call a method on:
+// methods of an unexported field cannot be called. So it is dropped when
+// its type has a marshaling or unmarshaling method, or IsZero under
+// omitzero.
+func unexportedNamedFieldDropped(t reflect.Type, omitZero bool) bool {
+	if t.Kind() == reflect.Pointer && t.Name() == "" {
+		t = t.Elem()
+	}
+	return t.Kind() != reflect.Struct ||
+		hasMarshalingMethods(t) ||
+		(omitZero && implementsAny(t, isZeroerType))
+}
+
+// containsZeroOnCopy reports whether encoding a value of type t, where it is
+// not addressable, can call a pointer-receiver IsZero on memory held by
+// value (in its fields and array elements, not behind pointers, slices, maps
+// or interfaces): whether it has a field tagged omitzero whose type has
+// IsZero only through a pointer receiver, and which the encoder writes. It
+// may over-report, which costs only a copy, and may under-report, which
+// costs a copy per struct (structType.encodeCopy) instead of one.
 func containsZeroOnCopy(t reflect.Type, seen map[reflect.Type]bool) bool {
 	if seen[t] {
 		return false
@@ -1508,19 +1513,47 @@ func containsZeroOnCopy(t reflect.Type, seen map[reflect.Type]bool) bool {
 	seen[t] = true
 
 	switch t.Kind() {
+	case reflect.Array, reflect.Struct:
+		if constructMethodEncodeFunc(t, false) != nil {
+			return false // its marshaling method encodes it, not its fields
+		}
+	}
+
+	switch t.Kind() {
 	case reflect.Array:
-		return containsZeroOnCopy(t.Elem(), seen)
+		return t.Len() != 0 && containsZeroOnCopy(t.Elem(), seen)
 	case reflect.Struct:
 		for i := range t.NumField() {
 			f := t.Field(i)
-			if !f.IsExported() && !f.Anonymous {
-				continue // never encoded, so its IsZero never runs
-			}
 			parts := strings.Split(f.Tag.Get("json"), ",")
 			if parts[0] == "-" && len(parts) == 1 {
 				continue
 			}
-			if slices.Contains(parts[1:], "omitzero") && hasPointerIsZero(f.Type) {
+			omitZero := slices.Contains(parts[1:], "omitzero")
+
+			// As in appendStructFields: an embedded struct without a JSON
+			// name has its fields promoted, and its own options ignored; an
+			// unexported field is written only if embedded, and then only if
+			// it is a struct, or, given a JSON name, if it is not dropped.
+			ft := f.Type
+			if ft.Kind() == reflect.Pointer {
+				ft = ft.Elem()
+			}
+			promoted := f.Anonymous && parts[0] == "" && ft.Kind() == reflect.Struct
+			if !f.IsExported() {
+				switch {
+				case !f.Anonymous:
+					continue
+				case parts[0] == "":
+					if !promoted {
+						continue
+					}
+				case unexportedNamedFieldDropped(f.Type, omitZero):
+					continue
+				}
+			}
+
+			if !promoted && omitZero && hasPointerIsZero(f.Type) {
 				return true
 			}
 			if containsZeroOnCopy(f.Type, seen) {
@@ -1548,8 +1581,9 @@ func hasPointerIsZero(t reflect.Type) bool {
 // (reflect.Value.IsZero). The method is used whether it has a value or a
 // pointer receiver; a nil pointer or interface counts as zero without
 // calling it. A pointer-receiver IsZero is called on the field in place:
-// when the field is not addressable, the struct encoder first copies the
-// struct to writable memory (fieldZeroOnCopy).
+// when the field is not addressable, it is in a writable heap copy, made
+// once for the value being encoded (containsZeroOnCopy), or else by the
+// struct itself (fieldZeroOnCopy, structType.encodeCopy).
 func zeroFuncOf(t reflect.Type) emptyFunc {
 	switch {
 	case t.Kind() == reflect.Interface && t.Implements(isZeroerType):
@@ -1657,9 +1691,11 @@ type structType struct {
 
 	// encodeCopy reports that the struct, reached where it is not
 	// addressable, has a field whose pointer-receiver IsZero must run on
-	// writable memory. As encoding/json does, the encoder copies the struct
-	// and both checks and encodes the copy, so the method may write to its
-	// receiver and the output reflects what it wrote.
+	// writable memory. As encoding/json does, the encoder both checks and
+	// encodes a copy, so the method may write to its receiver and the output
+	// reflects what it wrote. The copy is usually made once, for the whole
+	// value being encoded (containsZeroOnCopy); the struct copies itself
+	// only when it is not already in one (writableCopy).
 	encodeCopy bool
 
 	// pending is set instead of the fields above when the entry stands for

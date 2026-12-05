@@ -696,8 +696,10 @@ func (e encoder) encodeMap(b []byte, p unsafe.Pointer, t reflect.Type, kenc mapK
 	}
 
 	// Each value is read through reflect's MapIndex, which copies it out
-	// of the map into fresh memory: writable, so no struct in it needs to
-	// copy itself again.
+	// of the map into fresh heap memory: writable, so no struct in it needs
+	// to copy itself again. A pointer-shaped value is the exception: it is
+	// passed as itself, and its encoder (constructInlineValueEncodeFunc)
+	// clears the flag.
 	ev := e
 	ev.flags |= writableCopy
 
@@ -755,8 +757,10 @@ func (e encoder) encodeMapFast(b []byte, p unsafe.Pointer, t reflect.Type, kenc 
 	}
 
 	// Each value is read through reflect's MapIndex, which copies it out
-	// of the map into fresh memory: writable, so no struct in it needs to
-	// copy itself again.
+	// of the map into fresh heap memory: writable, so no struct in it needs
+	// to copy itself again. A pointer-shaped value is the exception: it is
+	// passed as itself, and its encoder (constructInlineValueEncodeFunc)
+	// clears the flag.
 	ev := e
 	ev.flags |= writableCopy
 

@@ -389,19 +389,68 @@ type zHidden struct {
 	priv zPtr          `json:",omitzero"` //nolint:govet // deliberately tagged; never encoded
 }
 
-// TestMarshal_OmitZeroHiddenFieldNoCopy verifies that a value whose only
-// pointer-receiver IsZero field is unexported, and so never encoded, is not
-// copied for it.
-func TestMarshal_OmitZeroHiddenFieldNoCopy(t *testing.T) {
-	var x any = &zHidden{}
-	var y any = zHidden{}
-	buf := make([]byte, 0, 64)
-	for _, v := range []any{x, y} {
-		allocs := testing.AllocsPerRun(20, func() {
-			buf, _ = jsoncolor.Append(buf[:0], v, 0, nil, nil)
-		})
-		require.Zero(t, allocs)
+// zPtrHolder holds a pointer-receiver IsZero field tagged omitzero.
+type zPtrHolder struct {
+	P zPtr `json:"p,omitzero"`
+}
+
+// zEmptyArray holds zPtrHolder only in an array with no elements.
+type zEmptyArray struct {
+	Big   [1 << 16]byte `json:"-"`
+	Empty [0]zPtrHolder
+}
+
+// zDroppedEmbed embeds the unexported zPtr with a JSON name and omitzero:
+// encoding/json drops such a field, since it would call its IsZero.
+type zDroppedEmbed struct {
+	Big  [1 << 16]byte `json:"-"`
+	zPtr `json:"p,omitzero"`
+}
+
+// zMarshaled has a value-receiver MarshalJSON, which encodes it instead of
+// its fields; zMarshaledPlain is the same without omitzero.
+type (
+	zMarshaled struct {
+		H zPtrHolder
 	}
+	zMarshaledPlain struct {
+		H struct{ P zPtr }
+	}
+)
+
+var zMarshaledJSON = []byte(`{}`)
+
+func (zMarshaled) MarshalJSON() ([]byte, error)      { return zMarshaledJSON, nil }
+func (zMarshaledPlain) MarshalJSON() ([]byte, error) { return zMarshaledJSON, nil }
+
+// TestMarshal_OmitZeroNoCopyWhenUnused verifies that a value is not copied
+// for a pointer-receiver IsZero that encoding it never calls: on a field
+// that is unexported, in an array with no elements, on an unexported
+// embedded field that is dropped, or in a value its MarshalJSON encodes.
+func TestMarshal_OmitZeroNoCopyWhenUnused(t *testing.T) {
+	buf := make([]byte, 0, 64)
+	allocs := func(v any) float64 {
+		return testing.AllocsPerRun(20, func() {
+			var err error
+			buf, err = jsoncolor.Append(buf[:0], v, 0, nil, nil)
+			require.NoError(t, err)
+		})
+	}
+
+	for name, v := range map[string]any{
+		"unexported":          zHidden{},
+		"empty_array":         zEmptyArray{},
+		"dropped_embed":       zDroppedEmbed{},
+		"unexported_in_array": [1]zHidden{},
+	} {
+		t.Run(name, func(t *testing.T) {
+			require.Zero(t, allocs(v))
+		})
+	}
+	t.Run("marshal_json", func(t *testing.T) {
+		require.Equal(t, allocs(zMarshaledPlain{}), allocs(zMarshaled{}))
+	})
+
 	_ = zHidden{}.priv
 }
 
@@ -417,11 +466,12 @@ func TestMarshal_OmitZeroAllocs(t *testing.T) {
 		U16 uint16    `json:"u16,omitzero"`
 	}{T: time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC), F: 1, F32: 1, I8: 1, I32: 1, U16: 1}
 	buf := make([]byte, 0, 256)
-	var x any = v
-	allocs := testing.AllocsPerRun(100, func() {
-		buf, _ = jsoncolor.Append(buf[:0], x, 0, nil, nil)
-	})
-	require.Zero(t, allocs)
+	for _, x := range []any{v, *v} {
+		allocs := testing.AllocsPerRun(100, func() {
+			buf, _ = jsoncolor.Append(buf[:0], x, 0, nil, nil)
+		})
+		require.Zero(t, allocs)
+	}
 }
 
 // BenchmarkEncodeOmitZero measures structs whose fields are tagged omitzero,

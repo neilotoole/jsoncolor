@@ -52,10 +52,13 @@ type UnsupportedValueError = json.UnsupportedValueError
 type AppendFlags int
 
 // writableCopy is an internal AppendFlags bit, never set by callers: the
-// value being encoded lives in a private, writable copy, so a struct
+// value being encoded lives in a private, writable heap copy, so a struct
 // needing one for a pointer-receiver IsZero (structType.encodeCopy) need
 // not copy itself again. It is set where such a copy is made, and for map
-// values, which reflect copies out of the map; Append clears it.
+// values, which reflect copies out of the map. It is cleared wherever a
+// value may not be in such a copy: in Append, in appendValue (a value
+// held in an interface), and in constructInlineValueEncodeFunc (a
+// pointer-shaped value passed in a stack slot).
 const writableCopy AppendFlags = 1 << 30
 
 const (
