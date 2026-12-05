@@ -925,14 +925,9 @@ func (d decoder) decodeStruct(b []byte, p unsafe.Pointer, st *structType) ([]byt
 
 		f := st.fieldsIndex[string(k)]
 
-		if f == nil {
-			if (d.flags & DontMatchCaseInsensitiveStructFields) == 0 {
-				key = appendFoldedName(buf[:0], k)
-				f = st.ficaseIndex[string(key)]
-			} else if st.ficaseIgnoreIndex != nil {
-				key = appendFoldedName(buf[:0], k)
-				f = st.ficaseIgnoreIndex[string(key)]
-			}
+		if f == nil && (d.flags&DontMatchCaseInsensitiveStructFields) == 0 {
+			key = appendFoldedName(buf[:0], k)
+			f = st.ficaseIndex[string(key)]
 		}
 
 		if f == nil {

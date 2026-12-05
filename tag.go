@@ -7,6 +7,7 @@
 package jsoncolor
 
 import (
+	"reflect"
 	"strconv"
 	"strings"
 	"unicode"
@@ -34,27 +35,40 @@ type jsonTag struct {
 
 	// caseStrict reports that the tag has case:strict, and not
 	// case:ignore: the field is decoded only from a member whose name
-	// matches its own exactly, not in another case. caseIgnore reports the
-	// reverse: the field is decoded from a member whose name matches in
-	// another case even when the decoder does not match names so.
-	caseStrict, caseIgnore bool
+	// matches its own exactly, not in another case.
+	caseStrict bool
 
-	// embed reports that the tag has json/v2's embed option. Without a
-	// name, it discards the field's other options (and inlines a struct,
-	// which jsoncolor does not do yet, #103).
+	// embed reports that the tag has json/v2's embed option; see
+	// dropEmbedOptions.
 	embed bool
+}
+
+// dropEmbedOptions applies json/v2's embed option, if the tag has it and
+// no name, to a field of type t: like a Go embedded struct, the field
+// takes no options. Go 1.27 inlines a struct, a map with plain string keys
+// or a RawMessage so tagged, which jsoncolor does not do yet (#103); a
+// field of such a type keeps its options until it does, so that, say,
+// omitempty still leaves out an empty map, as the inlined map would add
+// nothing. A field of any other type is a regular field, without options.
+func (t *jsonTag) dropEmbedOptions(typ reflect.Type) {
+	if !t.embed || t.hasName {
+		return
+	}
+	if typ.Kind() == reflect.Pointer && typ.Name() == "" {
+		typ = typ.Elem()
+	}
+	switch {
+	case typ.Kind() == reflect.Struct, typ == rawMessageType,
+		typ.Kind() == reflect.Map && typ.Key().Kind() == reflect.String && !hasMarshalingMethods(typ.Key()):
+		return
+	}
+	t.omitEmpty, t.omitZero, t.stringify, t.caseStrict = false, false, false, false
 }
 
 // parseJSONTag parses tag, the value of a struct field's json tag.
 func parseJSONTag(tag string) (t jsonTag) {
-	defer func() {
-		t.caseStrict, t.caseIgnore = t.caseStrict && !t.caseIgnore, t.caseIgnore && !t.caseStrict
-		if t.embed && !t.hasName {
-			// As json/v2's handleEmbed does, for a field that is not
-			// a struct.
-			t.omitEmpty, t.omitZero, t.stringify, t.caseStrict, t.caseIgnore = false, false, false, false, false
-		}
-	}()
+	var caseIgnore bool
+	defer func() { t.caseStrict = t.caseStrict && !caseIgnore }()
 
 	if tag == "-" {
 		t.ignored = true
@@ -119,7 +133,7 @@ func parseJSONTag(tag string) (t jsonTag) {
 			if !isFormat {
 				switch val {
 				case "ignore":
-					t.caseIgnore = true
+					caseIgnore = true
 				case "strict":
 					t.caseStrict = true
 				}

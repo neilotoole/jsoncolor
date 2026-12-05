@@ -597,14 +597,6 @@ func constructStructType(t reflect.Type, seen structTypeCache, canAddr bool) *st
 			if _, exists := st.ficaseIndex[folded]; !exists {
 				st.ficaseIndex[folded] = f
 			}
-			if f.caseIgnore {
-				if st.ficaseIgnoreIndex == nil {
-					st.ficaseIgnoreIndex = make(map[string]*structField)
-				}
-				if _, exists := st.ficaseIgnoreIndex[folded]; !exists {
-					st.ficaseIgnoreIndex[folded] = f
-				}
-			}
 		}
 	}
 
@@ -769,8 +761,8 @@ type fieldCandidate struct {
 	// order is the candidate's position in the breadth-first search.
 	order int
 
-	name                                                        string
-	tag, omitEmpty, omitZero, stringify, caseStrict, caseIgnore bool
+	name                                            string
+	tag, omitEmpty, omitZero, stringify, caseStrict bool
 
 	// canAddr reports that the field is addressable: the struct type is,
 	// or path has a pointer.
@@ -812,12 +804,13 @@ func structFieldCandidates(root reflect.Type, canAddr bool) []fieldCandidate {
 			if tag.ignored {
 				continue
 			}
+			tag.dropEmbedOptions(f.Type)
 			name, isTag := f.Name, tag.hasName
 			if isTag {
 				name = tag.name
 			}
 			omitEmpty, omitZero, stringifyEnabled := tag.omitEmpty, tag.omitZero, tag.stringify
-			caseStrict, caseIgnore := tag.caseStrict, tag.caseIgnore
+			caseStrict := tag.caseStrict
 
 			if unexported && isTag && unexportedNamedFieldDropped(f.Type, omitZero) {
 				continue
@@ -866,7 +859,6 @@ func structFieldCandidates(root reflect.Type, canAddr bool) []fieldCandidate {
 				omitZero:   omitZero,
 				stringify:  stringifyEnabled,
 				caseStrict: caseStrict,
-				caseIgnore: caseIgnore,
 				canAddr:    qe.canAddr,
 				order:      len(cands),
 			})
@@ -952,7 +944,6 @@ func (c *fieldCandidate) structField(seen structTypeCache) structField {
 		empty:      empty,
 		flags:      flags,
 		caseStrict: c.caseStrict,
-		caseIgnore: c.caseIgnore,
 		name:       c.name,
 		typ:        f.Type,
 		zero:       reflect.Zero(f.Type),
@@ -1582,6 +1573,7 @@ func containsZeroOnCopy(t reflect.Type, seen map[reflect.Type]bool) bool {
 			if tag.ignored {
 				continue
 			}
+			tag.dropEmbedOptions(f.Type)
 			omitZero := tag.omitZero
 
 			// As in appendStructFields: an embedded struct without a JSON
@@ -1740,12 +1732,6 @@ type structType struct {
 	// does.
 	ficaseIndex map[string]*structField
 
-	// ficaseIgnoreIndex is ficaseIndex for the case:ignore fields alone,
-	// which the decoder falls back to with
-	// DontMatchCaseInsensitiveStructFields, as json/v2 does; nil if there
-	// are none.
-	ficaseIgnoreIndex map[string]*structField
-
 	// typ is the Go struct type, used in error messages.
 	typ reflect.Type
 
@@ -1804,10 +1790,7 @@ type structField struct {
 
 	// caseStrict reports that the field is decoded only from a member with
 	// exactly its name (the tag option case:strict), not in another case.
-	// caseIgnore reports that it is decoded from a member whose name
-	// matches in another case even with DontMatchCaseInsensitiveStructFields
-	// (case:ignore).
-	caseStrict, caseIgnore bool
+	caseStrict bool
 
 	// ptrOffset applies to a fieldViaPointer field: the offset of the field
 	// (or, for deeper chains, of the next pointer word) from the target of
