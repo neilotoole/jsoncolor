@@ -13,6 +13,7 @@ import (
 	"reflect"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -143,7 +144,49 @@ type (
 		*EDense1
 		*EDense2
 	}
+
+	// json/v2's embed option inlines a named struct field without a name,
+	// as if it were embedded (#103).
+	eOptIn    struct{ A, B int }
+	eOptValue struct {
+		N eOptIn `json:",embed"`
+	}
+	eOptPtr struct {
+		N *eOptIn `json:",embed"`
+	}
+	eOptOuter struct {
+		A int
+		N eOptIn `json:",embed"`
+	}
+	eOptOptions struct {
+		N *eOptIn `json:",omitempty,string,embed"`
+	}
+	eOptNamed struct {
+		N eOptIn `json:"n,embed"`
+	}
+	eOptNested struct {
+		X int
+		N eOptValue `json:",embed"`
+	}
+	eOptAndAnon struct {
+		eOptIn
+		N eOptIn `json:",embed"`
+	}
+	EOptSelf struct {
+		X int
+		N *EOptSelf `json:",embed"`
+	}
+	eOptNamedPtr  *eOptIn
+	eOptNamedPtrs struct {
+		P eOptNamedPtr `json:",embed"`
+	}
+	eOptMarshaler   struct{ V int }
+	eOptOfMarshaler struct {
+		M eOptMarshaler `json:",embed"`
+	}
 )
+
+func (eOptMarshaler) MarshalJSON() ([]byte, error) { return []byte(`"m"`), nil }
 
 // TestMarshal_EmbeddedFieldsMatchStdlib verifies that the fields promoted
 // from embedded structs, including ones whose types refer back to the
@@ -169,6 +212,11 @@ func TestMarshal_EmbeddedFieldsMatchStdlib(t *testing.T) {
 		eRoot{eLeft{eShared{eLeaf{1}, 2}}, eRight{eShared{eLeaf{3}, 4}, eDetour{eShared{eLeaf{5}, 6}}}},
 		eDiamond{eLeft{eShared{eLeaf{1}, 2}}, eDiamondRight{eShared{eLeaf{3}, 4}}},
 		eLeft{eShared{eLeaf{1}, 2}},
+		eOptValue{eOptIn{1, 2}}, eOptPtr{&eOptIn{1, 2}}, eOptPtr{}, &eOptPtr{},
+		eOptOuter{9, eOptIn{1, 2}}, eOptOptions{}, eOptOptions{&eOptIn{1, 2}},
+		eOptNamed{eOptIn{1, 2}}, eOptNested{1, eOptValue{eOptIn{2, 3}}},
+		eOptAndAnon{eOptIn{1, 2}, eOptIn{3, 4}}, EOptSelf{1, &EOptSelf{2, nil}},
+		eOptNamedPtrs{&eOptIn{1, 2}}, eOptOfMarshaler{eOptMarshaler{3}},
 		&EDense0{X0: 1, EDense1: &EDense1{X1: 2, EDense2: &EDense2{X2: 3}}, EDense3: &EDense3{X3: 4}},
 		EDense2{X2: 1, EDense3: &EDense3{X3: 2, EDense0: &EDense0{X0: 3}}},
 	} {
@@ -231,6 +279,7 @@ func allFieldNamesJSON(t reflect.Type) []byte {
 		}
 	}
 	walk(t, 0)
+	names["unknown"] = true // for a catch-all field, if there is one
 	b := []byte{'{'}
 	n := 0
 	for _, name := range slices.Sorted(maps.Keys(names)) {
@@ -280,6 +329,10 @@ func TestMarshal_EmbeddedFieldsRandomMatchStdlib(t *testing.T) {
 				}
 				name := "E" + strconv.Itoa(depth) + strconv.Itoa(i)
 				f := reflect.StructField{Name: name, Type: st, Anonymous: true}
+				if rng.IntN(4) == 0 {
+					// A named field inlined by json/v2's embed option.
+					f.Anonymous, f.Tag = false, `json:",embed"`
+				}
 				if rng.IntN(2) == 0 {
 					f.Type = reflect.PointerTo(st)
 					if rng.IntN(4) == 0 {
@@ -292,6 +345,19 @@ func TestMarshal_EmbeddedFieldsRandomMatchStdlib(t *testing.T) {
 				}
 				fields = append(fields, f)
 				subs = append(subs, sv)
+				continue
+			}
+			if rng.IntN(8) == 0 {
+				// A catch-all field (#103), holding a member that may
+				// share a name with a field.
+				f := reflect.StructField{
+					Name: "M" + strconv.Itoa(depth) + strconv.Itoa(i),
+					Type: reflect.TypeFor[map[string]int](),
+					Tag:  `json:",embed"`,
+				}
+				next++
+				fields = append(fields, f)
+				subs = append(subs, reflect.ValueOf(map[string]int{names[rng.IntN(len(names))] + "m": next}))
 				continue
 			}
 			name := names[rng.IntN(len(names))]
@@ -331,6 +397,232 @@ func TestMarshal_EmbeddedFieldsRandomMatchStdlib(t *testing.T) {
 		if !ok {
 			t.Logf("type: %v", v.Type())
 			break
+		}
+	}
+}
+
+// Types with a catch-all field: a map or RawMessage tagged with json/v2's
+// embed option and no name (#103).
+type (
+	fbKey    string
+	fbMapAny map[string]any
+	// FbHasMaps is exported, so that decoding can allocate it when it is
+	// embedded by pointer.
+	FbHasMaps struct {
+		Y int
+		M map[string]int `json:",embed"`
+	}
+	fbPtrMethod struct{ V int }
+	fbValMethod struct{ V int }
+)
+
+func (*fbPtrMethod) MarshalJSON() ([]byte, error) { return []byte(`"ptr"`), nil }
+func (fbValMethod) MarshalJSON() ([]byte, error)  { return []byte(`"val"`), nil }
+
+// TestMarshal_EmbedFallbackMatchesStdlib verifies that a catch-all field's
+// members are encoded as in encoding/json, compactly and indented: after
+// the struct's other fields, map keys sorted, and a RawMessage's members
+// compacted; and that only the least deep catch-all field is used.
+func TestMarshal_EmbedFallbackMatchesStdlib(t *testing.T) {
+	for i, v := range []any{
+		struct {
+			X int
+			M map[string]any `json:",embed"`
+			Z int
+		}{1, map[string]any{"b": 2, "a": "<x>", "X": 9, "n": []int{1, 2}}, 3},
+		struct {
+			X int
+			M map[string]int `json:",embed"`
+		}{X: 1},
+		struct {
+			M map[string]int `json:",embed"`
+		}{map[string]int{}},
+		struct {
+			M map[fbKey]int `json:",embed"`
+		}{map[fbKey]int{"k": 1}},
+		struct {
+			M *map[string]int `json:",embed"`
+		}{&map[string]int{"k": 1}},
+		struct {
+			X int
+			M *map[string]int `json:",embed"`
+		}{X: 1},
+		struct {
+			X int
+			R stdjson.RawMessage `json:",embed"`
+		}{1, stdjson.RawMessage(` { "b" : [ 1 , {"z":"<"} ] , "a":"<" } `)},
+		struct {
+			R stdjson.RawMessage `json:",embed"`
+		}{stdjson.RawMessage("{\"\\u0061\":\"\\u0062<\"}")},
+		struct {
+			R stdjson.RawMessage `json:",embed"`
+		}{},
+		struct {
+			X int
+			R stdjson.RawMessage `json:",embed"`
+		}{1, stdjson.RawMessage(`{}`)},
+		struct {
+			R stdjson.RawMessage `json:",embed"`
+		}{stdjson.RawMessage(`{"a":1,"a":2}`)},
+		struct {
+			X int
+			FbHasMaps
+		}{1, FbHasMaps{2, map[string]int{"k": 3}}},
+		struct {
+			X int
+			*FbHasMaps
+		}{X: 1},
+		struct {
+			M map[string]int     `json:",embed"`
+			R stdjson.RawMessage `json:",embed"`
+		}{map[string]int{"k": 1}, stdjson.RawMessage(`{"r":2}`)},
+		struct {
+			M map[string]int `json:",embed"`
+			FbHasMaps
+		}{map[string]int{"k": 1}, FbHasMaps{2, map[string]int{"j": 3}}},
+		struct {
+			M map[stdjson.Number]int `json:",embed"`
+		}{map[stdjson.Number]int{"1": 1}},
+		struct {
+			M map[int]int `json:",embed"`
+		}{map[int]int{1: 1}},
+		struct {
+			X int
+			fbMapAny
+		}{1, fbMapAny{"k": 1}},
+		struct {
+			M map[string]int `json:",omitempty,embed"`
+		}{map[string]int{"k": 1}},
+		struct {
+			M map[string]fbPtrMethod `json:",embed"`
+		}{map[string]fbPtrMethod{"k": {1}}},
+		struct {
+			M map[string]fbValMethod `json:",embed"`
+		}{map[string]fbValMethod{"k": {1}}},
+		struct {
+			M map[string]string `json:",embed"`
+		}{map[string]string{"a\xff": "<"}},
+	} {
+		t.Run(strconv.Itoa(i), func(t *testing.T) {
+			want, err := stdjson.Marshal(v)
+			require.NoError(t, err)
+			got, err := jsoncolor.Marshal(v)
+			require.NoError(t, err)
+			require.Equal(t, string(want), string(got))
+
+			want, err = stdjson.MarshalIndent(v, ">", "  ")
+			require.NoError(t, err)
+			got, err = jsoncolor.MarshalIndent(v, ">", "  ")
+			require.NoError(t, err)
+			require.Equal(t, string(want), string(got))
+
+			// Colored, the output is the same but for the colors, and
+			// the catch-all's keys are colored like the others.
+			colored, err := jsoncolor.Append(nil, v, jsoncolor.EscapeHTML|jsoncolor.SortMapKeys, jsoncolor.DefaultColors(), nil)
+			require.NoError(t, err)
+			want, _ = stdjson.Marshal(v)
+			require.Equal(t, string(want), ansiRe.ReplaceAllString(string(colored), ""))
+		})
+	}
+}
+
+// TestMarshal_EmbedFallbackErrorsMatchStdlib verifies that a RawMessage
+// catch-all that is not a JSON object fails as in encoding/json.
+func TestMarshal_EmbedFallbackErrorsMatchStdlib(t *testing.T) {
+	type R struct {
+		X int
+		R stdjson.RawMessage `json:",embed"`
+	}
+	for _, raw := range []string{`[1]`, `   `, `"s"`} {
+		v := R{1, stdjson.RawMessage(raw)}
+		_, want := stdjson.Marshal(v)
+		_, got := jsoncolor.Marshal(v)
+		require.Error(t, want)
+		require.IsType(t, want, got)
+		require.Equal(t, want.Error(), got.Error())
+	}
+	// Invalid JSON fails too, though with jsoncolor's own message.
+	_, err := jsoncolor.Marshal(R{1, stdjson.RawMessage(`{"a":}`)})
+	var ue *jsoncolor.UnsupportedValueError
+	require.ErrorAs(t, err, &ue)
+}
+
+// TestUnmarshal_EmbedFallbackMatchesStdlib verifies that members that match
+// no field are decoded into a catch-all field as in encoding/json.
+func TestUnmarshal_EmbedFallbackMatchesStdlib(t *testing.T) {
+	type (
+		MS struct {
+			X int
+			M map[string]int `json:",embed"`
+		}
+		MA struct {
+			M map[string]any `json:",embed"`
+		}
+		RS struct {
+			X int
+			R stdjson.RawMessage `json:",embed"`
+		}
+		PS struct {
+			X int
+			*FbHasMaps
+		}
+		NM struct {
+			M *map[string]int `json:",embed"`
+		}
+	)
+	for _, tc := range []struct {
+		in string
+		v  func() any
+	}{
+		{`{"X":1,"a":2,"b":3}`, func() any { return &MS{} }},
+		{`{"a":2}`, func() any { return &MS{M: map[string]int{"z": 9}} }},
+		{`{"x":5,"X2":1}`, func() any { return &MS{} }},
+		{`{"a":{"q":1},"b":[1]}`, func() any { return &MA{} }},
+		{`{"a":{"q":1}}`, func() any { return &MA{M: map[string]any{"a": map[string]any{"p": 0}}} }},
+		{`{"X":1,"a": [ 1 ],"b":"<"}`, func() any { return &RS{} }},
+		{`{"a":1}`, func() any { return &RS{R: stdjson.RawMessage(`{"z":0}`)} }},
+		{`{"a":1}`, func() any { return &RS{R: stdjson.RawMessage(` { "z" : 0 } `)} }},
+		{`{"a":1}`, func() any { return &RS{R: stdjson.RawMessage(`{}`)} }},
+		{`{"a":1}`, func() any { return &RS{R: stdjson.RawMessage(`}`)} }},
+		{`{"a":1}`, func() any { return &RS{R: stdjson.RawMessage(`[1,}`)} }},
+		{"{\"\\u0061\":1}", func() any { return &RS{} }},
+		{`{"X":1,"k":2}`, func() any { return &PS{} }},
+		{`{"k":2}`, func() any { return &NM{} }},
+	} {
+		t.Run(tc.in, func(t *testing.T) {
+			want, got := tc.v(), tc.v()
+			require.NoError(t, stdjson.Unmarshal([]byte(tc.in), want))
+			require.NoError(t, jsoncolor.Unmarshal([]byte(tc.in), got))
+			require.Equal(t, want, got)
+		})
+	}
+
+	// DisallowUnknownFields does not apply to members a catch-all takes.
+	var want, got MS
+	dec := stdjson.NewDecoder(strings.NewReader(`{"X":1,"a":2}`))
+	dec.DisallowUnknownFields()
+	require.NoError(t, dec.Decode(&want))
+	jdec := jsoncolor.NewDecoder(strings.NewReader(`{"X":1,"a":2}`))
+	jdec.DisallowUnknownFields()
+	require.NoError(t, jdec.Decode(&got))
+	require.Equal(t, want, got)
+}
+
+// TestMarshal_EmbedFallbackDepthMatchesStdlib verifies that a RawMessage
+// catch-all may nest as deep as encoding/json allows: its own braces are
+// not written, the struct's taking their place, so its members may be
+// nested to the limit counted from the struct.
+func TestMarshal_EmbedFallbackDepthMatchesStdlib(t *testing.T) {
+	type R struct {
+		R stdjson.RawMessage `json:",embed"`
+	}
+	for _, n := range []int{9997, 9998, 9999, 10000} {
+		raw := `{"a":` + strings.Repeat("[", n) + "0" + strings.Repeat("]", n) + "}"
+		for _, v := range []any{R{stdjson.RawMessage(raw)}, []any{R{stdjson.RawMessage(raw)}}} {
+			want, wantErr := stdjson.Marshal(v)
+			got, gotErr := jsoncolor.Marshal(v)
+			require.Equal(t, wantErr == nil, gotErr == nil, "n=%d %T: %v, encoding/json: %v", n, v, gotErr, wantErr)
+			require.Equal(t, string(want), string(got), "n=%d %T", n, v)
 		}
 	}
 }

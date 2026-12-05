@@ -570,7 +570,7 @@ func constructStructType(t reflect.Type, seen structTypeCache, canAddr bool) *st
 
 		seen[key] = st
 		var bfs []int
-		st.fields, bfs = appendStructFields(st.fields, t, seen, canAddr)
+		st.fields, bfs, st.fallback = appendStructFields(st.fields, t, seen, canAddr)
 
 		for i := range st.fields {
 			if st.fields[i].flags&fieldZeroOnCopy != 0 {
@@ -720,10 +720,17 @@ func pointerIsNil(p unsafe.Pointer) bool { return *(*unsafe.Pointer)(p) == nil }
 // the structs it embeds, that encoding/json encodes and decodes, in the
 // order it writes them. It also returns the indexes in fields of those it
 // appended, in breadth-first order, the order in which encoding/json
-// chooses among fields whose names match a member's in another case.
-func appendStructFields(fields []structField, t reflect.Type, seen structTypeCache, canAddr bool) (_ []structField, bfs []int) {
+// chooses among fields whose names match a member's in another case, and
+// t's catch-all field, if it has one.
+func appendStructFields(fields []structField, t reflect.Type, seen structTypeCache, canAddr bool) (_ []structField, bfs []int, fallback *structFallback) {
 	base := len(fields)
-	dominant := dominantFieldCandidates(structFieldCandidates(t, canAddr))
+	cands, fallbacks := structFieldCandidates(t, canAddr)
+	// As in json/v2, the least deep catch-all field is used, unless
+	// another is as shallow, when none is.
+	if n := len(fallbacks); n == 1 || n > 1 && len(fallbacks[0].index) != len(fallbacks[1].index) {
+		fallback = newStructFallback(&fallbacks[0], seen)
+	}
+	dominant := dominantFieldCandidates(cands)
 	for _, c := range dominant {
 		fields = append(fields, c.structField(seen))
 	}
@@ -744,7 +751,7 @@ func appendStructFields(fields []structField, t reflect.Type, seen structTypeCac
 		fields[i].keyIndent = fields[i].json + ": "
 		fields[i].keyIndentHTML = fields[i].html + ": "
 	}
-	return fields, bfs
+	return fields, bfs, fallback
 }
 
 // fieldCandidate is a field of a struct type, or of a struct it embeds,
@@ -775,7 +782,10 @@ type fieldCandidate struct {
 // that a struct embedded more than once, or in itself, contributes as it
 // does there: its own fields each time, at their depth, but the structs it
 // embeds only the first time it is reached.
-func structFieldCandidates(root reflect.Type, canAddr bool) []fieldCandidate {
+//
+// It also returns, in the same order, the candidate catch-all fields: maps
+// with string keys and RawMessages with the embed option and no name.
+func structFieldCandidates(root reflect.Type, canAddr bool) (cands, fallbacks []fieldCandidate) {
 	type queueEntry struct {
 		typ           reflect.Type
 		path          []embedStep
@@ -785,7 +795,6 @@ func structFieldCandidates(root reflect.Type, canAddr bool) []fieldCandidate {
 	}
 	queue := []queueEntry{{typ: root, canAddr: canAddr, visitChildren: true}}
 	visited := map[reflect.Type]bool{root: true}
-	var cands []fieldCandidate
 
 	for qi := 0; qi < len(queue); qi++ {
 		qe := queue[qi]
@@ -804,7 +813,7 @@ func structFieldCandidates(root reflect.Type, canAddr bool) []fieldCandidate {
 			if tag.ignored {
 				continue
 			}
-			tag.dropEmbedOptions(f.Type)
+			tag.dropEmbedOptions()
 			name, isTag := f.Name, tag.hasName
 			if isTag {
 				name = tag.name
@@ -818,9 +827,12 @@ func structFieldCandidates(root reflect.Type, canAddr bool) []fieldCandidate {
 
 			index := append(slices.Clip(qe.index), i)
 
-			if anonymous && !isTag { // embedded
+			// A Go embedded field, or one tagged with json/v2's embed
+			// option, without a name: a struct, or unnamed pointer to one,
+			// has its fields inlined.
+			if (anonymous || tag.embed) && !isTag { // embedded
 				typ := f.Type
-				ptr := f.Type.Kind() == reflect.Pointer
+				ptr := f.Type.Kind() == reflect.Pointer && f.Type.Name() == ""
 
 				if ptr {
 					typ = f.Type.Elem()
@@ -847,6 +859,11 @@ func structFieldCandidates(root reflect.Type, canAddr bool) []fieldCandidate {
 				if unexported { // ignore unexported non-struct types
 					continue
 				}
+
+				if tag.embed && isFallbackType(typ) {
+					fallbacks = append(fallbacks, fieldCandidate{field: f, path: qe.path, index: index})
+					continue
+				}
 			}
 
 			cands = append(cands, fieldCandidate{
@@ -864,7 +881,7 @@ func structFieldCandidates(root reflect.Type, canAddr bool) []fieldCandidate {
 			})
 		}
 	}
-	return cands
+	return cands, fallbacks
 }
 
 // dominantFieldCandidates returns, of each set of candidates with the same
@@ -1573,18 +1590,19 @@ func containsZeroOnCopy(t reflect.Type, seen map[reflect.Type]bool) bool {
 			if tag.ignored {
 				continue
 			}
-			tag.dropEmbedOptions(f.Type)
+			tag.dropEmbedOptions()
 			omitZero := tag.omitZero
 
 			// As in appendStructFields: an embedded struct without a JSON
-			// name has its fields promoted, and its own options ignored; an
+			// name (a Go embedded field, or one with the embed option) has
+			// its fields promoted, and its own options ignored; an
 			// unexported field is written only if embedded, and then only if
 			// it is a struct, or, given a JSON name, if it is not dropped.
 			ft := f.Type
-			if ft.Kind() == reflect.Pointer {
+			if ft.Kind() == reflect.Pointer && ft.Name() == "" {
 				ft = ft.Elem()
 			}
-			promoted := f.Anonymous && !tag.hasName && ft.Kind() == reflect.Struct
+			promoted := (f.Anonymous || tag.embed) && !tag.hasName && ft.Kind() == reflect.Struct
 			if !f.IsExported() {
 				switch {
 				case !f.Anonymous:
@@ -1743,6 +1761,9 @@ type structType struct {
 	// value being encoded (containsZeroOnCopy); the struct copies itself
 	// only when it is not already in one (writableCopy).
 	encodeCopy bool
+
+	// fallback is the struct's catch-all field, if it has one (#103).
+	fallback *structFallback
 
 	// pending is set instead of the fields above when the entry stands for
 	// a named slice, array, map or pointer type whose codec is being built;
