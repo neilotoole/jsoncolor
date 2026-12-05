@@ -22,23 +22,25 @@ import (
 // options Compact passes (legacy error semantics, duplicate names and
 // invalid UTF-8 allowed), then encoding/json's transformSyntacticError.
 func compactError(src []byte) error {
+	if serr := scanJSON(src, maxDepth); serr != nil {
+		return serr.syntaxError()
+	}
+	return nil
+}
+
+// scanJSON returns the first error in src as compactError reports it, or
+// nil, where nesting more than limit objects and arrays is an error too.
+func scanJSON(src []byte, limit int) *scanError {
 	n := skipJSONSpace(src, 0)
-	n, serr := scanSyntax(src, n, 1)
+	n, serr := scanSyntax(src, n, 1, limit)
 	if serr == nil {
 		n = skipJSONSpace(src, n)
 		if n < len(src) {
 			serr = invalidCharAt(src, n, "after top-level value")
 		}
 	}
-	if serr == nil {
-		return nil
-	}
-	return serr.syntaxError()
+	return serr
 }
-
-// scanMaxDepth is jsontext's maximum nesting depth, counted from 1 at the
-// top level.
-const scanMaxDepth = 10000
 
 // scanError is an error found at offset pos in the input to compactError:
 // the end of input, the maximum depth, or invalid text (what, with label
@@ -125,9 +127,9 @@ func skipJSONSpace(s []byte, i int) int {
 	return i
 }
 
-// scanSyntax scans the JSON value at s[i:], at the given depth, and returns
-// the offset after it.
-func scanSyntax(s []byte, i, depth int) (int, *scanError) {
+// scanSyntax scans the JSON value at s[i:], at the given depth (1 at the
+// top level), and returns the offset after it.
+func scanSyntax(s []byte, i, depth, limit int) (int, *scanError) {
 	if i >= len(s) {
 		return i, scanEOF(i)
 	}
@@ -143,9 +145,9 @@ func scanSyntax(s []byte, i, depth int) (int, *scanError) {
 	case c == '-' || '0' <= c && c <= '9':
 		return scanNumber(s, i)
 	case c == '{':
-		return scanObject(s, i, depth)
+		return scanObject(s, i, depth, limit)
 	case c == '[':
-		return scanArray(s, i, depth)
+		return scanArray(s, i, depth, limit)
 	default:
 		return i, invalidCharAt(s, i, "at start of value")
 	}
@@ -285,8 +287,8 @@ func scanNumber(s []byte, i int) (int, *scanError) {
 	return n, nil
 }
 
-func scanObject(s []byte, i, depth int) (int, *scanError) {
-	if depth == scanMaxDepth+1 {
+func scanObject(s []byte, i, depth, limit int) (int, *scanError) {
+	if depth > limit {
 		return i, &scanError{pos: i, depth: true}
 	}
 	n := skipJSONSpace(s, i+1)
@@ -313,7 +315,7 @@ func scanObject(s []byte, i, depth int) (int, *scanError) {
 		if n = skipJSONSpace(s, n+1); n >= len(s) {
 			return i, scanEOF(n)
 		}
-		if m, serr = scanSyntax(s, n, depth+1); serr != nil {
+		if m, serr = scanSyntax(s, n, depth+1, limit); serr != nil {
 			return i, serr
 		}
 		if n = skipJSONSpace(s, m); n >= len(s) {
@@ -330,8 +332,8 @@ func scanObject(s []byte, i, depth int) (int, *scanError) {
 	}
 }
 
-func scanArray(s []byte, i, depth int) (int, *scanError) {
-	if depth == scanMaxDepth+1 {
+func scanArray(s []byte, i, depth, limit int) (int, *scanError) {
+	if depth > limit {
 		return i, &scanError{pos: i, depth: true}
 	}
 	n := skipJSONSpace(s, i+1)
@@ -345,7 +347,7 @@ func scanArray(s []byte, i, depth int) (int, *scanError) {
 		if n = skipJSONSpace(s, n); n >= len(s) {
 			return i, scanEOF(n)
 		}
-		m, serr := scanSyntax(s, n, depth+1)
+		m, serr := scanSyntax(s, n, depth+1, limit)
 		if serr != nil {
 			return i, serr
 		}

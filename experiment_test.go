@@ -6,6 +6,7 @@ package jsoncolor_test
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -95,6 +96,9 @@ func TestMarshal_ExperimentIndependentSyntaxErrors(t *testing.T) {
 		{xMarshaled("\"a\x01\""), `invalid character '\x01' in string`, 3},
 		{xMarshaled(`-`), "unexpected end of JSON input", 0},
 		{xMarshaled(`1 2`), "invalid character '2' after top-level value", 3},
+		// The bracket that would be too deep is itself invalid where it is.
+		{xMarshaled(strings.Repeat("[", 10000) + "n[" + strings.Repeat("]", 10001)), "invalid character '[' in literal null (expecting 'u')", 10002},
+		{xMarshaled(strings.Repeat("[", 10000) + "1["), "invalid character '[' after array value", 10002},
 	}
 	for _, tc := range testCases {
 		_, err := jsoncolor.Marshal(tc.v)

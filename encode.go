@@ -1765,7 +1765,7 @@ func (e encoder) parseMarshaled(b, j []byte, v reflect.Value) ([]byte, error) {
 	// The depth is checked first, by a loop: parseValue recurses once per
 	// level, so output nested millions deep would overflow the stack.
 	if err := e.rawDepthError(b, j, v, "MarshalJSON", false); err != nil {
-		return nil, firstMarshaledError(b, j, v, err)
+		return nil, e.firstMarshaledError(b, j, v, err)
 	}
 	s, rest, perr := parseValue(trimJSONSpace(j))
 	if perr != nil || len(rest) != 0 {
@@ -1782,7 +1782,7 @@ func (e encoder) parseMarshaled(b, j []byte, v reflect.Value) ([]byte, error) {
 		// rawDepthError assumed above; encoding/json reports whichever
 		// error comes first.
 		if derr := e.rawDepthError(b, j, v, "MarshalJSON", true); derr != nil {
-			return nil, firstMarshaledError(b, j, v, derr)
+			return nil, e.firstMarshaledError(b, j, v, derr)
 		}
 		return nil, methodSyntaxError(b, serr, v)
 	}
@@ -1791,18 +1791,15 @@ func (e encoder) parseMarshaled(b, j []byte, v reflect.Value) ([]byte, error) {
 
 // firstMarshaledError returns derr, the depth error for the output j of v's
 // MarshalJSON method, or RawMessage v, written after b, unless j has a
-// syntax error before it, which encoding/json, reading j in order, reports
-// instead. A valid but truncated prefix of j fails only at its end.
-func firstMarshaledError(b, j []byte, v reflect.Value, derr error) error {
-	de, ok := derr.(*depthError) //nolint:errorlint // internal type, never wrapped
-	if !ok {
+// syntax error first, which encoding/json, reading j in order, reports
+// instead. That includes a byte that is invalid where it is, but that
+// rawDepthError, which only counts brackets, took to open a value too deep.
+func (e encoder) firstMarshaledError(b, j []byte, v reflect.Value, derr error) error {
+	if _, ok := derr.(*depthError); !ok { //nolint:errorlint // internal type, never wrapped
 		return derr
 	}
-	prefix := j[:de.extra]
-	var se *SyntaxError
-	if serr := compactError(prefix); errors.As(serr, &se) &&
-		se.Offset < int64(len(prefix)) && se.Error() != maxDepthMessage {
-		return methodSyntaxError(b, serr, v)
+	if serr := scanJSON(j, maxDepth-e.depth()); serr != nil && !serr.depth {
+		return methodSyntaxError(b, serr.syntaxError(), v)
 	}
 	return derr
 }

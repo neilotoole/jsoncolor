@@ -159,6 +159,15 @@ func depthCases() []struct {
 		{"raw/MarshalJSON_unclosed_deep", map[string]any{"a": dRawJSON(strings.Repeat("[", 10000))}},
 		{"raw/MarshalJSON_invalid_then_deep", []any{dRawJSON("[1 2," + strings.Repeat("[", 10001))}},
 		{"raw/RawMessage_invalid_then_deep", []any{stdjson.RawMessage(`{"a" ` + strings.Repeat("[", 10001))}},
+		// The bracket that would be too deep is itself invalid where it is.
+		{"raw/MarshalJSON_invalid_at_deep_literal", dRawJSON(strings.Repeat("[", 10000) + "n[" + strings.Repeat("]", 10001))},
+		{"raw/MarshalJSON_invalid_at_deep_number", dRawJSON(strings.Repeat("[", 10000) + "-[")},
+		{"raw/MarshalJSON_invalid_at_deep_after_value", dRawJSON(strings.Repeat("[", 10000) + "1[")},
+		{"raw/MarshalJSON_invalid_at_deep_name", dRawJSON(strings.Repeat("[", 9999) + "{[")},
+		{"raw/MarshalJSON_invalid_at_deep_colon", dRawJSON(strings.Repeat("[", 9999) + `{"a"[`)},
+		{"raw/MarshalJSON_invalid_at_deep_nested", []any{dRawJSON(strings.Repeat("[", 9998) + "[1[")}},
+		{"raw/RawMessage_invalid_at_deep_nested", map[string]any{"a": stdjson.RawMessage(strings.Repeat("[", 9999) + "n[")}},
+		{"raw/MarshalJSON_valid_at_deep_value", dRawJSON(strings.Repeat("[", 9999) + `{"a":[`)},
 	}
 }
 
