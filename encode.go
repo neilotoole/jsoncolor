@@ -1769,11 +1769,12 @@ func (e encoder) parseMarshaled(b, j []byte, v reflect.Value) ([]byte, error) {
 	}
 	s, rest, perr := parseValue(trimJSONSpace(j))
 	if perr != nil || len(rest) != 0 {
-		// Report the syntax error as encoding/json does, in its wording,
-		// wrapped in a *MarshalerError. This runs only for invalid output.
+		// Report the syntax error as Go 1.27's default encoding/json does,
+		// in its wording, wrapped in a *MarshalerError (see compactError).
+		// This runs only for invalid output.
 		// Trailing bytes are not whitespace, so the standard library rejects
 		// them too; only a stricter parseValue can leave serr nil.
-		serr := stdjson.Compact(new(bytes.Buffer), j)
+		serr := compactError(j)
 		if serr == nil {
 			serr = perr
 		}
@@ -1799,7 +1800,7 @@ func firstMarshaledError(b, j []byte, v reflect.Value, derr error) error {
 	}
 	prefix := j[:de.extra]
 	var se *SyntaxError
-	if serr := stdjson.Compact(new(bytes.Buffer), prefix); errors.As(serr, &se) &&
+	if serr := compactError(prefix); errors.As(serr, &se) &&
 		se.Offset < int64(len(prefix)) && se.Error() != maxDepthMessage {
 		return methodSyntaxError(b, serr, v)
 	}

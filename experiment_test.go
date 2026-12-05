@@ -13,6 +13,11 @@ import (
 	"github.com/neilotoole/jsoncolor"
 )
 
+// xMarshaled's MarshalJSON returns the string as its output.
+type xMarshaled string
+
+func (m xMarshaled) MarshalJSON() ([]byte, error) { return []byte(m), nil }
+
 // Marshaling methods that return errors.ErrUnsupported.
 type (
 	xUnsupJSON int
@@ -68,5 +73,36 @@ func TestMarshal_ExperimentIndependentErrors(t *testing.T) {
 			require.ErrorAs(t, err, &me)
 			require.NotErrorIs(t, err, errors.ErrUnsupported)
 		})
+	}
+}
+
+// TestMarshal_ExperimentIndependentSyntaxErrors verifies that invalid
+// MarshalJSON output and RawMessage values fail with Go 1.27's default
+// encoding/json *SyntaxError message and offset, whatever the jsonv2
+// experiment setting. (The *MarshalerError around it names the type, which
+// for RawMessage is *jsontext.Value only with the experiment.)
+func TestMarshal_ExperimentIndependentSyntaxErrors(t *testing.T) {
+	testCases := []struct {
+		v       any
+		wantMsg string
+		wantOff int64
+	}{
+		{xMarshaled(`[ 1 2 ]`), "invalid character '2' after array value", 5},
+		{[]any{1, xMarshaled(`{"a" 1}`)}, "invalid character '1' after object key", 9},
+		{map[string]any{"k": xMarshaled("tru")}, "unexpected end of JSON input", 8},
+		{jsoncolor.RawMessage(`[1,]`), "invalid character ']' looking for beginning of value", 4},
+		{struct{ R jsoncolor.RawMessage }{jsoncolor.RawMessage(`"\x"`)}, "invalid escape sequence `\\x` in string", 8},
+		{xMarshaled("\"a\x01\""), `invalid character '\x01' in string`, 3},
+		{xMarshaled(`-`), "unexpected end of JSON input", 0},
+		{xMarshaled(`1 2`), "invalid character '2' after top-level value", 3},
+	}
+	for _, tc := range testCases {
+		_, err := jsoncolor.Marshal(tc.v)
+		var me *jsoncolor.MarshalerError
+		require.ErrorAs(t, err, &me, "%#v", tc.v)
+		var se *jsoncolor.SyntaxError
+		require.ErrorAs(t, err, &se, "%#v", tc.v)
+		require.Equal(t, tc.wantMsg, se.Error(), "%#v", tc.v)
+		require.Equal(t, tc.wantOff, se.Offset, "%#v", tc.v)
 	}
 }

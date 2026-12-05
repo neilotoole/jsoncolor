@@ -270,14 +270,7 @@ func (e encoder) marshalerToDepthOffset(err error, x any) error {
 }
 
 // newMaxDepthError returns the *SyntaxError that encoding/json returns for
-// a value nested too deeply. SyntaxError's message is unexported, with no
-// constructor, so it is set by name through reflect, as for MarshalerError;
-// should a future Go release rename it, the error still carries the offset.
+// a value nested too deeply.
 func newMaxDepthError(offset int64) *SyntaxError {
-	se := &SyntaxError{Offset: offset}
-	f := reflect.ValueOf(se).Elem().FieldByName("msg")
-	if f.IsValid() && f.Kind() == reflect.String {
-		reflect.NewAt(f.Type(), unsafe.Pointer(f.UnsafeAddr())).Elem().SetString(maxDepthMessage)
-	}
-	return se
+	return newSyntaxError(maxDepthMessage, offset)
 }

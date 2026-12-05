@@ -221,9 +221,17 @@ A few things are worth knowing:
   with `GOEXPERIMENT=nojsonv2`, where `encoding/json` reverts to its older implementation,
   jsoncolor keeps the default behavior rather than the older one: for example, it still
   encodes with `AppendText`, applies Go 1.27's `omitzero` rules, and returns the same
-  errors. The exception is json/v2's `MarshalJSONTo` and `UnmarshalJSONFrom` methods,
-  which take types from packages that don't exist in that mode
-  ([#98](https://github.com/neilotoole/jsoncolor/issues/98)).
+  errors, including the `*SyntaxError` for invalid `MarshalJSON` output or `RawMessage`
+  ([#98](https://github.com/neilotoole/jsoncolor/issues/98)). What jsoncolor can't keep
+  is what the standard library's own types do differently in that mode:
+  - json/v2's `MarshalJSONTo` and `UnmarshalJSONFrom` methods don't exist, so no type has
+    them. That includes `json.Number`, which has them by default: a struct that embeds
+    `json.Number` is encoded as that number by default and as an object without the
+    experiment, and the keys of a `map[json.Number]` that hold invalid UTF-8 can sort
+    differently.
+  - `json.RawMessage` is an alias of `jsontext.Value` by default, so an error about one
+    names `*jsontext.Value` by default and `*json.RawMessage` without the experiment.
+  - `Compact`, `HTMLEscape` and `Indent` call `encoding/json`'s, and so behave as it does.
 
 ## Example app: `jc`
 
@@ -318,7 +326,7 @@ the codebases have diverged significantly by now.
 
 - Bumped the minimum Go version from 1.25 to 1.27. jsoncolor now tracks Go 1.27's [`encoding/json`](https://pkg.go.dev/encoding/json), which is backed by json/v2 ([#90](https://github.com/neilotoole/jsoncolor/issues/90)); `golang.org/x/sys` v0.50.0 alone requires Go 1.26. CI tests on Go 1.27 and runs `golangci-lint` v2.15.0 (action `v9`).
 - [#90](https://github.com/neilotoole/jsoncolor/issues/90): Invalid UTF-8 in a string is now encoded as the raw replacement character U+FFFD instead of the `\ufffd` escape, matching `encoding/json` in Go 1.27. Both forms decode to the same string, but the output bytes differ.
-- [#98](https://github.com/neilotoole/jsoncolor/issues/98): Built with `GOEXPERIMENT=nojsonv2`, jsoncolor behaves as with Go 1.27's default `encoding/json`, apart from json/v2's methods (see [Relationship to `encoding/json`](#relationship-to-encodingjson)). In particular, an invalid `json.Number` and `errors.ErrUnsupported` from a marshaling method fail with the same errors in both modes. CI now also builds and tests in that mode.
+- [#98](https://github.com/neilotoole/jsoncolor/issues/98): Built with `GOEXPERIMENT=nojsonv2`, jsoncolor behaves as with Go 1.27's default `encoding/json`, apart from differences in the standard library's own types and functions (see [Relationship to `encoding/json`](#relationship-to-encodingjson)). In particular, an invalid `json.Number`, `errors.ErrUnsupported` from a marshaling method, and invalid `MarshalJSON` output or `RawMessage` fail with the same errors in both modes; for the last, jsoncolor now produces Go 1.27's `*SyntaxError` message and offset itself rather than calling `encoding/json`'s `Compact`. CI now also builds and tests in that mode.
 - Dependency bumps: `github.com/mattn/go-colorable` v0.1.15 → v0.1.16, `golang.org/x/sys` v0.47.0 → v0.50.0, `golang.org/x/term` v0.45.0 → v0.48.0.
 - Benchmarks: removed `BenchmarkTypeFieldsCache`, a stdlib port that timed an empty stub while building a million permanent `reflect` types, which slowed every later benchmark in the same run (a one-iteration pass of the whole suite drops from about 42s to 2s). Added `BenchmarkEncodeString`, and [`scripts/benchcmp.sh`](scripts/benchcmp.sh) to compare the working tree against a base revision in seconds; see [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
