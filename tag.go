@@ -34,14 +34,27 @@ type jsonTag struct {
 
 	// caseStrict reports that the tag has case:strict, and not
 	// case:ignore: the field is decoded only from a member whose name
-	// matches its own exactly, not in another case.
-	caseStrict bool
+	// matches its own exactly, not in another case. caseIgnore reports the
+	// reverse: the field is decoded from a member whose name matches in
+	// another case even when the decoder does not match names so.
+	caseStrict, caseIgnore bool
+
+	// embed reports that the tag has json/v2's embed option. Without a
+	// name, it discards the field's other options (and inlines a struct,
+	// which jsoncolor does not do yet, #103).
+	embed bool
 }
 
 // parseJSONTag parses tag, the value of a struct field's json tag.
 func parseJSONTag(tag string) (t jsonTag) {
-	var caseIgnore bool
-	defer func() { t.caseStrict = t.caseStrict && !caseIgnore }()
+	defer func() {
+		t.caseStrict, t.caseIgnore = t.caseStrict && !t.caseIgnore, t.caseIgnore && !t.caseStrict
+		if t.embed && !t.hasName {
+			// As json/v2's handleEmbed does, for a field that is not
+			// a struct.
+			t.omitEmpty, t.omitZero, t.stringify, t.caseStrict, t.caseIgnore = false, false, false, false, false
+		}
+	}()
 
 	if tag == "-" {
 		t.ignored = true
@@ -88,6 +101,8 @@ func parseJSONTag(tag string) (t jsonTag) {
 			t.omitZero = true
 		case "string":
 			t.stringify = true
+		case "embed":
+			t.embed = true
 		case "case", "format":
 			// These take a value, consumed here so that it is not taken
 			// for an option. A format value is not used (#104).
@@ -104,7 +119,7 @@ func parseJSONTag(tag string) (t jsonTag) {
 			if !isFormat {
 				switch val {
 				case "ignore":
-					caseIgnore = true
+					t.caseIgnore = true
 				case "strict":
 					t.caseStrict = true
 				}

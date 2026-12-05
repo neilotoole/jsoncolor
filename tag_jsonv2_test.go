@@ -33,6 +33,8 @@ func TestMarshal_TagsMatchStdlib(t *testing.T) {
 		`json:"1a\\b,omitempty"`, "json:\"x`y\"", `json:""`, `json:","`, `json:"x,"`,
 		`json:"x,case:strict"`, `json:"x,case:ignore"`, `json:"x,case:strict,case:ignore"`,
 		`json:"x,case:Strict"`, `json:",case:strict"`, `json:"x,case:'strict'"`,
+		`json:",omitempty,embed"`, `json:",string,embed"`, `json:",embed,omitempty"`, `json:",embed"`,
+		`json:"x,omitempty,embed"`, `json:",case:strict,embed"`, `json:",format:x,embed"`,
 	} {
 		t.Run(tag, func(t *testing.T) {
 			typ := reflect.StructOf([]reflect.StructField{
