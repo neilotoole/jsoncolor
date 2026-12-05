@@ -50,8 +50,8 @@ func TestMarshal_TagsMatchStdlib(t *testing.T) {
 }
 
 // requireTagsMatchStdlib checks that jsoncolor encodes v as encoding/json
-// does, unless encoding/json fails, and decodes that output, and if it is
-// ASCII, the output in upper and in lower case, into the same fields.
+// does, unless encoding/json fails, and decodes that output, and the output
+// in upper and in lower case, into the same fields.
 func requireTagsMatchStdlib(t *testing.T, v any) {
 	t.Helper()
 	want, err := stdjson.Marshal(v)
@@ -63,28 +63,13 @@ func requireTagsMatchStdlib(t *testing.T, v any) {
 	require.Equal(t, string(want), string(got), "%T", v)
 
 	typ := reflect.TypeOf(v)
-	ins := [][]byte{want}
-	if isASCII(want) {
-		// Names with other characters are matched in another case
-		// differently by encoding/json, which is a decoder gap (#90).
-		ins = append(ins, bytes.ToUpper(want), bytes.ToLower(want))
-	}
-	for _, in := range ins {
+	for _, in := range [][]byte{want, bytes.ToUpper(want), bytes.ToLower(want)} {
 		wantV, gotV := reflect.New(typ), reflect.New(typ)
 		wantErr := stdjson.Unmarshal(in, wantV.Interface())
 		gotErr := jsoncolor.Unmarshal(in, gotV.Interface())
 		require.Equal(t, wantErr == nil, gotErr == nil, "decoding %s: %v, encoding/json: %v", in, gotErr, wantErr)
 		require.Equal(t, wantV.Elem().Interface(), gotV.Elem().Interface(), "decoding %s", in)
 	}
-}
-
-func isASCII(b []byte) bool {
-	for _, c := range b {
-		if c >= 0x80 {
-			return false
-		}
-	}
-	return true
 }
 
 // TestMarshal_RandomTagsMatchStdlib builds struct types whose int fields
@@ -119,5 +104,70 @@ func TestMarshal_RandomTagsMatchStdlib(t *testing.T) {
 			t.Logf("type: %v", v.Type())
 			break
 		}
+	}
+}
+
+// Types whose fields match a member only in another case.
+type (
+	cDeep struct {
+		A int `json:"abc"`
+	}
+	// cFold has two fields matching "aBc" in another case: B, less deep,
+	// is chosen though A is declared first.
+	cFold struct {
+		cDeep
+		B int `json:"ABC"`
+	}
+	cLongS struct {
+		X int `json:"ſ"`
+	}
+	cKelvin struct {
+		X int `json:"\u212a"`
+	}
+	cAccent struct {
+		A int `json:"És"`
+		B int `json:"Kö"`
+	}
+	cDelim struct {
+		A int `json:"a_b"`
+		B int `json:"ab"`
+	}
+	cStrictFirst struct {
+		A int `json:"x,case:strict"`
+		B int `json:"X2"`
+		C int `json:"X"`
+	}
+)
+
+// TestUnmarshal_CaseInsensitiveMatchesStdlib verifies that a member whose
+// name matches no field exactly is decoded into the field encoding/json
+// chooses: the first, in breadth-first order, whose name matches it under
+// strings.EqualFold, and is not case:strict.
+func TestUnmarshal_CaseInsensitiveMatchesStdlib(t *testing.T) {
+	for _, tc := range []struct {
+		v  any
+		in string
+	}{
+		{&cFold{}, `{"aBc":5}`},
+		{&cFold{}, `{"abc":5,"ABC":6}`},
+		{&cLongS{}, `{"s":1}`},
+		{&cLongS{}, `{"S":1}`},
+		{&cKelvin{}, `{"k":1}`},
+		{&cKelvin{}, `{"K":1}`},
+		{&cAccent{}, `{"és":1,"kö":2}`},
+		{&cAccent{}, `{"ÉS":1,"KÖ":2}`},
+		{&cAccent{}, `{"éſ":1}`},
+		{&cDelim{}, `{"A_B":1,"AB":2}`},
+		{&cDelim{}, `{"a-b":1}`},
+		{&cStrictFirst{}, `{"x":1}`},
+		{&cStrictFirst{}, `{"X":1}`},
+	} {
+		t.Run(tc.in, func(t *testing.T) {
+			typ := reflect.TypeOf(tc.v).Elem()
+			want, got := reflect.New(typ), reflect.New(typ)
+			require.NoError(t, stdjson.Unmarshal([]byte(tc.in), want.Interface()))
+			require.NoError(t, jsoncolor.Unmarshal([]byte(tc.in), got.Interface()))
+			require.Equal(t, want.Elem().Interface(), got.Elem().Interface())
+		})
 	}
 }

@@ -569,7 +569,8 @@ func constructStructType(t reflect.Type, seen structTypeCache, canAddr bool) *st
 		}
 
 		seen[key] = st
-		st.fields = appendStructFields(st.fields, t, seen, canAddr)
+		var bfs []int
+		st.fields, bfs = appendStructFields(st.fields, t, seen, canAddr)
 
 		for i := range st.fields {
 			if st.fields[i].flags&fieldZeroOnCopy != 0 {
@@ -579,15 +580,21 @@ func constructStructType(t reflect.Type, seen structTypeCache, canAddr bool) *st
 
 		for i := range st.fields {
 			f := &st.fields[i]
-			s := strings.ToLower(f.name)
 			st.fieldsIndex[f.name] = f
+		}
+
+		// A member whose name matches no field exactly is decoded into the
+		// first field, in breadth-first order, whose name matches it in
+		// another case (strings.EqualFold), unless that field is strict,
+		// as in encoding/json.
+		for _, i := range bfs {
+			f := &st.fields[i]
 			if f.caseStrict {
 				continue // decoded only from its exact name
 			}
-			// When there is ambiguity because multiple fields have the same
-			// case-insensitive representation, the first field must win.
-			if _, exists := st.ficaseIndex[s]; !exists {
-				st.ficaseIndex[s] = f
+			folded := string(appendFoldedName(nil, []byte(f.name)))
+			if _, exists := st.ficaseIndex[folded]; !exists {
+				st.ficaseIndex[folded] = f
 			}
 		}
 	}
@@ -710,11 +717,20 @@ func pointerIsNil(p unsafe.Pointer) bool { return *(*unsafe.Pointer)(p) == nil }
 
 // appendStructFields appends to fields those of the struct type t, and of
 // the structs it embeds, that encoding/json encodes and decodes, in the
-// order it writes them.
-func appendStructFields(fields []structField, t reflect.Type, seen structTypeCache, canAddr bool) []structField {
-	for _, c := range dominantFieldCandidates(structFieldCandidates(t, canAddr)) {
+// order it writes them. It also returns the indexes of the fields it
+// appended, less len(fields), in breadth-first order, the order in which
+// encoding/json chooses among fields whose names match a member's in
+// another case.
+func appendStructFields(fields []structField, t reflect.Type, seen structTypeCache, canAddr bool) (_ []structField, bfs []int) {
+	dominant := dominantFieldCandidates(structFieldCandidates(t, canAddr))
+	for _, c := range dominant {
 		fields = append(fields, c.structField(seen))
 	}
+	bfs = make([]int, len(dominant))
+	for i := range bfs {
+		bfs[i] = i
+	}
+	slices.SortFunc(bfs, func(x, y int) int { return cmp.Compare(dominant[x].order, dominant[y].order) })
 
 	for i := range fields {
 		fields[i].json = encodeString(fields[i].name, 0)
@@ -724,7 +740,7 @@ func appendStructFields(fields []structField, t reflect.Type, seen structTypeCac
 		fields[i].keyIndent = fields[i].json + ": "
 		fields[i].keyIndentHTML = fields[i].html + ": "
 	}
-	return fields
+	return fields, bfs
 }
 
 // fieldCandidate is a field of a struct type, or of a struct it embeds,
@@ -737,6 +753,9 @@ type fieldCandidate struct {
 	// and index the indexes of the fields on the way, field's last.
 	path  []embedStep
 	index []int
+
+	// order is the candidate's position in the breadth-first search.
+	order int
 
 	name                                            string
 	tag, omitEmpty, omitZero, stringify, caseStrict bool
@@ -836,6 +855,7 @@ func structFieldCandidates(root reflect.Type, canAddr bool) []fieldCandidate {
 				stringify:  stringifyEnabled,
 				caseStrict: caseStrict,
 				canAddr:    qe.canAddr,
+				order:      len(cands),
 			})
 		}
 	}
@@ -1700,9 +1720,10 @@ type structType struct {
 	// exact-match lookup.
 	fieldsIndex map[string]*structField
 
-	// ficaseIndex maps each lower-cased member name to the first field
-	// declared with it, for the decoder's case-insensitive fallback when an
-	// exact match fails, as encoding/json does.
+	// ficaseIndex maps each folded member name (appendFoldedName) to the
+	// field, first in breadth-first order and not case:strict, that the
+	// decoder falls back to when an exact match fails, as encoding/json
+	// does.
 	ficaseIndex map[string]*structField
 
 	// typ is the Go struct type, used in error messages.

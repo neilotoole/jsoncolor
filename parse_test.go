@@ -42,7 +42,9 @@ func TestParseString(t *testing.T) {
 	}
 }
 
-func TestAppendToLower(t *testing.T) {
+// TestAppendFoldedName verifies that two names fold to the same bytes
+// exactly when strings.EqualFold reports them equal.
+func TestAppendFoldedName(t *testing.T) {
 	tests := []string{
 		"",
 		"A",
@@ -67,16 +69,19 @@ func TestAppendToLower(t *testing.T) {
 		"\u000e=8",
 		"\u001944\u00c2e>\u00c2V?\u000e=8",
 		"ir\u001bQJ\u007f\u0007y\u0015)",
+		"s", "S", "\u017f", "k", "K", "\u212a", "\u00e9s", "\u00c9S", "\u00c9\u017f", "a_b", "a-b", "ab",
+		"\u03a3", "\u03c3", "\u03c2", "\xff", "\ufffd", "\u0130", "i", "I", "\u0131",
 	}
 
-	for _, test := range tests {
-		s1 := strings.ToLower(test)
-		s2 := string(appendToLower(nil, []byte(test)))
-
-		if s1 != s2 {
-			t.Error("lowercase values mismatch")
-			t.Log("expected:", s1)
-			t.Log("found:   ", s2)
+	for _, x := range tests {
+		for _, y := range tests {
+			for _, y := range []string{y, strings.ToUpper(y), strings.ToLower(y)} {
+				fx := string(appendFoldedName(nil, []byte(x)))
+				fy := string(appendFoldedName(nil, []byte(y)))
+				if (fx == fy) != strings.EqualFold(x, y) {
+					t.Errorf("%q and %q fold to %q and %q, but EqualFold reports %v", x, y, fx, fy, strings.EqualFold(x, y))
+				}
+			}
 		}
 	}
 }
@@ -97,12 +102,12 @@ func BenchmarkToLower(b *testing.B) {
 	}
 }
 
-func BenchmarkAppendToLower(b *testing.B) {
+func BenchmarkAppendFoldedName(b *testing.B) {
 	a := []byte(nil)
 	s := []byte("someFieldWithALongName")
 
 	for i := 0; i != b.N; i++ {
-		a = appendToLower(a[:0], s)
+		a = appendFoldedName(a[:0], s)
 	}
 }
 
