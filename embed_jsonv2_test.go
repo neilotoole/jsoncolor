@@ -8,8 +8,10 @@ package jsoncolor_test
 import (
 	stdjson "encoding/json"
 	"fmt"
+	"maps"
 	"math/rand/v2"
 	"reflect"
+	"slices"
 	"strconv"
 	"testing"
 
@@ -231,7 +233,7 @@ func allFieldNamesJSON(t reflect.Type) []byte {
 	walk(t, 0)
 	b := []byte{'{'}
 	n := 0
-	for name := range names {
+	for _, name := range slices.Sorted(maps.Keys(names)) {
 		if n > 0 {
 			b = append(b, ',')
 		}
