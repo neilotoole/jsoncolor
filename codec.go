@@ -587,12 +587,13 @@ func constructStructType(t reflect.Type, seen structTypeCache, canAddr bool) *st
 		// first field, in breadth-first order, whose name matches it in
 		// another case (strings.EqualFold), unless that field is strict,
 		// as in encoding/json.
+		var scratch [64]byte
 		for _, i := range bfs {
 			f := &st.fields[i]
 			if f.caseStrict {
 				continue // decoded only from its exact name
 			}
-			folded := string(appendFoldedName(nil, []byte(f.name)))
+			folded := string(appendFoldedName(scratch[:0], []byte(f.name)))
 			if _, exists := st.ficaseIndex[folded]; !exists {
 				st.ficaseIndex[folded] = f
 			}
