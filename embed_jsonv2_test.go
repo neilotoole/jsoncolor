@@ -1,0 +1,251 @@
+//go:build goexperiment.jsonv2
+
+package jsoncolor_test
+
+// These tests compare which struct fields jsoncolor encodes and decodes,
+// among fields promoted from embedded structs, with encoding/json.
+
+import (
+	stdjson "encoding/json"
+	"fmt"
+	"math/rand/v2"
+	"reflect"
+	"strconv"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/neilotoole/jsoncolor"
+)
+
+// Types that embed a struct whose fields lead back to them (#97), or embed
+// themselves. Those embedded by pointer are exported, so that decoding can
+// allocate them.
+type (
+	eB struct {
+		X int
+		P *EA
+	}
+	EA struct{ eB }
+
+	eMapB struct {
+		X int
+		M map[string]eMapA
+	}
+	eMapA struct{ eMapB }
+
+	eSliceB struct {
+		X int
+		S []eSliceA
+	}
+	eSliceA struct{ eSliceB }
+
+	ESelf struct {
+		X int
+		*ESelf
+	}
+
+	ECycA struct {
+		X int
+		*ECycB
+	}
+	ECycB struct {
+		Y int
+		*ECycA
+	}
+
+	// EDeepA has Z at depth 1 (eDeepC) and at depth 3 (through EDeepB and
+	// EDeepA itself): the less deep field is used.
+	EDeepA struct {
+		*EDeepB
+		eDeepC
+	}
+	EDeepB struct {
+		Y int
+		*EDeepA
+	}
+	eDeepC struct{ Z int }
+
+	// eHolder reaches ECycB both by embedding and through a field.
+	eHolder struct {
+		ECycA
+		Bs []ECycB
+	}
+
+	eDupTags struct {
+		A int `json:"x"`
+		B int `json:"x"` //nolint:govet // deliberately the same name
+	}
+	eDupOneTag struct {
+		X int
+		B int `json:"X"` //nolint:govet // deliberately the same name
+	}
+	eDupEmbedded struct {
+		eDupTags
+		Y int `json:"x2"`
+	}
+)
+
+// TestMarshal_EmbeddedFieldsMatchStdlib verifies that the fields promoted
+// from embedded structs, including ones whose types refer back to the
+// embedding struct, are those encoding/json encodes and decodes.
+func TestMarshal_EmbeddedFieldsMatchStdlib(t *testing.T) {
+	cyc := &ECycA{X: 1, ECycB: &ECycB{Y: 2, ECycA: &ECycA{X: 3}}}
+	for _, v := range []any{
+		&eB{X: 1, P: &EA{eB{X: 2}}},
+		eB{X: 1, P: &EA{eB{X: 2}}},
+		EA{eB{X: 1, P: &EA{eB{X: 2}}}},
+		eMapB{X: 1, M: map[string]eMapA{"k": {eMapB{X: 2}}}},
+		&eMapB{X: 1, M: map[string]eMapA{"k": {eMapB{X: 2}}}},
+		eSliceB{X: 1, S: []eSliceA{{eSliceB{X: 2}}}},
+		&eSliceB{X: 1, S: []eSliceA{{eSliceB{X: 2}}}},
+		ESelf{X: 1, ESelf: &ESelf{X: 2}},
+		cyc, *cyc, cyc.ECycB, *cyc.ECycB,
+		EDeepA{&EDeepB{Y: 1}, eDeepC{2}},
+		EDeepB{Y: 1, EDeepA: &EDeepA{eDeepC: eDeepC{3}}},
+		eHolder{ECycA{X: 1, ECycB: &ECycB{Y: 2}}, []ECycB{{Y: 3, ECycA: &ECycA{X: 4}}}},
+		&eHolder{ECycA{X: 1, ECycB: &ECycB{Y: 2}}, []ECycB{{Y: 3, ECycA: &ECycA{X: 4}}}},
+		eDupTags{1, 2}, eDupOneTag{1, 2}, eDupEmbedded{eDupTags{1, 2}, 3},
+	} {
+		t.Run(fmt.Sprintf("%T", v), func(t *testing.T) {
+			requireFieldsMatchStdlib(t, v)
+		})
+	}
+}
+
+// requireFieldsMatchStdlib checks that jsoncolor encodes v as encoding/json
+// does, and decodes that output, and an object naming every field, into the
+// same fields of a new value of v's type.
+func requireFieldsMatchStdlib(t *testing.T, v any) {
+	t.Helper()
+	want, err := stdjson.Marshal(v)
+	require.NoError(t, err)
+	got, err := jsoncolor.Marshal(v)
+	require.NoError(t, err)
+	require.Equal(t, string(want), string(got))
+
+	typ := reflect.TypeOf(v)
+	if typ.Kind() == reflect.Pointer {
+		typ = typ.Elem()
+	}
+	for _, in := range [][]byte{want, allFieldNamesJSON(typ)} {
+		wantV, gotV := reflect.New(typ), reflect.New(typ)
+		wantErr := stdjson.Unmarshal(in, wantV.Interface())
+		gotErr := jsoncolor.Unmarshal(in, gotV.Interface())
+		require.Equal(t, wantErr == nil, gotErr == nil, "decoding %s: %v, encoding/json: %v", in, gotErr, wantErr)
+		wantOut, _ := stdjson.Marshal(wantV.Interface())
+		gotOut, _ := stdjson.Marshal(gotV.Interface())
+		require.Equal(t, string(wantOut), string(gotOut), "decoding %s", in)
+	}
+}
+
+// allFieldNamesJSON returns an object with a distinct number for each name
+// and tag of an int field of t or the structs it embeds, so that decoding
+// shows which field each name sets.
+func allFieldNamesJSON(t reflect.Type) []byte {
+	names := map[string]bool{}
+	var walk func(reflect.Type, int)
+	walk = func(t reflect.Type, depth int) {
+		if depth > 4 {
+			return
+		}
+		for i := range t.NumField() {
+			f := t.Field(i)
+			ft := f.Type
+			if ft.Kind() == reflect.Pointer {
+				ft = ft.Elem()
+			}
+			if f.Anonymous && ft.Kind() == reflect.Struct {
+				walk(ft, depth+1)
+			}
+			if f.Type.Kind() != reflect.Int {
+				continue
+			}
+			names[f.Name] = true
+			if tag := f.Tag.Get("json"); tag != "" {
+				names[tag] = true
+			}
+		}
+	}
+	walk(t, 0)
+	b := []byte{'{'}
+	n := 0
+	for name := range names {
+		if n > 0 {
+			b = append(b, ',')
+		}
+		n++
+		b = strconv.AppendQuote(b, name)
+		b = append(b, ':')
+		b = strconv.AppendInt(b, int64(100+n), 10)
+	}
+	return append(b, '}')
+}
+
+// TestMarshal_EmbeddedFieldsRandomMatchStdlib builds random struct types,
+// whose int fields share a few names and tags at various depths of
+// embedding, by value and by pointer, and checks that jsoncolor encodes and
+// decodes the fields encoding/json does.
+func TestMarshal_EmbeddedFieldsRandomMatchStdlib(t *testing.T) {
+	rng := rand.New(rand.NewPCG(3, 4))
+	names := []string{"A", "B", "C"}
+	var next int
+	// build returns a random struct type and a value of it with distinct
+	// numbers in its fields.
+	var build func(depth int) (reflect.Type, reflect.Value)
+	build = func(depth int) (reflect.Type, reflect.Value) {
+		n := 1 + rng.IntN(4)
+		fields := make([]reflect.StructField, 0, n)
+		var subs []reflect.Value
+		used := map[string]bool{}
+		for i := range n {
+			if depth < 3 && rng.IntN(3) == 0 {
+				st, sv := build(depth + 1)
+				name := "E" + strconv.Itoa(depth) + strconv.Itoa(i)
+				f := reflect.StructField{Name: name, Type: st, Anonymous: true}
+				if rng.IntN(2) == 0 {
+					f.Type = reflect.PointerTo(st)
+					p := reflect.New(st)
+					p.Elem().Set(sv)
+					sv = p
+				}
+				fields = append(fields, f)
+				subs = append(subs, sv)
+				continue
+			}
+			name := names[rng.IntN(len(names))]
+			if used[name] {
+				name += strconv.Itoa(i) // Go field names must be unique
+			}
+			used[name] = true
+			f := reflect.StructField{Name: name, Type: reflect.TypeFor[int]()}
+			if rng.IntN(3) == 0 {
+				f.Tag = reflect.StructTag(`json:"` + names[rng.IntN(len(names))] + `"`)
+			}
+			fields = append(fields, f)
+			subs = append(subs, reflect.Value{})
+		}
+		st := reflect.StructOf(fields)
+		sv := reflect.New(st).Elem()
+		for i, sub := range subs {
+			if sub.IsValid() {
+				sv.Field(i).Set(sub)
+			} else {
+				next++
+				sv.Field(i).SetInt(int64(next))
+			}
+		}
+		return st, sv
+	}
+	for i := range 3000 {
+		_, v := build(0)
+		ok := t.Run(strconv.Itoa(i), func(t *testing.T) {
+			requireFieldsMatchStdlib(t, v.Interface())
+			requireFieldsMatchStdlib(t, v.Addr().Interface())
+		})
+		if !ok {
+			t.Logf("type: %v", v.Type())
+			break
+		}
+	}
+}

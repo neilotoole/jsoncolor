@@ -555,41 +555,71 @@ type structTypeKey struct {
 type structTypeCache map[structTypeKey]*structType
 
 func constructStructType(t reflect.Type, seen structTypeCache, canAddr bool) *structType {
-	// Used for preventing infinite recursion on types that have pointers to
-	// themselves.
+	// The entry is registered before its fields are resolved, which stops
+	// the recursion of a type that refers to itself: the reference gets this
+	// structType, whose fields its encoder and decoder read when they run.
 	key := structTypeKey{typ: t, canAddr: canAddr}
-	st := seen[key]
+	if st := seen[key]; st != nil {
+		return st
+	}
+	st := &structType{typ: t, resolving: true}
+	seen[key] = st
+	st.resolveFields(seen, canAddr, []reflect.Type{t})
+	st.resolving = false
+	return st
+}
 
-	if st == nil {
-		st = &structType{
-			fields:      make([]structField, 0, t.NumField()),
-			fieldsIndex: make(map[string]*structField),
-			ficaseIndex: make(map[string]*structField),
-			typ:         t,
-		}
+// resolveFields sets st's fields, and what depends on them, as
+// appendStructFields resolves them; see there for chain.
+func (st *structType) resolveFields(seen structTypeCache, canAddr bool, chain []reflect.Type) {
+	t := st.typ
+	st.fields, st.conflicts = appendStructFields(make([]structField, 0, t.NumField()), t, 0, seen, canAddr, chain)
+	st.fieldsIndex = make(map[string]*structField, len(st.fields))
+	st.ficaseIndex = make(map[string]*structField, len(st.fields))
 
-		seen[key] = st
-		st.fields = appendStructFields(st.fields, t, 0, seen, canAddr)
-
-		for i := range st.fields {
-			if st.fields[i].flags&fieldZeroOnCopy != 0 {
-				st.encodeCopy = true
-			}
-		}
-
-		for i := range st.fields {
-			f := &st.fields[i]
-			s := strings.ToLower(f.name)
-			st.fieldsIndex[f.name] = f
-			// When there is ambiguity because multiple fields have the same
-			// case-insensitive representation, the first field must win.
-			if _, exists := st.ficaseIndex[s]; !exists {
-				st.ficaseIndex[s] = f
-			}
+	for i := range st.fields {
+		if st.fields[i].flags&fieldZeroOnCopy != 0 {
+			st.encodeCopy = true
 		}
 	}
 
-	return st
+	for i := range st.fields {
+		f := &st.fields[i]
+		s := strings.ToLower(f.name)
+		st.fieldsIndex[f.name] = f
+		// When there is ambiguity because multiple fields have the same
+		// case-insensitive representation, the first field must win.
+		if _, exists := st.ficaseIndex[s]; !exists {
+			st.ficaseIndex[s] = f
+		}
+	}
+}
+
+// embeddedStructType returns the structType of t, a struct embedded (by
+// value, or by pointer when canAddr is set) in the struct whose fields are
+// being resolved along chain, for its fields to be promoted. It returns nil
+// if t is on chain: t is then embedded in itself, and its fields are
+// already there, less deep, so encoding/json does not promote them again.
+//
+// A t that is not on chain but whose fields are still being resolved is a
+// struct being built further up, which a field leads back to: in
+//
+//	type B struct{ P *A }
+//	type A struct{ B }
+//
+// building B builds the codec of P, so A's fields, so B's. B's fields are
+// not known yet, so they are resolved once more here, for this promotion
+// only, with B added to chain (#97).
+func embeddedStructType(t reflect.Type, seen structTypeCache, canAddr bool, chain []reflect.Type) *structType {
+	if slices.Contains(chain, t) {
+		return nil
+	}
+	if st := seen[structTypeKey{typ: t, canAddr: canAddr}]; st != nil && st.resolving {
+		promoted := &structType{typ: t}
+		promoted.resolveFields(seen, canAddr, append(chain[:len(chain):len(chain)], t))
+		return promoted
+	}
+	return constructStructType(t, seen, canAddr)
 }
 
 func constructStructEncodeFunc(st *structType) encodeFunc {
@@ -715,9 +745,23 @@ func promoteThroughPointer(embfield embeddedField, subfield structField) structF
 // building block promoteThroughPointer uses for inner embedded pointers.
 func pointerIsNil(p unsafe.Pointer) bool { return *(*unsafe.Pointer)(p) == nil }
 
-func appendStructFields(fields []structField, t reflect.Type, offset uintptr, seen structTypeCache, canAddr bool) []structField { //nolint:gocognit // mirrors encoding/json's field-resolution rules
-	names := make(map[string]struct{})
+// appendStructFields appends the fields of the struct type t, at offset,
+// that encoding/json would encode or decode: its own and those promoted
+// from the structs it embeds. chain lists the structs, t last, whose fields
+// are being resolved to build the first one's; an embedded struct on it is
+// skipped, as encoding/json skips a struct it has already visited. It also
+// returns the names that conflict among t's fields, so that none is used.
+//
+// As in encoding/json, of the fields with a given name, those at the least
+// depth of embedding are considered. If there is one, or exactly one of
+// them is tagged with the name, it is used; otherwise the name conflicts.
+// A struct's fields, and its conflicts, are each resolved once, and used,
+// one level deeper, by each struct that embeds it: a deeper field with the
+// name only matters if there is none less deep, as in encoding/json.
+func appendStructFields(fields []structField, t reflect.Type, offset uintptr, seen structTypeCache, canAddr bool, chain []reflect.Type) ([]structField, []fieldConflict) { //nolint:gocognit // mirrors encoding/json's field-resolution rules
+	direct := make([]structField, 0, t.NumField())
 	embedded := make([]embeddedField, 0, 10)
+	var embeddedConflicts []fieldConflict
 
 	for i, n := 0, t.NumField(); i < n; i++ {
 		f := t.Field(i)
@@ -781,7 +825,10 @@ func appendStructFields(fields []structField, t reflect.Type, offset uintptr, se
 				// of the current struct type.
 				// Fields reached through an embedded pointer are
 				// addressable, whatever the outer struct is.
-				subtype := constructStructType(typ, seen, canAddr || ptr)
+				subtype := embeddedStructType(typ, seen, canAddr || ptr, chain)
+				if subtype == nil {
+					continue
+				}
 
 				for j := range subtype.fields {
 					embedded = append(embedded, embeddedField{
@@ -792,6 +839,10 @@ func appendStructFields(fields []structField, t reflect.Type, offset uintptr, se
 						subtype:    subtype,
 						subfield:   &subtype.fields[j],
 					})
+				}
+				for _, c := range subtype.conflicts {
+					c.depth++
+					embeddedConflicts = append(embeddedConflicts, c)
 				}
 
 				continue
@@ -823,7 +874,7 @@ func appendStructFields(fields []structField, t reflect.Type, offset uintptr, se
 			flags |= fieldZeroOnCopy
 		}
 
-		fields = append(fields, structField{
+		direct = append(direct, structField{
 			codec:  c,
 			offset: offset + f.Offset,
 			empty:  empty,
@@ -834,35 +885,9 @@ func appendStructFields(fields []structField, t reflect.Type, offset uintptr, se
 			typ:    f.Type,
 			zero:   reflect.Zero(f.Type),
 		})
-
-		names[name] = struct{}{}
 	}
 
-	// Only unambiguous embedded fields must be serialized.
-	ambiguousNames, ambiguousTags := ambiguousNameTagCount(names, embedded)
-
-	for _, embfield := range embedded {
-		subfield := *embfield.subfield
-
-		if ambiguousNames[subfield.name] > 1 && (!subfield.tag || ambiguousTags[subfield.name] != 1) {
-			continue // ambiguous embedded field
-		}
-
-		if embfield.pointer {
-			subfield = promoteThroughPointer(embfield, subfield)
-		} else {
-			subfield.offset += embfield.offset
-		}
-
-		// To prevent dominant flags more than one level below the embedded one.
-		subfield.tag = false
-
-		// To ensure the order of the fields in the output is the same is in the
-		// struct type.
-		subfield.index = embfield.index
-
-		fields = append(fields, subfield)
-	}
+	fields, conflicts := appendDominantFields(fields, direct, embedded, embeddedConflicts)
 
 	for i := range fields {
 		fields[i].json = encodeString(fields[i].name, 0)
@@ -874,28 +899,119 @@ func appendStructFields(fields []structField, t reflect.Type, offset uintptr, se
 	}
 
 	sort.Slice(fields, func(i, j int) bool { return fields[i].index < fields[j].index })
-	return fields
+	return fields, conflicts
 }
 
-func ambiguousNameTagCount(names map[string]struct{}, embedded []embeddedField) (map[string]int, map[string]int) {
-	ambiguousNames := make(map[string]int)
-	ambiguousTags := make(map[string]int)
-
-	// Embedded types can never override a field that was already present at
-	// the top-level.
-	for name := range names {
-		ambiguousNames[name]++
-		ambiguousTags[name]++
+// appendDominantFields appends to fields, of the candidates for each name,
+// the field encoding/json uses, and returns the names that conflict; see
+// appendStructFields. direct are the struct's own fields, and embedded and
+// embeddedConflicts the fields and conflicts of the structs it embeds, at
+// their depths there.
+func appendDominantFields(fields, direct []structField, embedded []embeddedField, embeddedConflicts []fieldConflict) (_ []structField, conflicts []fieldConflict) {
+	// Resolve each name among the candidates for it: the struct's own fields
+	// at depth 0, then the promoted fields and conflicts, one level deeper than in
+	// the struct embedding them. A conflict stands for two fields at its
+	// depth, both tagged or neither.
+	type nameState struct {
+		depth          int32
+		count, tagged  int
+		only, taggedAt int // candidate indexes
+	}
+	type candidate struct {
+		name  string
+		depth int32
+		tag   bool
+		// field is an index into direct, or into embedded less len(direct);
+		// -1 for a conflict.
+		field int
+	}
+	cands := make([]candidate, 0, len(direct)+len(embedded)+len(embeddedConflicts))
+	for i := range direct {
+		cands = append(cands, candidate{name: direct[i].name, tag: direct[i].tag, field: i})
+	}
+	for i := range embedded {
+		sf := embedded[i].subfield
+		cands = append(cands, candidate{name: sf.name, depth: sf.depth + 1, tag: sf.tag, field: len(direct) + i})
+	}
+	for _, c := range embeddedConflicts {
+		cands = append(cands, candidate{name: c.name, depth: c.depth, tag: c.tagged, field: -1})
 	}
 
-	for _, embfield := range embedded {
-		ambiguousNames[embfield.subfield.name]++
-		if embfield.subfield.tag {
-			ambiguousTags[embfield.subfield.name]++
+	states := make(map[string]*nameState, len(cands))
+	order := make([]string, 0, len(cands))
+	for i, c := range cands {
+		count, tagged := 1, 0
+		if c.field < 0 {
+			count = 2
+		}
+		if c.tag {
+			tagged = count
+		}
+		ns := states[c.name]
+		switch {
+		case ns == nil:
+			ns = &nameState{}
+			states[c.name] = ns
+			order = append(order, c.name)
+			fallthrough
+		case c.depth < ns.depth:
+			*ns = nameState{depth: c.depth, only: i, taggedAt: -1}
+		case c.depth > ns.depth:
+			continue
+		}
+		ns.count += count
+		ns.tagged += tagged
+		if tagged == 1 {
+			ns.taggedAt = i
 		}
 	}
 
-	return ambiguousNames, ambiguousTags
+	for _, name := range order {
+		ns := states[name]
+		var at int
+		switch {
+		case ns.count == 1:
+			at = ns.only
+		case ns.tagged == 1:
+			at = ns.taggedAt
+		default:
+			conflicts = append(conflicts, fieldConflict{name: name, depth: ns.depth, tagged: ns.tagged > 1})
+			continue
+		}
+
+		k := cands[at].field
+		if k < len(direct) {
+			fields = append(fields, direct[k])
+			continue
+		}
+
+		embfield := embedded[k-len(direct)]
+		subfield := *embfield.subfield
+
+		if embfield.pointer {
+			subfield = promoteThroughPointer(embfield, subfield)
+		} else {
+			subfield.offset += embfield.offset
+		}
+
+		subfield.depth = cands[at].depth
+
+		// To ensure the order of the fields in the output is the same is in the
+		// struct type.
+		subfield.index = embfield.index
+
+		fields = append(fields, subfield)
+	}
+	return fields, conflicts
+}
+
+// fieldConflict is a name that two or more fields of a struct have at the
+// least depth at which any field has it, either all tagged with it or none,
+// so that encoding/json uses none of them; see appendStructFields.
+type fieldConflict struct {
+	name   string
+	depth  int32
+	tagged bool
 }
 
 // wrapEncode and wrapDecode select the directions the option applies to: a
@@ -1699,6 +1815,14 @@ type structType struct {
 	// only when it is not already in one (writableCopy).
 	encodeCopy bool
 
+	// conflicts lists the names that conflict among the struct's fields, so
+	// that no field has them, for the structs that embed it.
+	conflicts []fieldConflict
+
+	// resolving is set while the fields are being resolved; see
+	// embeddedStructType.
+	resolving bool
+
 	// pending is set instead of the fields above when the entry stands for
 	// a named slice, array, map or pointer type whose codec is being built;
 	// see constructCodec.
@@ -1739,15 +1863,19 @@ type structField struct {
 	empty emptyFunc
 
 	// tag reports that name came from a json struct tag rather than the Go
-	// field name. When promoted fields collide on a name, a tagged field
-	// dominates untagged ones; it is cleared on promotion so that dominance
-	// does not carry more than one level up.
+	// field name. When fields at the same depth collide on a name, a tagged
+	// field dominates untagged ones.
 	tag bool
 
 	// flags holds the per-field conditions the struct encoders test before
 	// writing a field. They share one byte so that a field with neither set,
 	// the common case, costs a single test in the encode loop.
 	flags fieldFlags
+
+	// depth is how many embedded structs deep the field is: 0 for the
+	// struct's own fields. Of fields with the same name, the least deep
+	// dominate.
+	depth int32
 
 	// ptrOffset applies to a fieldViaPointer field: the offset of the field
 	// (or, for deeper chains, of the next pointer word) from the target of
