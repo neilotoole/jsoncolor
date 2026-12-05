@@ -583,6 +583,8 @@ func TestUnmarshal_EmbedFallbackMatchesStdlib(t *testing.T) {
 		{`{"a":1}`, func() any { return &RS{R: stdjson.RawMessage(`{"z":0}`)} }},
 		{`{"a":1}`, func() any { return &RS{R: stdjson.RawMessage(` { "z" : 0 } `)} }},
 		{`{"a":1}`, func() any { return &RS{R: stdjson.RawMessage(`{}`)} }},
+		{`{"a":1}`, func() any { return &RS{R: stdjson.RawMessage(`}`)} }},
+		{`{"a":1}`, func() any { return &RS{R: stdjson.RawMessage(`[1,}`)} }},
 		{"{\"\\u0061\":1}", func() any { return &RS{} }},
 		{`{"X":1,"k":2}`, func() any { return &PS{} }},
 		{`{"k":2}`, func() any { return &NM{} }},

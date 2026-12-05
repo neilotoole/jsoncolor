@@ -185,6 +185,8 @@ func (e encoder) appendRawFallbackMembers(b, r []byte, n int, ind bool) ([]byte,
 	}
 	// Checked by a scan that stops at the depth limit, so that output nested
 	// too deeply cannot overflow the stack while it is parsed below. The
+	// check is made even with TrustRawMessage: the members are parsed to be
+	// written, so r cannot be written as it is, unchecked. The
 	// struct's own object, already counted in e.depth(), takes the place of
 	// r's, which the scan counts too, so it is allowed one more level.
 	if serr := scanJSON(s, maxDepth-e.depth()+1); serr != nil {
@@ -265,11 +267,9 @@ func (d decoder) decodeFallbackMember(b []byte, p unsafe.Pointer, fb *structFall
 			if len(t) == 0 || t[len(t)-1] != '}' {
 				return rest, rawFallbackNotObjectError()
 			}
+			// What precedes the brace is not checked, as in encoding/json.
 			t = trimRightJSONSpace(t[:len(t)-1])
-			if len(t) == 0 {
-				return rest, rawFallbackNotObjectError()
-			}
-			if c := t[len(t)-1]; c != ',' && c != '{' {
+			if len(t) == 0 || t[len(t)-1] != ',' && t[len(t)-1] != '{' {
 				t = append(t, ',')
 			}
 		}

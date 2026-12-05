@@ -12,13 +12,13 @@ import (
 )
 
 // TestUnmarshal_EmbedFallbackRawNotObject verifies that decoding into a
-// RawMessage catch-all field whose content is not a JSON object fails,
-// rather than panicking as Go 1.27.4's encoding/json does.
+// RawMessage catch-all field whose content does not end with a closing
+// brace fails, rather than panicking as Go 1.27.4's encoding/json does.
 func TestUnmarshal_EmbedFallbackRawNotObject(t *testing.T) {
 	type R struct {
 		R jsoncolor.RawMessage `json:",embed"`
 	}
-	for _, raw := range []string{`[1]`, `}`, ` `} {
+	for _, raw := range []string{`[1]`, ` `, `{"z":0`} {
 		v := R{jsoncolor.RawMessage(raw)}
 		err := jsoncolor.Unmarshal([]byte(`{"a":1}`), &v)
 		var te *jsoncolor.UnmarshalTypeError

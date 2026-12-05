@@ -200,11 +200,11 @@ func TestUnmarshal_CaseInsensitiveMatchesStdlib(t *testing.T) {
 	}
 }
 
-// TestMarshal_EmbedOptionKeepsOmitEmpty verifies that an empty field
+// TestMarshal_EmbedOptionEmptyAddsNothing verifies that an empty field
 // tagged `,omitempty,embed` adds nothing, as in encoding/json: a struct is
 // inlined, and a map or RawMessage is a catch-all, which adds no members
 // when empty (#103).
-func TestMarshal_EmbedOptionKeepsOmitEmpty(t *testing.T) {
+func TestMarshal_EmbedOptionEmptyAddsNothing(t *testing.T) {
 	type inner struct{ A int }
 	for _, v := range []any{
 		struct {
