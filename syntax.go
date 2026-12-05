@@ -1,3 +1,11 @@
+// Portions of this file are adapted from Go's encoding/json (v2_scanner.go),
+// encoding/json/jsontext (encode.go, errors.go) and
+// encoding/json/internal/jsonwire (decode.go, wire.go):
+//
+// Copyright 2010, 2020, 2023 The Go Authors. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE-GO file.
+
 package jsoncolor
 
 import (
