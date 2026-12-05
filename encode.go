@@ -695,6 +695,14 @@ func (e encoder) encodeMap(b []byte, p unsafe.Pointer, t reflect.Type, kenc mapK
 		return b, keyNameErrorAt(err, b)
 	}
 
+	// Each value is read through reflect's MapIndex, which copies it out
+	// of the map into fresh heap memory: writable, so no struct in it needs
+	// to copy itself again. A pointer-shaped value is the exception: it is
+	// passed as itself, and its encoder (constructInlineValueEncodeFunc)
+	// clears the flag.
+	ev := e
+	ev.flags |= writableCopy
+
 	start := len(b)
 	b = e.clrs.appendPunc(b, '{')
 
@@ -719,7 +727,7 @@ func (e encoder) encodeMap(b []byte, p unsafe.Pointer, t reflect.Type, kenc mapK
 			b = e.clrs.appendPunc(b, ':')
 			b = e.indentr.appendByte(b, ' ')
 
-			if b, err = encodeValue(e, b, (*iface)(unsafe.Pointer(&v)).ptr); err != nil {
+			if b, err = encodeValue(ev, b, (*iface)(unsafe.Pointer(&v)).ptr); err != nil {
 				return b[:start], withPath(err, memberToken(keys, names, i))
 			}
 		}
@@ -748,6 +756,14 @@ func (e encoder) encodeMapFast(b []byte, p unsafe.Pointer, t reflect.Type, kenc 
 		return b, keyNameErrorAt(err, b)
 	}
 
+	// Each value is read through reflect's MapIndex, which copies it out
+	// of the map into fresh heap memory: writable, so no struct in it needs
+	// to copy itself again. A pointer-shaped value is the exception: it is
+	// passed as itself, and its encoder (constructInlineValueEncodeFunc)
+	// clears the flag.
+	ev := e
+	ev.flags |= writableCopy
+
 	ind := e.indentr.enabled()
 	start := len(b)
 
@@ -775,7 +791,7 @@ func (e encoder) encodeMapFast(b []byte, p unsafe.Pointer, t reflect.Type, kenc 
 		if ind {
 			b = append(b, ' ')
 		}
-		if b, err = encodeValue(e, b, (*iface)(unsafe.Pointer(&v)).ptr); err != nil {
+		if b, err = encodeValue(ev, b, (*iface)(unsafe.Pointer(&v)).ptr); err != nil {
 			return b[:start], withPath(err, memberToken(keys, names, i))
 		}
 	}

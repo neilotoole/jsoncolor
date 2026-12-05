@@ -38,8 +38,9 @@ const (
 	hopUnit  AppendFlags = 1 << hopShift
 	hopMask  AppendFlags = (1<<13 - 1) << hopShift
 
-	// internalFlags are the flag bits that are the encoder's own state.
-	internalFlags = depthMask | hopMask
+	// internalFlags are the flag bits that are the encoder's own state,
+	// which callers of Append cannot set.
+	internalFlags = depthMask | hopMask | writableCopy
 )
 
 // depth returns the number of JSON objects and arrays open around the value

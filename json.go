@@ -51,6 +51,16 @@ type UnsupportedValueError = json.UnsupportedValueError
 // applied when formatting json output.
 type AppendFlags int
 
+// writableCopy is an internal AppendFlags bit, never set by callers: the
+// value being encoded lives in a private, writable heap copy, so a struct
+// needing one for a pointer-receiver IsZero (structType.encodeCopy) need
+// not copy itself again. It is set where such a copy is made, and for map
+// values, which reflect copies out of the map. It is cleared wherever a
+// value may not be in such a copy: in Append, in appendValue (a value
+// held in an interface), and in constructInlineValueEncodeFunc (a
+// pointer-shaped value passed in a stack slot).
+const writableCopy AppendFlags = 1 << 30
+
 const (
 	// EscapeHTML is a formatting flag used to to escape HTML in json strings.
 	EscapeHTML AppendFlags = 1 << iota
@@ -134,7 +144,10 @@ func Append(b []byte, x interface{}, flags AppendFlags, clrs *Colors, indentr *I
 	if !found {
 		c = constructCachedCodec(t, cache)
 	}
-	flags &^= internalFlags // the encoder's own state
+	// The encoder's own state, including writableCopy: x's memory, an
+	// interface's data, may not be writable, whatever the caller (or a
+	// re-entrant call from inside an encoding) says.
+	flags &^= internalFlags
 	b, err := c.encode(encoder{flags: flags, clrs: clrs, indentr: indentr}, b, p)
 	runtime.KeepAlive(x)
 	if err != nil {
@@ -173,6 +186,11 @@ func appendValue(b []byte, x interface{}, e encoder) ([]byte, error) {
 		c = constructCachedCodec(t, cache)
 	}
 
+	// x's memory, an interface's data, is not a writable copy, even if the
+	// value holding the interface is. (A type that needs a copy for IsZero
+	// gets one from its cached codec anyway, see constructCachedCodec; this
+	// keeps the flag true should that check ever miss one.)
+	e.flags &^= writableCopy
 	b, err := c.encode(e, b, p)
 	runtime.KeepAlive(x)
 	return b, err
