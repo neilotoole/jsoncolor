@@ -44,3 +44,24 @@ jobs:
     # arithmetic that reads outside an allocation (see issue #59).
     - name: Test (race detector)
       run: go test -race ./...
+
+  # Go 1.27's encoding/json is backed by json/v2 unless built with
+  # GOEXPERIMENT=nojsonv2. jsoncolor must still build in that mode, and keeps
+  # the default behavior there; the tests that compare against encoding/json
+  # are tagged goexperiment.jsonv2 and are skipped (see issue #98).
+  nojsonv2:
+    runs-on: ubuntu-latest
+    env:
+      GOEXPERIMENT: nojsonv2
+
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-go@v5
+      with:
+        go-version: '1.27'
+
+    - name: Build
+      run: go build -v ./...
+
+    - name: Test
+      run: go test ./...

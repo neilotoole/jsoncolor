@@ -197,12 +197,11 @@ func (e encoder) encodeQuotedNumber(b []byte, p unsafe.Pointer) ([]byte, error) 
 // checkNumber returns encoding/json's error if n is not a valid JSON number,
 // which it would write quoted if quoted is set. In Go 1.27 that error is
 // from Number's MarshalJSONTo method, and names what it would have written.
+// It is the same with GOEXPERIMENT=nojsonv2, where Number has no such
+// method and encoding/json's message differs (#98).
 func checkNumber(n Number, quoted bool) error {
 	if _, rest, err := parseNumber(stringToBytes(string(n))); err == nil && len(rest) == 0 {
 		return nil
-	}
-	if jsonMarshalerToType == nil {
-		return errors.New("json: invalid number literal " + strconv.Quote(string(n)))
 	}
 	val := string(n)
 	if quoted {
@@ -1766,15 +1765,16 @@ func (e encoder) parseMarshaled(b, j []byte, v reflect.Value) ([]byte, error) {
 	// The depth is checked first, by a loop: parseValue recurses once per
 	// level, so output nested millions deep would overflow the stack.
 	if err := e.rawDepthError(b, j, v, "MarshalJSON", false); err != nil {
-		return nil, firstMarshaledError(b, j, v, err)
+		return nil, e.firstMarshaledError(b, j, v, err)
 	}
 	s, rest, perr := parseValue(trimJSONSpace(j))
 	if perr != nil || len(rest) != 0 {
-		// Report the syntax error as encoding/json does, in its wording,
-		// wrapped in a *MarshalerError. This runs only for invalid output.
+		// Report the syntax error as Go 1.27's default encoding/json does,
+		// in its wording, wrapped in a *MarshalerError (see compactError).
+		// This runs only for invalid output.
 		// Trailing bytes are not whitespace, so the standard library rejects
 		// them too; only a stricter parseValue can leave serr nil.
-		serr := stdjson.Compact(new(bytes.Buffer), j)
+		serr := compactError(j)
 		if serr == nil {
 			serr = perr
 		}
@@ -1782,7 +1782,7 @@ func (e encoder) parseMarshaled(b, j []byte, v reflect.Value) ([]byte, error) {
 		// rawDepthError assumed above; encoding/json reports whichever
 		// error comes first.
 		if derr := e.rawDepthError(b, j, v, "MarshalJSON", true); derr != nil {
-			return nil, firstMarshaledError(b, j, v, derr)
+			return nil, e.firstMarshaledError(b, j, v, derr)
 		}
 		return nil, methodSyntaxError(b, serr, v)
 	}
@@ -1791,18 +1791,15 @@ func (e encoder) parseMarshaled(b, j []byte, v reflect.Value) ([]byte, error) {
 
 // firstMarshaledError returns derr, the depth error for the output j of v's
 // MarshalJSON method, or RawMessage v, written after b, unless j has a
-// syntax error before it, which encoding/json, reading j in order, reports
-// instead. A valid but truncated prefix of j fails only at its end.
-func firstMarshaledError(b, j []byte, v reflect.Value, derr error) error {
-	de, ok := derr.(*depthError) //nolint:errorlint // internal type, never wrapped
-	if !ok {
+// syntax error first, which encoding/json, reading j in order, reports
+// instead. That includes a byte that is invalid where it is, but that
+// rawDepthError, which only counts brackets, took to open a value too deep.
+func (e encoder) firstMarshaledError(b, j []byte, v reflect.Value, derr error) error {
+	if _, ok := derr.(*depthError); !ok { //nolint:errorlint // internal type, never wrapped
 		return derr
 	}
-	prefix := j[:de.extra]
-	var se *SyntaxError
-	if serr := stdjson.Compact(new(bytes.Buffer), prefix); errors.As(serr, &se) &&
-		se.Offset < int64(len(prefix)) && se.Error() != maxDepthMessage {
-		return methodSyntaxError(b, serr, v)
+	if serr := scanJSON(j, maxDepth-e.depth()); serr != nil && !serr.depth {
+		return methodSyntaxError(b, serr.syntaxError(), v)
 	}
 	return derr
 }
@@ -1952,10 +1949,12 @@ func marshalerError(v reflect.Value, err error, sourceFunc string) error {
 	if t.Kind() != reflect.Pointer {
 		t = reflect.PointerTo(t)
 	}
-	if jsonMarshalerToType != nil && errors.Is(err, errors.ErrUnsupported) {
+	if errors.Is(err, errors.ErrUnsupported) {
 		// Go 1.27's encoding/json reserves errors.ErrUnsupported (for
 		// json/v2's methods, to fall back to the default encoding), and so
-		// replaces it from MarshalJSON, MarshalText and AppendText.
+		// replaces it from MarshalJSON, MarshalText and AppendText. This is
+		// done with GOEXPERIMENT=nojsonv2 too, where encoding/json does not
+		// (#98).
 		err = errors.New(sourceFunc + " method may not return errors.ErrUnsupported")
 	}
 	me := &MarshalerError{Type: t, Err: err}
