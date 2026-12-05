@@ -1,6 +1,7 @@
 package jsoncolor
 
 import (
+	"cmp"
 	"encoding"
 	"encoding/json"
 	"errors"
@@ -12,7 +13,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
-	"unicode"
 	"unicode/utf8"
 	"unsafe"
 )
@@ -569,7 +569,8 @@ func constructStructType(t reflect.Type, seen structTypeCache, canAddr bool) *st
 		}
 
 		seen[key] = st
-		st.fields = appendStructFields(st.fields, t, 0, seen, canAddr)
+		var bfs []int
+		st.fields, bfs = appendStructFields(st.fields, t, seen, canAddr)
 
 		for i := range st.fields {
 			if st.fields[i].flags&fieldZeroOnCopy != 0 {
@@ -579,12 +580,22 @@ func constructStructType(t reflect.Type, seen structTypeCache, canAddr bool) *st
 
 		for i := range st.fields {
 			f := &st.fields[i]
-			s := strings.ToLower(f.name)
 			st.fieldsIndex[f.name] = f
-			// When there is ambiguity because multiple fields have the same
-			// case-insensitive representation, the first field must win.
-			if _, exists := st.ficaseIndex[s]; !exists {
-				st.ficaseIndex[s] = f
+		}
+
+		// A member whose name matches no field exactly is decoded into the
+		// first field, in breadth-first order, whose name matches it in
+		// another case (strings.EqualFold), unless that field is strict,
+		// as in encoding/json.
+		var scratch [64]byte
+		for _, i := range bfs {
+			f := &st.fields[i]
+			if f.caseStrict {
+				continue // decoded only from its exact name
+			}
+			folded := string(appendFoldedName(scratch[:0], []byte(f.name)))
+			if _, exists := st.ficaseIndex[folded]; !exists {
+				st.ficaseIndex[folded] = f
 			}
 		}
 	}
@@ -643,20 +654,15 @@ func constructEmbeddedStructPointerDecodeFunc(t reflect.Type, unexported bool, o
 	}
 }
 
-// embeddedField is a candidate for promotion: one field of a struct that is
-// embedded, by value or by pointer, in the struct type being constructed.
-// appendStructFields collects these for every embedded struct, resolves
-// which of them encoding/json would promote, and copies the survivors into
-// the outer struct's field list as structField entries.
-type embeddedField struct {
-	// index is the ordering key the promoted field will carry: the
-	// embedding field's index in the high 32 bits and the field's own index
-	// within the embedded struct in the low 32 bits.
-	index int
+// embedStep is a struct embedded in another, on the way from a struct type
+// to a field promoted from it.
+type embedStep struct {
+	// typ is the embedded struct type.
+	typ reflect.Type
 
-	// offset is the byte offset of the embedding field from the address of
-	// the outer struct: the start of the embedded struct when embedded by
-	// value, or of the pointer word when embedded by pointer.
+	// offset is the byte offset of the embedding field in the struct that
+	// embeds it: of the embedded struct when embedded by value, or of the
+	// pointer word when embedded by pointer.
 	offset uintptr
 
 	// pointer reports that the struct is embedded by pointer.
@@ -665,11 +671,6 @@ type embeddedField struct {
 	// unexported reports that the embedding field is unexported. Decoding
 	// cannot allocate through such a pointer when it is nil.
 	unexported bool
-
-	// subtype is the embedded struct's own structType, and subfield the
-	// entry in it that is being considered for promotion.
-	subtype  *structType
-	subfield *structField
 }
 
 // promoteThroughPointer adapts a field promoted through an embedded struct
@@ -688,8 +689,8 @@ type embeddedField struct {
 // check becomes a synthesized omitempty. The inner dereference that such a
 // field needed moves into an encode wrapper. Each level wraps the function
 // from the level below, so deeper chains compose.
-func promoteThroughPointer(embfield embeddedField, subfield structField) structField {
-	typ, unexported := embfield.subtype.typ, embfield.unexported
+func promoteThroughPointer(step embedStep, subfield structField) structField {
+	typ, unexported := step.typ, step.unexported
 
 	subfield.codec.decode = constructEmbeddedStructPointerDecodeFunc(typ, unexported, subfield.offset, subfield.codec.decode)
 
@@ -707,7 +708,7 @@ func promoteThroughPointer(embfield embeddedField, subfield structField) structF
 
 	subfield.flags |= fieldViaPointer
 	subfield.ptrOffset = subfield.offset
-	subfield.offset = embfield.offset
+	subfield.offset = step.offset
 	return subfield
 }
 
@@ -715,153 +716,24 @@ func promoteThroughPointer(embfield embeddedField, subfield structField) structF
 // building block promoteThroughPointer uses for inner embedded pointers.
 func pointerIsNil(p unsafe.Pointer) bool { return *(*unsafe.Pointer)(p) == nil }
 
-func appendStructFields(fields []structField, t reflect.Type, offset uintptr, seen structTypeCache, canAddr bool) []structField { //nolint:gocognit // mirrors encoding/json's field-resolution rules
-	names := make(map[string]struct{})
-	embedded := make([]embeddedField, 0, 10)
-
-	for i, n := 0, t.NumField(); i < n; i++ {
-		f := t.Field(i)
-
-		var (
-			name             = f.Name
-			anonymous        = f.Anonymous
-			isTag            = false
-			flags            fieldFlags
-			stringifyEnabled = false
-			unexported       = len(f.PkgPath) != 0
-			omitEmpty        = false
-			omitZero         = false
-		)
-
-		if unexported && !anonymous { // unexported
-			continue
-		}
-
-		if parts := strings.Split(f.Tag.Get("json"), ","); len(parts) != 0 {
-			if len(parts[0]) != 0 {
-				name, isTag = parts[0], true
-			}
-
-			if name == "-" && len(parts) == 1 { // ignored
-				continue
-			}
-
-			if !isValidTag(name) {
-				name = f.Name
-			}
-
-			for _, tag := range parts[1:] {
-				switch tag {
-				case "omitempty":
-					omitEmpty = true
-				case "omitzero":
-					omitZero = true
-				case "string":
-					stringifyEnabled = true
-				}
-			}
-		}
-
-		if unexported && isTag && unexportedNamedFieldDropped(f.Type, omitZero) {
-			continue
-		}
-
-		if anonymous && !isTag { // embedded
-			typ := f.Type
-			ptr := f.Type.Kind() == reflect.Pointer
-
-			if ptr {
-				typ = f.Type.Elem()
-			}
-
-			if typ.Kind() == reflect.Struct {
-				// When the embedded fields is inlined the fields can be looked
-				// up by offset from the address of the wrapping object, so we
-				// simply add the embedded struct fields to the list of fields
-				// of the current struct type.
-				// Fields reached through an embedded pointer are
-				// addressable, whatever the outer struct is.
-				subtype := constructStructType(typ, seen, canAddr || ptr)
-
-				for j := range subtype.fields {
-					embedded = append(embedded, embeddedField{
-						index:      i<<32 | j,
-						offset:     offset + f.Offset,
-						pointer:    ptr,
-						unexported: unexported,
-						subtype:    subtype,
-						subfield:   &subtype.fields[j],
-					})
-				}
-
-				continue
-			}
-
-			if unexported { // ignore unexported non-struct types
-				continue
-			}
-		}
-
-		c := constructCodec(f.Type, seen, canAddr)
-
-		if stringifyEnabled {
-			// A marshaling method takes precedence over the string option,
-			// in each direction, as in encoding/json. Number has one (in
-			// Go 1.27, MarshalJSONTo), which quotes it under the option, but
-			// is encoded here without it, so it is quoted here too.
-			wrapEncode := constructMethodEncodeFunc(f.Type, canAddr) == nil ||
-				f.Type == numberType || f.Type == numberPtrType
-			wrapDecode := !hasUnmarshalingMethods(f.Type)
-			c = stringify(&f, c, wrapEncode, wrapDecode)
-		}
-
-		empty := omitFuncOf(f.Type, omitEmpty, omitZero)
-		if omitEmpty || omitZero {
-			flags |= fieldOmitEmpty
-		}
-		if omitZero && !canAddr && hasPointerIsZero(f.Type) {
-			flags |= fieldZeroOnCopy
-		}
-
-		fields = append(fields, structField{
-			codec:  c,
-			offset: offset + f.Offset,
-			empty:  empty,
-			tag:    isTag,
-			flags:  flags,
-			name:   name,
-			index:  i << 32,
-			typ:    f.Type,
-			zero:   reflect.Zero(f.Type),
-		})
-
-		names[name] = struct{}{}
+// appendStructFields appends to fields those of the struct type t, and of
+// the structs it embeds, that encoding/json encodes and decodes, in the
+// order it writes them. It also returns the indexes in fields of those it
+// appended, in breadth-first order, the order in which encoding/json
+// chooses among fields whose names match a member's in another case.
+func appendStructFields(fields []structField, t reflect.Type, seen structTypeCache, canAddr bool) (_ []structField, bfs []int) {
+	base := len(fields)
+	dominant := dominantFieldCandidates(structFieldCandidates(t, canAddr))
+	for _, c := range dominant {
+		fields = append(fields, c.structField(seen))
 	}
-
-	// Only unambiguous embedded fields must be serialized.
-	ambiguousNames, ambiguousTags := ambiguousNameTagCount(names, embedded)
-
-	for _, embfield := range embedded {
-		subfield := *embfield.subfield
-
-		if ambiguousNames[subfield.name] > 1 && (!subfield.tag || ambiguousTags[subfield.name] != 1) {
-			continue // ambiguous embedded field
-		}
-
-		if embfield.pointer {
-			subfield = promoteThroughPointer(embfield, subfield)
-		} else {
-			subfield.offset += embfield.offset
-		}
-
-		// To prevent dominant flags more than one level below the embedded one.
-		subfield.tag = false
-
-		// To ensure the order of the fields in the output is the same is in the
-		// struct type.
-		subfield.index = embfield.index
-
-		fields = append(fields, subfield)
+	bfs = make([]int, len(dominant))
+	for i := range bfs {
+		bfs[i] = i
+	}
+	slices.SortFunc(bfs, func(x, y int) int { return cmp.Compare(dominant[x].order, dominant[y].order) })
+	for i := range bfs {
+		bfs[i] += base
 	}
 
 	for i := range fields {
@@ -872,30 +744,220 @@ func appendStructFields(fields []structField, t reflect.Type, offset uintptr, se
 		fields[i].keyIndent = fields[i].json + ": "
 		fields[i].keyIndentHTML = fields[i].html + ": "
 	}
-
-	sort.Slice(fields, func(i, j int) bool { return fields[i].index < fields[j].index })
-	return fields
+	return fields, bfs
 }
 
-func ambiguousNameTagCount(names map[string]struct{}, embedded []embeddedField) (map[string]int, map[string]int) {
-	ambiguousNames := make(map[string]int)
-	ambiguousTags := make(map[string]int)
+// fieldCandidate is a field of a struct type, or of a struct it embeds,
+// that encoding/json would encode or decode unless another field with the
+// same name dominates it.
+type fieldCandidate struct {
+	field reflect.StructField
 
-	// Embedded types can never override a field that was already present at
-	// the top-level.
-	for name := range names {
-		ambiguousNames[name]++
-		ambiguousTags[name]++
+	// path lists the structs embedded on the way to field, outermost first,
+	// and index the indexes of the fields on the way, field's last.
+	path  []embedStep
+	index []int
+
+	// order is the candidate's position in the breadth-first search.
+	order int
+
+	name                                            string
+	tag, omitEmpty, omitZero, stringify, caseStrict bool
+
+	// canAddr reports that the field is addressable: the struct type is,
+	// or path has a pointer.
+	canAddr bool
+}
+
+// structFieldCandidates returns the candidate fields of root, in the order
+// of encoding/json's breadth-first search, adapted from json/v2's
+// makeStructFields (see dominantFieldCandidates for its license), so
+// that a struct embedded more than once, or in itself, contributes as it
+// does there: its own fields each time, at their depth, but the structs it
+// embeds only the first time it is reached.
+func structFieldCandidates(root reflect.Type, canAddr bool) []fieldCandidate {
+	type queueEntry struct {
+		typ           reflect.Type
+		path          []embedStep
+		index         []int
+		canAddr       bool
+		visitChildren bool
 	}
+	queue := []queueEntry{{typ: root, canAddr: canAddr, visitChildren: true}}
+	visited := map[reflect.Type]bool{root: true}
+	var cands []fieldCandidate
 
-	for _, embfield := range embedded {
-		ambiguousNames[embfield.subfield.name]++
-		if embfield.subfield.tag {
-			ambiguousTags[embfield.subfield.name]++
+	for qi := 0; qi < len(queue); qi++ {
+		qe := queue[qi]
+		t := qe.typ
+
+		for i, n := 0, t.NumField(); i < n; i++ {
+			f := t.Field(i)
+
+			anonymous := f.Anonymous
+			unexported := len(f.PkgPath) != 0
+			if unexported && !anonymous { // unexported
+				continue
+			}
+
+			tag := parseJSONTag(f.Tag.Get("json"))
+			if tag.ignored {
+				continue
+			}
+			tag.dropEmbedOptions(f.Type)
+			name, isTag := f.Name, tag.hasName
+			if isTag {
+				name = tag.name
+			}
+			omitEmpty, omitZero, stringifyEnabled := tag.omitEmpty, tag.omitZero, tag.stringify
+			caseStrict := tag.caseStrict
+
+			if unexported && isTag && unexportedNamedFieldDropped(f.Type, omitZero) {
+				continue
+			}
+
+			index := append(slices.Clip(qe.index), i)
+
+			if anonymous && !isTag { // embedded
+				typ := f.Type
+				ptr := f.Type.Kind() == reflect.Pointer
+
+				if ptr {
+					typ = f.Type.Elem()
+				}
+
+				if typ.Kind() == reflect.Struct {
+					// The embedded struct's fields are looked up by offset
+					// from the address of the outer struct. Fields reached
+					// through an embedded pointer are addressable, whatever
+					// the outer struct is.
+					if qe.visitChildren {
+						queue = append(queue, queueEntry{
+							typ:           typ,
+							path:          append(slices.Clip(qe.path), embedStep{typ: typ, offset: f.Offset, pointer: ptr, unexported: unexported}),
+							index:         index,
+							canAddr:       qe.canAddr || ptr,
+							visitChildren: !visited[typ],
+						})
+					}
+					visited[typ] = true
+					continue
+				}
+
+				if unexported { // ignore unexported non-struct types
+					continue
+				}
+			}
+
+			cands = append(cands, fieldCandidate{
+				field:      f,
+				path:       qe.path,
+				index:      index,
+				name:       name,
+				tag:        isTag,
+				omitEmpty:  omitEmpty,
+				omitZero:   omitZero,
+				stringify:  stringifyEnabled,
+				caseStrict: caseStrict,
+				canAddr:    qe.canAddr,
+				order:      len(cands),
+			})
 		}
 	}
+	return cands
+}
 
-	return ambiguousNames, ambiguousTags
+// dominantFieldCandidates returns, of each set of candidates with the same
+// name, the one that encoding/json uses, in the order it writes them (by
+// index). Of the fields with a name, those least deeply embedded are
+// considered: the one used is the only one, or the only one tagged with
+// the name; otherwise none is.
+//
+// It, structFieldCandidates and boolsCompare are adapted from Go's
+// encoding/json/v2 (fields.go):
+//
+// Copyright 2021 The Go Authors. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE-GO file.
+func dominantFieldCandidates(cands []fieldCandidate) []fieldCandidate {
+	slices.SortStableFunc(cands, func(x, y fieldCandidate) int {
+		return cmp.Or(
+			strings.Compare(x.name, y.name),
+			cmp.Compare(len(x.index), len(y.index)),
+			boolsCompare(!x.tag, !y.tag))
+	})
+	dominant := cands[:0]
+	for len(cands) > 0 {
+		n := 1
+		for n < len(cands) && cands[n].name == cands[0].name {
+			n++
+		}
+		if n == 1 || len(cands[0].index) != len(cands[1].index) || cands[0].tag != cands[1].tag {
+			dominant = append(dominant, cands[0])
+		}
+		cands = cands[n:]
+	}
+	slices.SortFunc(dominant, func(x, y fieldCandidate) int { return slices.Compare(x.index, y.index) })
+	return dominant
+}
+
+func boolsCompare(x, y bool) int {
+	switch {
+	case x == y:
+		return 0
+	case !x:
+		return -1
+	default:
+		return +1
+	}
+}
+
+// structField returns the structField for c, at its offset from the
+// address of the struct type whose field it is.
+func (c *fieldCandidate) structField(seen structTypeCache) structField {
+	f := c.field
+	co := constructCodec(f.Type, seen, c.canAddr)
+
+	if c.stringify {
+		// A marshaling method takes precedence over the string option,
+		// in each direction, as in encoding/json. Number has one (in
+		// Go 1.27, MarshalJSONTo), which quotes it under the option, but
+		// is encoded here without it, so it is quoted here too.
+		wrapEncode := constructMethodEncodeFunc(f.Type, c.canAddr) == nil ||
+			f.Type == numberType || f.Type == numberPtrType
+		wrapDecode := !hasUnmarshalingMethods(f.Type)
+		co = stringify(&f, co, wrapEncode, wrapDecode)
+	}
+
+	var flags fieldFlags
+	empty := omitFuncOf(f.Type, c.omitEmpty, c.omitZero)
+	if c.omitEmpty || c.omitZero {
+		flags |= fieldOmitEmpty
+	}
+	if c.omitZero && !c.canAddr && hasPointerIsZero(f.Type) {
+		flags |= fieldZeroOnCopy
+	}
+
+	sf := structField{
+		codec:      co,
+		offset:     f.Offset,
+		empty:      empty,
+		flags:      flags,
+		caseStrict: c.caseStrict,
+		name:       c.name,
+		typ:        f.Type,
+		zero:       reflect.Zero(f.Type),
+	}
+
+	// Promote the field through each embedded struct, innermost first.
+	for k := len(c.path) - 1; k >= 0; k-- {
+		if step := c.path[k]; step.pointer {
+			sf = promoteThroughPointer(step, sf)
+		} else {
+			sf.offset += step.offset
+		}
+	}
+	return sf
 }
 
 // wrapEncode and wrapDecode select the directions the option applies to: a
@@ -1367,25 +1429,6 @@ func inlined(t reflect.Type) bool {
 	return (*iface)(unsafe.Pointer(&x)).ptr == nil
 }
 
-func isValidTag(s string) bool {
-	if s == "" {
-		return false
-	}
-	for _, c := range s {
-		switch {
-		case strings.ContainsRune("!#$%&()*+-./:<=>?@[]^_{|}~ ", c):
-			// Backslash and quote chars are reserved, but
-			// otherwise any punctuation chars are allowed
-			// in a tag name.
-		default:
-			if !unicode.IsLetter(c) && !unicode.IsDigit(c) {
-				return false
-			}
-		}
-	}
-	return true
-}
-
 func emptyFuncOf(t reflect.Type) emptyFunc {
 	switch t {
 	case bytesType, rawMessageType:
@@ -1526,11 +1569,12 @@ func containsZeroOnCopy(t reflect.Type, seen map[reflect.Type]bool) bool {
 	case reflect.Struct:
 		for i := range t.NumField() {
 			f := t.Field(i)
-			parts := strings.Split(f.Tag.Get("json"), ",")
-			if parts[0] == "-" && len(parts) == 1 {
+			tag := parseJSONTag(f.Tag.Get("json"))
+			if tag.ignored {
 				continue
 			}
-			omitZero := slices.Contains(parts[1:], "omitzero")
+			tag.dropEmbedOptions(f.Type)
+			omitZero := tag.omitZero
 
 			// As in appendStructFields: an embedded struct without a JSON
 			// name has its fields promoted, and its own options ignored; an
@@ -1540,12 +1584,12 @@ func containsZeroOnCopy(t reflect.Type, seen map[reflect.Type]bool) bool {
 			if ft.Kind() == reflect.Pointer {
 				ft = ft.Elem()
 			}
-			promoted := f.Anonymous && parts[0] == "" && ft.Kind() == reflect.Struct
+			promoted := f.Anonymous && !tag.hasName && ft.Kind() == reflect.Struct
 			if !f.IsExported() {
 				switch {
 				case !f.Anonymous:
 					continue
-				case parts[0] == "":
+				case !tag.hasName:
 					if !promoted {
 						continue
 					}
@@ -1682,9 +1726,10 @@ type structType struct {
 	// exact-match lookup.
 	fieldsIndex map[string]*structField
 
-	// ficaseIndex maps each lower-cased member name to the first field
-	// declared with it, for the decoder's case-insensitive fallback when an
-	// exact match fails, as encoding/json does.
+	// ficaseIndex maps each folded member name (appendFoldedName) to the
+	// field, first in breadth-first order and not case:strict, that the
+	// decoder falls back to when an exact match fails, as encoding/json
+	// does.
 	ficaseIndex map[string]*structField
 
 	// typ is the Go struct type, used in error messages.
@@ -1738,16 +1783,14 @@ type structField struct {
 	// is consulted only when fieldOmitEmpty is set.
 	empty emptyFunc
 
-	// tag reports that name came from a json struct tag rather than the Go
-	// field name. When promoted fields collide on a name, a tagged field
-	// dominates untagged ones; it is cleared on promotion so that dominance
-	// does not carry more than one level up.
-	tag bool
-
 	// flags holds the per-field conditions the struct encoders test before
 	// writing a field. They share one byte so that a field with neither set,
 	// the common case, costs a single test in the encode loop.
 	flags fieldFlags
+
+	// caseStrict reports that the field is decoded only from a member with
+	// exactly its name (the tag option case:strict), not in another case.
+	caseStrict bool
 
 	// ptrOffset applies to a fieldViaPointer field: the offset of the field
 	// (or, for deeper chains, of the next pointer word) from the target of
@@ -1781,12 +1824,6 @@ type structField struct {
 	// upstream implementation.
 	typ  reflect.Type
 	zero reflect.Value
-
-	// index orders the fields as declared in the Go struct: the top-level
-	// field index in the high 32 bits, and for a promoted field the index
-	// within the embedded struct in the low 32 bits, so promoted fields sit
-	// where their embedding field is declared.
-	index int
 }
 
 // fieldFlags is the set of conditions in structField.flags.

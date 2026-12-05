@@ -880,7 +880,8 @@ func (d decoder) decodeStruct(b []byte, p unsafe.Pointer, st *structType) ([]byt
 	var k []byte
 	var i int
 
-	// memory buffer used to convert short field names to lowercase
+	// holds a member's folded name (appendFoldedName), to look up in
+	// ficaseIndex when no field's name matches it exactly
 	var buf [64]byte
 	var key []byte
 	input := b
@@ -925,7 +926,7 @@ func (d decoder) decodeStruct(b []byte, p unsafe.Pointer, st *structType) ([]byt
 		f := st.fieldsIndex[string(k)]
 
 		if f == nil && (d.flags&DontMatchCaseInsensitiveStructFields) == 0 {
-			key = appendToLower(buf[:0], k)
+			key = appendFoldedName(buf[:0], k)
 			f = st.ficaseIndex[string(key)]
 		}
 
