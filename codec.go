@@ -13,7 +13,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
-	"unicode"
 	"unicode/utf8"
 	"unsafe"
 )
@@ -750,7 +749,7 @@ type fieldCandidate struct {
 // that a struct embedded more than once, or in itself, contributes as it
 // does there: its own fields each time, at their depth, but the structs it
 // embeds only the first time it is reached.
-func structFieldCandidates(root reflect.Type, canAddr bool) []fieldCandidate { //nolint:gocognit // mirrors encoding/json's field rules
+func structFieldCandidates(root reflect.Type, canAddr bool) []fieldCandidate {
 	type queueEntry struct {
 		typ           reflect.Type
 		path          []embedStep
@@ -769,46 +768,21 @@ func structFieldCandidates(root reflect.Type, canAddr bool) []fieldCandidate { /
 		for i, n := 0, t.NumField(); i < n; i++ {
 			f := t.Field(i)
 
-			var (
-				name             = f.Name
-				anonymous        = f.Anonymous
-				isTag            = false
-				stringifyEnabled = false
-				unexported       = len(f.PkgPath) != 0
-				omitEmpty        = false
-				omitZero         = false
-			)
-
+			anonymous := f.Anonymous
+			unexported := len(f.PkgPath) != 0
 			if unexported && !anonymous { // unexported
 				continue
 			}
 
-			if parts := strings.Split(f.Tag.Get("json"), ","); len(parts) != 0 {
-				if len(parts[0]) != 0 {
-					name, isTag = parts[0], true
-				}
-
-				if name == "-" && len(parts) == 1 { // ignored
-					continue
-				}
-
-				if !isValidTag(name) {
-					// The name is the Go field's, as if there were no
-					// tag, so it does not dominate as a tagged one.
-					name, isTag = f.Name, false
-				}
-
-				for _, tag := range parts[1:] {
-					switch tag {
-					case "omitempty":
-						omitEmpty = true
-					case "omitzero":
-						omitZero = true
-					case "string":
-						stringifyEnabled = true
-					}
-				}
+			tag := parseJSONTag(f.Tag.Get("json"))
+			if tag.ignored {
+				continue
 			}
+			name, isTag := f.Name, tag.hasName
+			if isTag {
+				name = tag.name
+			}
+			omitEmpty, omitZero, stringifyEnabled := tag.omitEmpty, tag.omitZero, tag.stringify
 
 			if unexported && isTag && unexportedNamedFieldDropped(f.Type, omitZero) {
 				continue
@@ -1424,25 +1398,6 @@ func inlined(t reflect.Type) bool {
 	return (*iface)(unsafe.Pointer(&x)).ptr == nil
 }
 
-func isValidTag(s string) bool {
-	if s == "" {
-		return false
-	}
-	for _, c := range s {
-		switch {
-		case strings.ContainsRune("!#$%&()*+-./:<=>?@[]^_{|}~ ", c):
-			// Backslash and quote chars are reserved, but
-			// otherwise any punctuation chars are allowed
-			// in a tag name.
-		default:
-			if !unicode.IsLetter(c) && !unicode.IsDigit(c) {
-				return false
-			}
-		}
-	}
-	return true
-}
-
 func emptyFuncOf(t reflect.Type) emptyFunc {
 	switch t {
 	case bytesType, rawMessageType:
@@ -1583,11 +1538,11 @@ func containsZeroOnCopy(t reflect.Type, seen map[reflect.Type]bool) bool {
 	case reflect.Struct:
 		for i := range t.NumField() {
 			f := t.Field(i)
-			parts := strings.Split(f.Tag.Get("json"), ",")
-			if parts[0] == "-" && len(parts) == 1 {
+			tag := parseJSONTag(f.Tag.Get("json"))
+			if tag.ignored {
 				continue
 			}
-			omitZero := slices.Contains(parts[1:], "omitzero")
+			omitZero := tag.omitZero
 
 			// As in appendStructFields: an embedded struct without a JSON
 			// name has its fields promoted, and its own options ignored; an
@@ -1597,12 +1552,12 @@ func containsZeroOnCopy(t reflect.Type, seen map[reflect.Type]bool) bool {
 			if ft.Kind() == reflect.Pointer {
 				ft = ft.Elem()
 			}
-			promoted := f.Anonymous && parts[0] == "" && ft.Kind() == reflect.Struct
+			promoted := f.Anonymous && !tag.hasName && ft.Kind() == reflect.Struct
 			if !f.IsExported() {
 				switch {
 				case !f.Anonymous:
 					continue
-				case parts[0] == "":
+				case !tag.hasName:
 					if !promoted {
 						continue
 					}

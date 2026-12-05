@@ -1,0 +1,151 @@
+// Portions of this file are adapted from Go's encoding/json/v2 (fields.go):
+//
+// Copyright 2020 The Go Authors. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE-GO file.
+
+package jsoncolor
+
+import (
+	"strconv"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+)
+
+// jsonTag is a struct field's json tag, parsed as Go 1.27's encoding/json
+// parses it: with json/v2's parseFieldOptions, whose errors the old API
+// ignores. Under GOEXPERIMENT=nojsonv2, encoding/json accepts fewer names;
+// jsoncolor keeps the default (#98).
+type jsonTag struct {
+	// name is the JSON name the tag gives, if hasName. A name is any text
+	// up to the first comma without a backslash or quote character; one
+	// with such a character is cut at the first character that cannot be
+	// in a Go identifier, unless it starts with one, when there is no name.
+	// Invalid UTF-8 in it is replaced with U+FFFD.
+	name    string
+	hasName bool
+
+	// ignored reports that the tag is exactly "-".
+	ignored bool
+
+	omitEmpty, omitZero, stringify bool
+}
+
+// parseJSONTag parses tag, the value of a struct field's json tag.
+func parseJSONTag(tag string) (t jsonTag) {
+	if tag == "-" {
+		t.ignored = true
+		return t
+	}
+
+	if len(tag) > 0 && !strings.HasPrefix(tag, ",") {
+		// Accept almost any unescaped name, reserving comma, backslash
+		// and quotes.
+		n := len(tag) - len(strings.TrimLeftFunc(tag, func(r rune) bool {
+			return !strings.ContainsRune(",\\'\"`", r)
+		}))
+		name := tag[:n]
+
+		// If the next character is not a comma, the name is malformed.
+		ok := true
+		if !strings.HasPrefix(tag[n:], ",") && len(name) != len(tag) {
+			name, n, ok = consumeTagOption(tag, false)
+		}
+		if !utf8.ValidString(name) {
+			name = string([]rune(name))
+		}
+		if ok {
+			t.name, t.hasName = name, true
+		}
+		tag = tag[n:]
+	}
+
+	// Each option follows a comma; one that does not is consumed as well.
+	for len(tag) > 0 {
+		if tag[0] == ',' {
+			tag = tag[len(","):]
+			if len(tag) == 0 {
+				break
+			}
+		}
+
+		opt, n, _ := consumeTagOption(tag, false)
+		tag = tag[n:]
+		switch opt {
+		case "omitempty":
+			t.omitEmpty = true
+		case "omitzero":
+			t.omitZero = true
+		case "string":
+			t.stringify = true
+		case "case", "format":
+			// These take a value, consumed here so that it is not taken
+			// for an option.
+			if !strings.HasPrefix(tag, ":") {
+				break
+			}
+			tag = tag[len(":"):]
+			if val, n, ok := consumeTagOption(tag, opt == "format"); ok && (opt == "case" || val != "") {
+				tag = tag[n:]
+			}
+		}
+	}
+	return t
+}
+
+// consumeTagOption consumes the option at the start of in: a Go
+// identifier, or if allowQuoted, a single-quoted string. It returns the
+// option, how many bytes it took, and whether it was well formed; if not,
+// it takes everything up to the next comma.
+func consumeTagOption(in string, allowQuoted bool) (string, int, bool) {
+	// Options are comma-separated.
+	i := strings.IndexByte(in, ',')
+	if i < 0 {
+		i = len(in)
+	}
+
+	switch r, _ := utf8.DecodeRuneInString(in); {
+	case r == '_' || unicode.IsLetter(r):
+		n := len(in) - len(strings.TrimLeftFunc(in, isLetterOrDigit))
+		return in[:n], n, true
+	case r == '\'' && allowQuoted:
+		// The grammar is that of a double-quoted Go string literal, but
+		// with single quotes as the terminators, since neither backticks
+		// nor double quotes can appear verbatim in a struct tag.
+		var inEscape bool
+		b := []byte{'"'}
+		n := len(`'`)
+		for len(in) > n {
+			r, rn := utf8.DecodeRuneInString(in[n:])
+			switch {
+			case inEscape:
+				if r == '\'' {
+					b = b[:len(b)-1] // `\'` becomes `'`
+				}
+				inEscape = false
+			case r == '\\':
+				inEscape = true
+			case r == '"':
+				b = append(b, '\\') // `"` becomes `\"`
+			case r == '\'':
+				b = append(b, '"')
+				n += len(`'`)
+				out, err := strconv.Unquote(string(b))
+				if err != nil {
+					return in[:i], i, false
+				}
+				return out, n, true
+			}
+			b = append(b, in[n:][:rn]...)
+			n += rn
+		}
+		return in[:i], i, false
+	default:
+		return in[:i], i, false
+	}
+}
+
+func isLetterOrDigit(r rune) bool {
+	return r == '_' || unicode.IsLetter(r) || unicode.IsNumber(r)
+}
