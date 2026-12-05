@@ -1311,6 +1311,12 @@ func (e encoder) encodeStruct(b []byte, p unsafe.Pointer, st *structType) ([]byt
 		n++
 	}
 
+	if st.fallback != nil {
+		if b, n, err = e.appendFallbackMembers(b, p, st.fallback, n, ind); err != nil {
+			return b[:start], err
+		}
+	}
+
 	if ind {
 		e.indentr.depth--
 		if n > 0 {
@@ -1374,6 +1380,13 @@ func (e encoder) encodeStructPlain(b []byte, p unsafe.Pointer, st *structType) (
 		n++
 	}
 
+	if st.fallback != nil {
+		var err error
+		if b, _, err = e.appendFallbackMembers(b, p, st.fallback, n, false); err != nil {
+			return b[:start], err
+		}
+	}
+
 	return append(b, '}'), nil
 }
 
@@ -1430,6 +1443,13 @@ func (e encoder) encodeStructIndented(b []byte, p unsafe.Pointer, st *structType
 		}
 
 		n++
+	}
+
+	if st.fallback != nil {
+		var err error
+		if b, n, err = e.appendFallbackMembers(b, p, st.fallback, n, true); err != nil {
+			return b[:start], err
+		}
 	}
 
 	e.indentr.depth--
