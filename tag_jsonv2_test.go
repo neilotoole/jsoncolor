@@ -6,6 +6,7 @@ package jsoncolor_test
 // which encoding/json uses only with the jsonv2 experiment.
 
 import (
+	"bytes"
 	stdjson "encoding/json"
 	"math/rand/v2"
 	"reflect"
@@ -30,6 +31,8 @@ func TestMarshal_TagsMatchStdlib(t *testing.T) {
 		`json:"x,case:,omitempty"`, `json:"x,case,omitempty"`, `json:"x,'omitempty'"`,
 		`json:"x;omitempty"`, `json:"x omitempty"`, `json:"a\"b,omitempty"`, `json:"_a\\b,omitempty"`,
 		`json:"1a\\b,omitempty"`, "json:\"x`y\"", `json:""`, `json:","`, `json:"x,"`,
+		`json:"x,case:strict"`, `json:"x,case:ignore"`, `json:"x,case:strict,case:ignore"`,
+		`json:"x,case:Strict"`, `json:",case:strict"`, `json:"x,case:'strict'"`,
 	} {
 		t.Run(tag, func(t *testing.T) {
 			typ := reflect.StructOf([]reflect.StructField{
@@ -47,8 +50,8 @@ func TestMarshal_TagsMatchStdlib(t *testing.T) {
 }
 
 // requireTagsMatchStdlib checks that jsoncolor encodes v as encoding/json
-// does, unless encoding/json fails, and decodes that output into the same
-// fields.
+// does, unless encoding/json fails, and decodes that output, and if it is
+// ASCII, the output in upper and in lower case, into the same fields.
 func requireTagsMatchStdlib(t *testing.T, v any) {
 	t.Helper()
 	want, err := stdjson.Marshal(v)
@@ -60,10 +63,28 @@ func requireTagsMatchStdlib(t *testing.T, v any) {
 	require.Equal(t, string(want), string(got), "%T", v)
 
 	typ := reflect.TypeOf(v)
-	wantV, gotV := reflect.New(typ), reflect.New(typ)
-	require.NoError(t, stdjson.Unmarshal(want, wantV.Interface()))
-	require.NoError(t, jsoncolor.Unmarshal(want, gotV.Interface()))
-	require.Equal(t, wantV.Elem().Interface(), gotV.Elem().Interface(), "decoding %s", want)
+	ins := [][]byte{want}
+	if isASCII(want) {
+		// Names with other characters are matched in another case
+		// differently by encoding/json, which is a decoder gap (#90).
+		ins = append(ins, bytes.ToUpper(want), bytes.ToLower(want))
+	}
+	for _, in := range ins {
+		wantV, gotV := reflect.New(typ), reflect.New(typ)
+		wantErr := stdjson.Unmarshal(in, wantV.Interface())
+		gotErr := jsoncolor.Unmarshal(in, gotV.Interface())
+		require.Equal(t, wantErr == nil, gotErr == nil, "decoding %s: %v, encoding/json: %v", in, gotErr, wantErr)
+		require.Equal(t, wantV.Elem().Interface(), gotV.Elem().Interface(), "decoding %s", in)
+	}
+}
+
+func isASCII(b []byte) bool {
+	for _, c := range b {
+		if c >= 0x80 {
+			return false
+		}
+	}
+	return true
 }
 
 // TestMarshal_RandomTagsMatchStdlib builds struct types whose int fields
@@ -73,7 +94,7 @@ func TestMarshal_RandomTagsMatchStdlib(t *testing.T) {
 	pieces := []string{
 		"x", "X", "Y", "a", "é", "💥", "\xff", " ", "-", "_", "1", ",", ",", ",",
 		"\\", "'", `"`, "`", ":", "omitempty", "omitzero", "string", "case", "ignore",
-		"format", "embed", "OmitEmpty",
+		"format", "embed", "OmitEmpty", "strict", "case:strict", "case:ignore",
 	}
 	rng := rand.New(rand.NewPCG(5, 6))
 	for i := range 5000 {

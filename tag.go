@@ -1,6 +1,6 @@
 // Portions of this file are adapted from Go's encoding/json/v2 (fields.go):
 //
-// Copyright 2020 The Go Authors. All rights reserved.
+// Copyright 2021 The Go Authors. All rights reserved.
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE-GO file.
 
@@ -30,10 +30,18 @@ type jsonTag struct {
 	ignored bool
 
 	omitEmpty, omitZero, stringify bool
+
+	// caseStrict reports that the tag has case:strict, and not
+	// case:ignore: the field is decoded only from a member whose name
+	// matches its own exactly, not in another case.
+	caseStrict bool
 }
 
 // parseJSONTag parses tag, the value of a struct field's json tag.
 func parseJSONTag(tag string) (t jsonTag) {
+	var caseIgnore bool
+	defer func() { t.caseStrict = t.caseStrict && !caseIgnore }()
+
 	if tag == "-" {
 		t.ignored = true
 		return t
@@ -81,13 +89,24 @@ func parseJSONTag(tag string) (t jsonTag) {
 			t.stringify = true
 		case "case", "format":
 			// These take a value, consumed here so that it is not taken
-			// for an option.
+			// for an option. A format value is not used (#104).
 			if !strings.HasPrefix(tag, ":") {
 				break
 			}
 			tag = tag[len(":"):]
-			if val, n, ok := consumeTagOption(tag, opt == "format"); ok && (opt == "case" || val != "") {
-				tag = tag[n:]
+			isFormat := opt == "format"
+			val, n, ok := consumeTagOption(tag, isFormat)
+			if !ok || (isFormat && val == "") {
+				break
+			}
+			tag = tag[n:]
+			if !isFormat {
+				switch val {
+				case "ignore":
+					caseIgnore = true
+				case "strict":
+					t.caseStrict = true
+				}
 			}
 		}
 	}

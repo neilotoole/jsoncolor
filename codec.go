@@ -581,6 +581,9 @@ func constructStructType(t reflect.Type, seen structTypeCache, canAddr bool) *st
 			f := &st.fields[i]
 			s := strings.ToLower(f.name)
 			st.fieldsIndex[f.name] = f
+			if f.caseStrict {
+				continue // decoded only from its exact name
+			}
 			// When there is ambiguity because multiple fields have the same
 			// case-insensitive representation, the first field must win.
 			if _, exists := st.ficaseIndex[s]; !exists {
@@ -735,8 +738,8 @@ type fieldCandidate struct {
 	path  []embedStep
 	index []int
 
-	name                                string
-	tag, omitEmpty, omitZero, stringify bool
+	name                                            string
+	tag, omitEmpty, omitZero, stringify, caseStrict bool
 
 	// canAddr reports that the field is addressable: the struct type is,
 	// or path has a pointer.
@@ -783,6 +786,7 @@ func structFieldCandidates(root reflect.Type, canAddr bool) []fieldCandidate {
 				name = tag.name
 			}
 			omitEmpty, omitZero, stringifyEnabled := tag.omitEmpty, tag.omitZero, tag.stringify
+			caseStrict := tag.caseStrict
 
 			if unexported && isTag && unexportedNamedFieldDropped(f.Type, omitZero) {
 				continue
@@ -822,15 +826,16 @@ func structFieldCandidates(root reflect.Type, canAddr bool) []fieldCandidate {
 			}
 
 			cands = append(cands, fieldCandidate{
-				field:     f,
-				path:      qe.path,
-				index:     index,
-				name:      name,
-				tag:       isTag,
-				omitEmpty: omitEmpty,
-				omitZero:  omitZero,
-				stringify: stringifyEnabled,
-				canAddr:   qe.canAddr,
+				field:      f,
+				path:       qe.path,
+				index:      index,
+				name:       name,
+				tag:        isTag,
+				omitEmpty:  omitEmpty,
+				omitZero:   omitZero,
+				stringify:  stringifyEnabled,
+				caseStrict: caseStrict,
+				canAddr:    qe.canAddr,
 			})
 		}
 	}
@@ -846,7 +851,7 @@ func structFieldCandidates(root reflect.Type, canAddr bool) []fieldCandidate {
 // It, structFieldCandidates and boolsCompare are adapted from Go's
 // encoding/json/v2 (fields.go):
 //
-// Copyright 2020 The Go Authors. All rights reserved.
+// Copyright 2021 The Go Authors. All rights reserved.
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE-GO file.
 func dominantFieldCandidates(cands []fieldCandidate) []fieldCandidate {
@@ -909,13 +914,14 @@ func (c *fieldCandidate) structField(seen structTypeCache) structField {
 	}
 
 	sf := structField{
-		codec:  co,
-		offset: f.Offset,
-		empty:  empty,
-		flags:  flags,
-		name:   c.name,
-		typ:    f.Type,
-		zero:   reflect.Zero(f.Type),
+		codec:      co,
+		offset:     f.Offset,
+		empty:      empty,
+		flags:      flags,
+		caseStrict: c.caseStrict,
+		name:       c.name,
+		typ:        f.Type,
+		zero:       reflect.Zero(f.Type),
 	}
 
 	// Promote the field through each embedded struct, innermost first.
@@ -1754,6 +1760,10 @@ type structField struct {
 	// writing a field. They share one byte so that a field with neither set,
 	// the common case, costs a single test in the encode loop.
 	flags fieldFlags
+
+	// caseStrict reports that the field is decoded only from a member with
+	// exactly its name (the tag option case:strict), not in another case.
+	caseStrict bool
 
 	// ptrOffset applies to a fieldViaPointer field: the offset of the field
 	// (or, for deeper chains, of the next pointer word) from the target of
