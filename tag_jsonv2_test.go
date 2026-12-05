@@ -56,7 +56,10 @@ func requireTagsMatchStdlib(t *testing.T, v any) {
 	t.Helper()
 	want, err := stdjson.Marshal(v)
 	if err != nil {
-		return // a format option, which jsoncolor does not reject (#104)
+		// encoding/json rejects a format option, in either direction,
+		// which jsoncolor does not yet (#104).
+		require.ErrorContains(t, err, "unsupported `format` tag option")
+		return
 	}
 	got, err := jsoncolor.Marshal(v)
 	require.NoError(t, err)

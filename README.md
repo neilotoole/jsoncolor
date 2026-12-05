@@ -462,7 +462,7 @@ Documentation and repository housekeeping; no functional changes to the library.
 ## Acknowledgments
 
 - [`jq`](https://jqlang.github.io/jq/): sine qua non.
-- [Go](https://go.dev): the `golang_*_test.go` files are ported from the standard library's `encoding/json` tests, `syntax.go` adapts its syntax error reporting, and `codec.go` and `tag.go` adapt json/v2's struct field resolution and tag parsing. That code is under Go's BSD-style license, in [`LICENSE-GO`](LICENSE-GO).
+- [Go](https://go.dev): the `golang_*_test.go` files are ported from the standard library's `encoding/json` tests, `syntax.go` adapts its syntax error reporting, and `codec.go`, `tag.go` and `fold.go` adapt json/v2's struct field resolution, tag parsing and name folding. That code is under Go's BSD-style license, in [`LICENSE-GO`](LICENSE-GO).
 - [`segmentio/encoding`](https://github.com/segmentio/encoding): `jsoncolor` is layered into Segment's JSON encoder. They did the hard work. Much gratitude to that team.
 - [`sq`](https://github.com/neilotoole/sq): `jsoncolor` is effectively an extract of code created specifically for `sq`.
 - [`mattn/go-colorable`](https://github.com/mattn/go-colorable): no project is complete without `mattn` having played a role.

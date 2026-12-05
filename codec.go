@@ -718,11 +718,11 @@ func pointerIsNil(p unsafe.Pointer) bool { return *(*unsafe.Pointer)(p) == nil }
 
 // appendStructFields appends to fields those of the struct type t, and of
 // the structs it embeds, that encoding/json encodes and decodes, in the
-// order it writes them. It also returns the indexes of the fields it
-// appended, less len(fields), in breadth-first order, the order in which
-// encoding/json chooses among fields whose names match a member's in
-// another case.
+// order it writes them. It also returns the indexes in fields of those it
+// appended, in breadth-first order, the order in which encoding/json
+// chooses among fields whose names match a member's in another case.
 func appendStructFields(fields []structField, t reflect.Type, seen structTypeCache, canAddr bool) (_ []structField, bfs []int) {
+	base := len(fields)
 	dominant := dominantFieldCandidates(structFieldCandidates(t, canAddr))
 	for _, c := range dominant {
 		fields = append(fields, c.structField(seen))
@@ -732,6 +732,9 @@ func appendStructFields(fields []structField, t reflect.Type, seen structTypeCac
 		bfs[i] = i
 	}
 	slices.SortFunc(bfs, func(x, y int) int { return cmp.Compare(dominant[x].order, dominant[y].order) })
+	for i := range bfs {
+		bfs[i] += base
+	}
 
 	for i := range fields {
 		fields[i].json = encodeString(fields[i].name, 0)
