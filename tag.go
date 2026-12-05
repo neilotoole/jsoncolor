@@ -19,9 +19,10 @@ import (
 // jsoncolor keeps the default (#98).
 type jsonTag struct {
 	// name is the JSON name the tag gives, if hasName. A name is any text
-	// up to the first comma without a backslash or quote character; one
-	// with such a character is cut at the first character that cannot be
-	// in a Go identifier, unless it starts with one, when there is no name.
+	// up to the first comma without a backslash or quote character. If
+	// there is such a character, the name is the Go identifier that the
+	// tag starts with (letters, digits and underscores, the first not a
+	// digit), and there is none if the tag does not start with one.
 	// Invalid UTF-8 in it is replaced with U+FFFD.
 	name    string
 	hasName bool
