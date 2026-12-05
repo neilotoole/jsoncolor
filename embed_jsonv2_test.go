@@ -80,6 +80,12 @@ type (
 		X int
 		B int `json:"X"` //nolint:govet // deliberately the same name
 	}
+	// eInvalidTag's X has a name that encoding/json and jsoncolor reject, so
+	// it is named X as if untagged, and Y's tag dominates it.
+	eInvalidTag struct {
+		X int `json:"'x,omitempty"`
+		Y int `json:"X"`
+	}
 	eDupEmbedded struct {
 		eDupTags
 		Y int `json:"x2"`
@@ -157,6 +163,7 @@ func TestMarshal_EmbeddedFieldsMatchStdlib(t *testing.T) {
 		eHolder{ECycA{X: 1, ECycB: &ECycB{Y: 2}}, []ECycB{{Y: 3, ECycA: &ECycA{X: 4}}}},
 		&eHolder{ECycA{X: 1, ECycB: &ECycB{Y: 2}}, []ECycB{{Y: 3, ECycA: &ECycA{X: 4}}}},
 		eDupTags{1, 2}, eDupOneTag{1, 2}, eDupEmbedded{eDupTags{1, 2}, 3},
+		eInvalidTag{Y: 2}, eInvalidTag{X: 1, Y: 2},
 		eRoot{eLeft{eShared{eLeaf{1}, 2}}, eRight{eShared{eLeaf{3}, 4}, eDetour{eShared{eLeaf{5}, 6}}}},
 		eDiamond{eLeft{eShared{eLeaf{1}, 2}}, eDiamondRight{eShared{eLeaf{3}, 4}}},
 		eLeft{eShared{eLeaf{1}, 2}},

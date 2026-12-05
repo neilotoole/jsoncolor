@@ -745,7 +745,8 @@ type fieldCandidate struct {
 }
 
 // structFieldCandidates returns the candidate fields of root, in the order
-// of encoding/json's breadth-first search (json/v2's makeStructFields), so
+// of encoding/json's breadth-first search, adapted from json/v2's
+// makeStructFields (see dominantFieldCandidates for its license), so
 // that a struct embedded more than once, or in itself, contributes as it
 // does there: its own fields each time, at their depth, but the structs it
 // embeds only the first time it is reached.
@@ -792,7 +793,9 @@ func structFieldCandidates(root reflect.Type, canAddr bool) []fieldCandidate { /
 				}
 
 				if !isValidTag(name) {
-					name = f.Name
+					// The name is the Go field's, as if there were no
+					// tag, so it does not dominate as a tagged one.
+					name, isTag = f.Name, false
 				}
 
 				for _, tag := range parts[1:] {
@@ -865,6 +868,13 @@ func structFieldCandidates(root reflect.Type, canAddr bool) []fieldCandidate { /
 // index). Of the fields with a name, those least deeply embedded are
 // considered: the one used is the only one, or the only one tagged with
 // the name; otherwise none is.
+//
+// It, structFieldCandidates and boolsCompare are adapted from Go's
+// encoding/json/v2 (fields.go):
+//
+// Copyright 2020 The Go Authors. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE-GO file.
 func dominantFieldCandidates(cands []fieldCandidate) []fieldCandidate {
 	slices.SortStableFunc(cands, func(x, y fieldCandidate) int {
 		return cmp.Or(
