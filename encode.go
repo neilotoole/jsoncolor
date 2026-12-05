@@ -197,12 +197,11 @@ func (e encoder) encodeQuotedNumber(b []byte, p unsafe.Pointer) ([]byte, error) 
 // checkNumber returns encoding/json's error if n is not a valid JSON number,
 // which it would write quoted if quoted is set. In Go 1.27 that error is
 // from Number's MarshalJSONTo method, and names what it would have written.
+// It is the same with GOEXPERIMENT=nojsonv2, where Number has no such
+// method and encoding/json's message differs (#98).
 func checkNumber(n Number, quoted bool) error {
 	if _, rest, err := parseNumber(stringToBytes(string(n))); err == nil && len(rest) == 0 {
 		return nil
-	}
-	if jsonMarshalerToType == nil {
-		return errors.New("json: invalid number literal " + strconv.Quote(string(n)))
 	}
 	val := string(n)
 	if quoted {
@@ -1952,10 +1951,12 @@ func marshalerError(v reflect.Value, err error, sourceFunc string) error {
 	if t.Kind() != reflect.Pointer {
 		t = reflect.PointerTo(t)
 	}
-	if jsonMarshalerToType != nil && errors.Is(err, errors.ErrUnsupported) {
+	if errors.Is(err, errors.ErrUnsupported) {
 		// Go 1.27's encoding/json reserves errors.ErrUnsupported (for
 		// json/v2's methods, to fall back to the default encoding), and so
-		// replaces it from MarshalJSON, MarshalText and AppendText.
+		// replaces it from MarshalJSON, MarshalText and AppendText. This is
+		// done with GOEXPERIMENT=nojsonv2 too, where encoding/json does not
+		// (#98).
 		err = errors.New(sourceFunc + " method may not return errors.ErrUnsupported")
 	}
 	me := &MarshalerError{Type: t, Err: err}
