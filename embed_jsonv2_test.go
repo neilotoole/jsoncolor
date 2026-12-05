@@ -196,9 +196,7 @@ func requireFieldsMatchStdlib(t *testing.T, v any) {
 		wantErr := stdjson.Unmarshal(in, wantV.Interface())
 		gotErr := jsoncolor.Unmarshal(in, gotV.Interface())
 		require.Equal(t, wantErr == nil, gotErr == nil, "decoding %s: %v, encoding/json: %v", in, gotErr, wantErr)
-		wantOut, _ := stdjson.Marshal(wantV.Interface())
-		gotOut, _ := stdjson.Marshal(gotV.Interface())
-		require.Equal(t, string(wantOut), string(gotOut), "decoding %s", in)
+		require.Equal(t, wantV.Elem().Interface(), gotV.Elem().Interface(), "decoding %s", in)
 	}
 }
 
@@ -282,9 +280,13 @@ func TestMarshal_EmbeddedFieldsRandomMatchStdlib(t *testing.T) {
 				f := reflect.StructField{Name: name, Type: st, Anonymous: true}
 				if rng.IntN(2) == 0 {
 					f.Type = reflect.PointerTo(st)
-					p := reflect.New(st)
-					p.Elem().Set(sv)
-					sv = p
+					if rng.IntN(4) == 0 {
+						sv = reflect.Zero(f.Type) // nil
+					} else {
+						p := reflect.New(st)
+						p.Elem().Set(sv)
+						sv = p
+					}
 				}
 				fields = append(fields, f)
 				subs = append(subs, sv)
