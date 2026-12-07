@@ -246,13 +246,15 @@ func marshalPooled(x interface{}, indentr *Indenter) ([]byte, error) {
 
 // Unmarshal is documented at https://golang.org/pkg/encoding/json/#Unmarshal
 func Unmarshal(b []byte, x interface{}) error {
-	// As in encoding/json (Go 1.27), the target is checked before the
-	// input's syntax.
-	if err := checkTarget(x); err != nil {
+	r, err := Parse(b, x, 0)
+	if len(r) == 0 {
 		return err
 	}
-	r, err := parse(b, x, 0)
-	if len(r) == 0 {
+	// As in encoding/json (Go 1.27), a target that isn't a non-nil pointer
+	// is reported before the input's syntax. An *InvalidUnmarshalError for
+	// a valid target came from decoding, such as from an UnmarshalJSON
+	// method, and a syntax error goes first, as for any other error.
+	if _, ok := err.(*InvalidUnmarshalError); ok && !validTarget(x) { //nolint:errorlint // only Parse's own, never wrapped, matters
 		return err
 	}
 	var e *SyntaxError
@@ -279,33 +281,26 @@ func Unmarshal(b []byte, x interface{}) error {
 	return err
 }
 
-// checkTarget returns an *InvalidUnmarshalError if x, a decoding target,
-// isn't a non-nil pointer.
-func checkTarget(x interface{}) error {
+// validTarget reports whether x, a decoding target, is a non-nil pointer.
+func validTarget(x interface{}) bool {
 	t := reflect.TypeOf(x)
-	if t == nil || t.Kind() != reflect.Pointer || (*iface)(unsafe.Pointer(&x)).ptr == nil {
-		return &InvalidUnmarshalError{Type: t}
-	}
-	return nil
+	return t != nil && t.Kind() == reflect.Pointer && (*iface)(unsafe.Pointer(&x)).ptr != nil
 }
 
 // Parse behaves like Unmarshal but the caller can pass a set of flags to
 // configure the parsing behavior.
 func Parse(b []byte, x interface{}, flags ParseFlags) ([]byte, error) {
-	if err := checkTarget(x); err != nil {
+	t := reflect.TypeOf(x)
+	p := (*iface)(unsafe.Pointer(&x)).ptr
+
+	if t == nil || p == nil || t.Kind() != reflect.Pointer {
 		// As in encoding/json (Go 1.27), the target is checked before the
 		// input's syntax. The input after the value, if it's valid, is
 		// still returned.
 		_, r, _ := parseValue(skipSpaces(b))
-		return skipSpaces(r), err
+		return skipSpaces(r), &InvalidUnmarshalError{Type: t}
 	}
-	return parse(b, x, flags)
-}
-
-// parse is Parse for a target that checkTarget has accepted.
-func parse(b []byte, x interface{}, flags ParseFlags) ([]byte, error) {
-	t := reflect.TypeOf(x).Elem()
-	p := (*iface)(unsafe.Pointer(&x)).ptr
+	t = t.Elem()
 
 	cache := cacheLoad()
 	c, found := cache[typeid(t)]
