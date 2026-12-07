@@ -367,7 +367,9 @@ type streamDecoder interface {
 }
 
 // failingReader returns data one byte at a time, then err. If withLast,
-// it returns the last byte together with err, as io.Reader allows.
+// it returns the last byte together with err, as io.Reader allows, and
+// io.EOF after that, so that a decoder that drops the error returned with
+// the data doesn't see it again on its next read.
 type failingReader struct {
 	data     []byte
 	err      error
@@ -376,6 +378,9 @@ type failingReader struct {
 
 func (r *failingReader) Read(p []byte) (int, error) {
 	if len(r.data) == 0 {
+		if r.withLast {
+			return 0, io.EOF
+		}
 		return 0, r.err
 	}
 	if len(p) == 0 {
@@ -432,6 +437,11 @@ func TestDecoder_StreamMatchesStdlib(t *testing.T) {
 		{name: "read-error-with-data", in: `{"A":1}`, mk: func() any { return new(pair) }, readErr: errors.New("boom"), withLast: true},
 		{name: "read-error-with-second", in: `{"A":1}{"A":2}`, mk: func() any { return new(pair) }, readErr: errors.New("boom"), withLast: true},
 		{name: "read-unexpected-eof-with-data", in: `{"A":1`, mk: func() any { return new(pair) }, readErr: io.ErrUnexpectedEOF, withLast: true},
+		// Go 1.27's Decoder, unlike the one before json/v2, drops an error
+		// returned with the last bytes: these give io.ErrUnexpectedEOF and
+		// a complete number, not the reader's error.
+		{name: "read-error-with-truncated", in: `{"A":1`, mk: func() any { return new(pair) }, readErr: errors.New("boom"), withLast: true},
+		{name: "read-error-with-number", in: `12`, readErr: errors.New("boom"), withLast: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			mk := tc.mk
