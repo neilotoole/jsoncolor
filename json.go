@@ -375,12 +375,15 @@ func isNumberStart(c byte) bool {
 func (dec *Decoder) readValue() (v []byte, err error) {
 	var n int
 	var r []byte
+	var spaces int
 
 	for {
 		// remain starts with the whitespace before the value, which stays
 		// in it until the value has been read (see valueEnd).
 		var rest []byte
-		rest, n = skipSpacesN(dec.remain)
+		rest, n = skipSpacesN(dec.remain[spaces:])
+		n += spaces
+		spaces = n
 		if len(rest) != 0 {
 			v, r, err = parseValue(rest)
 			// A number that ends at the end of the buffer may go on in the
@@ -410,9 +413,11 @@ func (dec *Decoder) readValue() (v []byte, err error) {
 			return v, err
 		}
 
-		if len(rest) == 0 {
+		// Keep small whitespace prefixes for Buffered even across short reads.
+		if len(rest) == 0 && len(dec.remain) >= minBufferSize {
 			dec.dropped += int64(len(dec.remain))
 			dec.remain = nil
+			spaces = 0
 		}
 		if dec.buffer == nil {
 			dec.buffer = make([]byte, 0, minBufferSize)
@@ -427,7 +432,7 @@ func (dec *Decoder) readValue() (v []byte, err error) {
 			dec.buffer = buf
 		}
 
-		n, err = io.ReadFull(dec.reader, dec.buffer[len(dec.buffer):cap(dec.buffer)])
+		n, err = dec.reader.Read(dec.buffer[len(dec.buffer):cap(dec.buffer)])
 		if n > 0 {
 			dec.buffer = dec.buffer[:len(dec.buffer)+n]
 			if err != nil {

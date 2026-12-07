@@ -380,11 +380,14 @@ func parseUnicode(b []byte) (rune, int, error) {
 }
 
 func parseStringFast(b []byte) ([]byte, []byte, bool, error) {
-	if len(b) < 2 {
-		return nil, b[len(b):], false, unexpectedEOF(b)
+	if len(b) == 0 {
+		return nil, b, false, unexpectedEOF(b)
 	}
 	if b[0] != '"' {
 		return nil, b, false, syntaxError(b, "expected '\"' at the beginning of a string value")
+	}
+	if len(b) < 2 {
+		return nil, b[len(b):], false, unexpectedEOF(b)
 	}
 
 	n := bytes.IndexByte(b[1:], '"') + 2
