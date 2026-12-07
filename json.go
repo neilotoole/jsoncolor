@@ -467,13 +467,14 @@ func (dec *Decoder) readValue() (v []byte, err error) {
 // missing comma, is reported only once the input has grown fourfold or
 // ended, rather than as soon as it's read.
 type valueScan struct {
-	n      int  // bytes of the value scanned
-	parsed int  // bytes of the value when it was last parsed
-	depth  int  // objects and arrays open
-	str    bool // in a string
-	hex    int  // hex digits still to come in a \u escape
-	esc    bool // after a backslash in a string
-	bad    bool // seen a byte that can't be valid
+	n      int   // bytes of the value scanned
+	parsed int   // bytes of the value when it was last parsed
+	depth  int   // objects and arrays open
+	str    bool  // in a string
+	hex    int   // hex digits still to come in a \u escape
+	num    uint8 // the state of a top-level number, for scanNumber
+	esc    bool  // after a backslash in a string
+	bad    bool  // seen a byte that can't be valid
 }
 
 // maxEagerNumber is how long a top-level number can be and still be parsed
@@ -507,15 +508,85 @@ func (s *valueScan) ready(b []byte) bool {
 	return ready
 }
 
-// scanNumber scans b, a number, from where the last call stopped. It reports
-// whether b has a byte that can't be part of a number, which ends it.
+// scanNumber scans b, a number, from where the last call stopped, following
+// the grammar of a number. It reports whether b has a byte that can't go on
+// the number where it is, which ends it, validly or not, as the - in 1-2
+// does: that's reported only once.
 func (s *valueScan) scanNumber(b []byte) bool {
-	i := s.n
-	for i < len(b) && scanClass[b[i]] == scanNumByte {
-		i++
+	if s.num == numEnded {
+		s.n = len(b)
+		return false
+	}
+	for _, c := range b[s.n:] {
+		if s.num = numNext(s.num, c); s.num == numEnded {
+			s.n = len(b)
+			return true
+		}
 	}
 	s.n = len(b)
-	return i < len(b)
+	return false
+}
+
+// The states of valueScan.scanNumber: after the part of a number named.
+const (
+	numStart = iota // nothing yet
+	numMinus        // a leading -
+	numZero         // an integer part of 0
+	numInt          // integer digits
+	numDot          // the .
+	numFrac         // fraction digits
+	numE            // the e or E
+	numESign        // the exponent's sign
+	numExp          // exponent digits
+	numEnded        // a byte that can't go on the number
+)
+
+// numNext returns the state of a number in state st after the byte c.
+func numNext(st uint8, c byte) uint8 {
+	digit := '0' <= c && c <= '9'
+	switch st {
+	case numStart:
+		switch {
+		case c == '-':
+			return numMinus
+		case c == '0':
+			return numZero
+		case digit:
+			return numInt
+		}
+	case numMinus:
+		switch {
+		case c == '0':
+			return numZero
+		case digit:
+			return numInt
+		}
+	case numZero, numInt, numFrac:
+		switch {
+		case digit && st != numZero:
+			return st
+		case c == '.' && st != numFrac:
+			return numDot
+		case c == 'e' || c == 'E':
+			return numE
+		}
+	case numDot:
+		if digit {
+			return numFrac
+		}
+	case numE:
+		switch {
+		case c == '+' || c == '-':
+			return numESign
+		case digit:
+			return numExp
+		}
+	case numESign, numExp:
+		if digit {
+			return numExp
+		}
+	}
+	return numEnded
 }
 
 // scan scans b, an object, an array or a string, from where the last call

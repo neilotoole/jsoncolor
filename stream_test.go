@@ -3,6 +3,7 @@ package jsoncolor_test
 import (
 	"errors"
 	"io"
+	"math/rand/v2"
 	"runtime"
 	"strconv"
 	"strings"
@@ -298,7 +299,9 @@ func TestDecoder_InvalidLastByteAtEOF(t *testing.T) {
 			var v any
 			var syntaxErr *jsoncolor.SyntaxError
 			require.ErrorAs(t, jsoncolor.NewDecoder(r).Decode(&v), &syntaxErr, "%s, oneByte=%v", in, oneByte)
-			require.ErrorAs(t, jsoncolor.Unmarshal([]byte(in), &v), &syntaxErr, in)
+			err := jsoncolor.Unmarshal([]byte(in), &v)
+			require.ErrorAs(t, err, &syntaxErr, in)
+			require.NotContains(t, err.Error(), "unexpected end", in)
 		}
 	}
 	for _, in := range []string{`t`, `tru`, `[n`, `[fals`, `[1e`, `[1e+`, `"\`, `"\u`, `["\u12`, `"ab`} {
@@ -361,6 +364,12 @@ func TestDecoder_ReturnsWithoutRefillingAcrossReads(t *testing.T) {
 		{[]string{`1`, `2.`, `x`}, nil},
 		{[]string{strings.Repeat("7", 100), `1 `}, mustParseFloat(strings.Repeat("7", 100) + "1")},
 		{[]string{strings.Repeat("7", 100), `.`, `x`}, nil},
+		// A sign ends a long number unless it follows its e.
+		{[]string{strings.Repeat("7", 100), `-2`}, mustParseFloat(strings.Repeat("7", 100))},
+		{[]string{strings.Repeat("7", 100) + ".5", `-2`}, mustParseFloat(strings.Repeat("7", 100) + ".5")},
+		{[]string{strings.Repeat("7", 100) + "e+1", `-2`}, mustParseFloat(strings.Repeat("7", 100) + "e+1")},
+		{[]string{strings.Repeat("7", 100) + "e", `-`, `1`, ` `}, mustParseFloat(strings.Repeat("7", 100) + "e-1")},
+		{[]string{strings.Repeat("7", 100) + "e-", `-`}, nil},
 		{[]string{`["a`, "\x01"}, nil},
 		{[]string{`[1,`, `}`}, nil},
 		{[]string{`{"a":1`, `]`}, nil},
@@ -378,6 +387,41 @@ func TestDecoder_ReturnsWithoutRefillingAcrossReads(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, tc.want, v)
 		})
+	}
+}
+
+// TestDecoder_RandomSplits checks that valid values split into chunks at
+// random, as reads might return them, decode as from one read, and that
+// Decode returns once the last chunk has arrived, without asking for more.
+func TestDecoder_RandomSplits(t *testing.T) {
+	vals := []string{
+		`{"a":[1,2.5e-3,true,false,null,"x\"y\\z\u00e9\n"],"b":{"c":[]}}`,
+		`"` + strings.Repeat(`ab\u0041\"`, 300) + `"`,
+		`[` + strings.Repeat(`{"k":"v","n":-12.5E+2},`, 200) + `0]`,
+		`[` + strings.Repeat(`"a\nb","c\td",{"e\/f":"g\u0041h"},"\"x",`, 100) + `0]`,
+		`true`,
+		`null`,
+		`false`,
+		strings.Repeat("9", 200) + ` `,
+		`-1.5e+300 `,
+	}
+	rng := rand.New(rand.NewPCG(1, 2))
+	for _, in := range vals {
+		var want any
+		require.NoError(t, jsoncolor.Unmarshal([]byte(in), &want), in)
+		for range 300 {
+			var chunks []string
+			for rest := in; rest != ""; {
+				n := 1 + rng.IntN(min(len(rest), 1+rng.IntN(400)))
+				chunks = append(chunks, rest[:n])
+				rest = rest[n:]
+			}
+			r := &stalledReader{chunks: chunks}
+			var got any
+			require.NoError(t, jsoncolor.NewDecoder(r).Decode(&got), "%q", chunks)
+			require.False(t, r.overread, "%q", chunks)
+			require.Equal(t, want, got)
+		}
 	}
 }
 
