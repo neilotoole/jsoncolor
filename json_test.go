@@ -1471,7 +1471,9 @@ func TestDecoderInputOffset(t *testing.T) {
 	if err := d.Decode(&a); err != nil {
 		t.Error("unexpected decode error", err)
 	}
-	expected = int64(38)
+	// As in encoding/json, the newline and tab after the value aren't
+	// counted.
+	expected = int64(36)
 	checkOffset(d.InputOffset(), expected)
 
 	if err := d.Decode(&a); err != nil {

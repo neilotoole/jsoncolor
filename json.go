@@ -312,12 +312,17 @@ func Valid(data []byte) bool {
 
 // Decoder is documented at https://golang.org/pkg/encoding/json/#Decoder
 type Decoder struct {
-	reader      io.Reader
-	buffer      []byte
-	remain      []byte
-	inputOffset int64
-	err         error
-	flags       ParseFlags
+	reader io.Reader
+	buffer []byte
+	remain []byte
+	err    error
+	flags  ParseFlags
+
+	// consumed is the input offset of remain: the bytes before it have
+	// been read and parsed, including the whitespace after the last value.
+	// valueEnd is the offset just past the last value read, which
+	// InputOffset reports.
+	consumed, valueEnd int64
 }
 
 // NewDecoder is documented at https://golang.org/pkg/encoding/json/#NewDecoder
@@ -353,8 +358,9 @@ func (dec *Decoder) readValue() (v []byte, err error) {
 		if len(dec.remain) != 0 {
 			v, r, err = parseValue(dec.remain)
 			if err == nil {
+				dec.valueEnd = dec.consumed + int64(len(v))
 				dec.remain, n = skipSpacesN(r)
-				dec.inputOffset += int64(len(v) + n)
+				dec.consumed = dec.valueEnd + int64(n)
 				return v, nil
 			}
 			if len(r) != 0 {
@@ -395,7 +401,7 @@ func (dec *Decoder) readValue() (v []byte, err error) {
 			err = io.EOF
 		}
 		dec.remain, n = skipSpacesN(dec.buffer)
-		dec.inputOffset += int64(n)
+		dec.consumed += int64(n)
 		dec.err = err
 	}
 }
@@ -434,11 +440,12 @@ func (dec *Decoder) DontMatchCaseInsensitiveStructFields() {
 // all the copy optimizations of the decoder.
 func (dec *Decoder) ZeroCopy() { dec.flags |= ZeroCopy }
 
-// InputOffset returns the input stream byte offset of the current decoder position.
-// The offset gives the location of the end of the most recently returned token
-// and the beginning of the next token.
+// InputOffset returns the input stream byte offset just past the most
+// recently decoded value, or 0 before the first, as in encoding/json. The
+// whitespace after the value is not counted, and an error reading the next
+// value, including io.EOF, doesn't change the offset.
 func (dec *Decoder) InputOffset() int64 {
-	return dec.inputOffset
+	return dec.valueEnd
 }
 
 // Encoder is documented at https://golang.org/pkg/encoding/json/#Encoder
@@ -478,11 +485,13 @@ func (enc *Encoder) Encode(v interface{}) error {
 	buf.data = append(buf.data, '\n')
 	b := buf.data
 
-	if _, err2 := enc.writer.Write(b); err2 != nil {
-		enc.err = err2
-	}
-
+	// As in encoding/json, a write error is returned, and returned again by
+	// every later call.
+	_, err = enc.writer.Write(b)
 	encoderBufferPool.Put(buf)
+	if err != nil {
+		enc.err = err
+	}
 	return err
 }
 

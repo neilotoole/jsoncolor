@@ -373,6 +373,8 @@ The following changes bring the encoder's handling of marshaling methods in line
 - The pointer-receiver methods of a struct type's fields no longer depend on where else the type appears. A struct type reached both by value and addressably (say, as a field and in a slice) used one set of field encoders for both, whichever was built first, so a pointer-receiver `MarshalJSON` could apply where it should not, or not apply where it should.
 - When decoding into an interface that holds a non-nil pointer fails, the interface keeps the pointer, as in `encoding/json`. Previously it was set to nil.
 - When an element of a fixed-size array fails to decode, [`Parse`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#Parse) returns the input after the array, as it does for a slice, a map or a struct. Previously it returned the input after the failing element, inside the array.
+- [#109](https://github.com/neilotoole/jsoncolor/issues/109): [`Encoder.Encode`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#Encoder.Encode) returns the writer's error from the call whose write failed, as `encoding/json` does. Previously that call returned nil, and only later calls returned the error.
+- [#109](https://github.com/neilotoole/jsoncolor/issues/109): [`Decoder.InputOffset`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#Decoder.InputOffset) reports the offset just past the last value decoded, as `encoding/json` does, and no longer counts the whitespace after it: 1, not 2, after decoding the first value of `1 2`.
 
 ### [v0.10.1](https://github.com/neilotoole/jsoncolor/releases/tag/v0.10.1)
 
