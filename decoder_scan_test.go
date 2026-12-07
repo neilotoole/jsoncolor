@@ -1,6 +1,7 @@
 package jsoncolor
 
 import (
+	"math"
 	"math/bits"
 	"math/rand/v2"
 	"strings"
@@ -216,4 +217,12 @@ func corrupt(rng *rand.Rand, b []byte) []byte {
 		}
 	}
 	return b
+}
+
+// TestValueScan_GrowthNoOverflow checks that the growth check doesn't
+// overflow for a value parsed when it was already large, which on a 32-bit
+// platform is one of 32 MiB, and would make readValue parse after every read.
+func TestValueScan_GrowthNoOverflow(t *testing.T) {
+	s := valueScan{parsed: math.MaxInt / 2}
+	require.False(t, s.ready([]byte(`[`)))
 }

@@ -459,10 +459,10 @@ func (dec *Decoder) readValue() (v []byte, err error) {
 // the value is complete, when its input has a byte that can't be valid where
 // it is, or when its input has grown 64-fold since the last parse. Parsing
 // it again after every read instead would make reading a large value in
-// small pieces quadratic. valueScan looks at each byte once, and finds a
-// syntax error at the byte that shows it, as encoding/json does, so a
-// Decoder on a stream that stops partway through an invalid value reports
-// the error without waiting for more input.
+// small pieces quadratic. valueScan scans only the input that's new since
+// its last call, and finds a syntax error at the byte where the parser
+// would, so a Decoder on a stream that stops partway through an invalid
+// value reports the error without waiting for more input.
 //
 // The growth check is a safety net, which bounds the input buffered if the
 // parser ever finds an error where valueScan doesn't, and the parses if the
@@ -470,7 +470,8 @@ func (dec *Decoder) readValue() (v []byte, err error) {
 // check that they agree. With growth of 64 rather than 4, the partial parses
 // that the check adds come to at most 64/63 of the value's size rather than
 // 4/3, and usually far less: decoding codeJSON in pieces took a tenth to a
-// fifth less time.
+// fifth less time. The check divides rather than multiplies, so that it
+// can't overflow.
 type valueScan struct {
 	n      int    // bytes of the value scanned
 	parsed int    // bytes of the value when it was last parsed
@@ -510,7 +511,7 @@ func (s *valueScan) ready(b []byte) bool {
 	// The growth check goes first: it's true on the first call, so a
 	// value already in the buffer, perhaps among many others, is parsed
 	// without being scanned.
-	if len(b) >= 64*s.parsed || s.scan(b) {
+	if len(b)/64 >= s.parsed || s.scan(b) {
 		s.parsed = len(b)
 		return true
 	}
