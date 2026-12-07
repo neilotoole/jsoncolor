@@ -34,6 +34,10 @@ type (
 	// JSON array whose elements call the method, not base64.
 	v1cMethodByte byte
 
+	// v1cUnmarshalByte is a byte type with UnmarshalJSON: a slice of it
+	// still decodes from base64.
+	v1cUnmarshalByte byte
+
 	// v1cText has a pointer-receiver UnmarshalText.
 	v1cText struct{ S string }
 
@@ -64,6 +68,10 @@ type (
 func (b v1cMethodByte) MarshalJSON() ([]byte, error) { return fmt.Appendf(nil, `"m%d"`, b), nil }
 func (u *v1cText) UnmarshalText(b []byte) error      { u.S = "text:" + string(b); return nil }
 func (u *v1cJSON) UnmarshalJSON(b []byte) error      { u.S = "json:" + string(b); return nil }
+func (u *v1cUnmarshalByte) UnmarshalJSON(b []byte) error {
+	*u = v1cUnmarshalByte(len(b))
+	return nil
+}
 
 // TestUnmarshal_LegacyOptionsMatchStdlib decodes into fresh copies of a
 // value, possibly non-zero, with encoding/json and jsoncolor, and requires
@@ -124,6 +132,8 @@ func TestUnmarshal_LegacyOptionsMatchStdlib(t *testing.T) {
 		{"bytes/bad-base64-padding", `"AQ="`, func() any { var x []byte; return &x }},
 		{"bytes/bad-base64-keeps-value", `"AQ==x"`, func() any { x := []byte{9}; return &x }},
 		{"bytes/bad-base64-named", `"0"`, func() any { var x []v1cByte; return &x }},
+		{"bytes/bad-base64-elem-unmarshaler", `"0"`, func() any { var x []v1cUnmarshalByte; return &x }},
+		{"bytes/elem-unmarshaler-base64", `"AQI="`, func() any { var x []v1cUnmarshalByte; return &x }},
 		// ParseTimeWithLooseRFC3339 and FormatDurationAsNano.
 		{"time/rfc3339", `"2020-01-02T03:04:05Z"`, func() any { var x time.Time; return &x }},
 		{"time/fraction", `"2020-01-02T03:04:05.000Z"`, func() any { var x time.Time; return &x }},

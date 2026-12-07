@@ -585,7 +585,7 @@ func (d decoder) decodeSlice(b []byte, p unsafe.Pointer, size uintptr, t reflect
 		// type is byte; allow conversions from JSON strings even tho the
 		// underlying type implemented unmarshaler interfaces.
 		if t.Elem().Kind() == reflect.Uint8 {
-			return d.decodeBytes(b, p)
+			return d.decodeBytesOf(b, p, t)
 		}
 		return inputError(b, t)
 	}

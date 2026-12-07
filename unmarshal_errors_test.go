@@ -31,6 +31,16 @@ func TestUnmarshal_InvalidTargetFirst(t *testing.T) {
 	}
 }
 
+// jsonByte and textByte are byte types with UnmarshalJSON and
+// UnmarshalText. A slice of either still decodes from base64.
+type (
+	jsonByte byte
+	textByte byte
+)
+
+func (b *jsonByte) UnmarshalJSON(p []byte) error { *b = jsonByte(len(p)); return nil }
+func (b *textByte) UnmarshalText(p []byte) error { *b = textByte(len(p)); return nil }
+
 // TestUnmarshal_Base64Error checks that a JSON string that isn't valid
 // base64, decoded into a byte slice, fails with an *UnmarshalTypeError
 // naming the slice's type and wrapping base64.CorruptInputError, as Go
@@ -48,6 +58,8 @@ func TestUnmarshal_Base64Error(t *testing.T) {
 		{`"!!!!"`, new([]byte), reflect.TypeFor[[]byte]()},
 		{`"AQ==x"`, &[]byte{9}, reflect.TypeFor[[]byte]()},
 		{`"0"`, new(named), reflect.TypeFor[named]()},
+		{`"0"`, new([]jsonByte), reflect.TypeFor[[]jsonByte]()},
+		{`"0"`, new([]textByte), reflect.TypeFor[[]textByte]()},
 		{`{"F":"0"}`, new(struct{ F []byte }), reflect.TypeFor[[]byte]()},
 		{`{"F":"0"}`, new(struct{ F named }), reflect.TypeFor[named]()},
 		{`["0"]`, new([][]byte), reflect.TypeFor[[]byte]()},
