@@ -510,6 +510,7 @@ func (d decoder) decodeArray(b []byte, p unsafe.Pointer, n int, size uintptr, t 
 	if len(b) < 2 || b[0] != '[' {
 		return inputError(b, t)
 	}
+	input := b
 	b = b[1:]
 
 	var err error
@@ -532,6 +533,13 @@ func (d decoder) decodeArray(b []byte, p unsafe.Pointer, n int, size uintptr, t 
 
 		b, err = decode(d, b, unsafe.Pointer(uintptr(p)+(uintptr(i)*size)))
 		if err != nil {
+			// As for a slice, the rest is after the array.
+			_, r, err2 := parseValue(input)
+			if err2 != nil {
+				return r, err2
+			}
+			b = r
+
 			var e *UnmarshalTypeError
 			if errors.As(err, &e) {
 				e.Struct = t.String() + e.Struct
@@ -1033,7 +1041,9 @@ func (d decoder) decodeInterface(b []byte, p unsafe.Pointer) ([]byte, error) {
 		}
 
 		parsedBytes, err := Parse(b, val, d.flags)
-		if err == nil {
+		// As in encoding/json, the interface keeps a non-nil pointer even
+		// when decoding into it fails.
+		if err == nil || !reflect.ValueOf(val).IsNil() {
 			*(*interface{})(p) = val
 		}
 		return parsedBytes, err

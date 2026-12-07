@@ -136,6 +136,11 @@ func TestMarshal_FormatOptionNestedMatchesStdlib(t *testing.T) {
 		holder{A: 1, C: 3}, []fmtPlain{{}}, map[string]fmtPlain{"a": {}}, any(fmtPlain{}),
 		&fmtPlain{}, (*fmtPlain)(nil), omitted{},
 		fmtPtrMethod{}, &fmtPtrMethod{}, []fmtPtrMethod{{}}, map[string]fmtPtrMethod{"a": {}},
+		// A struct map key is written with the struct's encoder, even if
+		// it has MarshalJSON, unless it has a text method.
+		map[fmtPlain]int{{}: 1}, map[*fmtPlain]int{{}: 1}, map[*fmtPlain]int{nil: 1},
+		map[any]int{fmtPlain{}: 1}, map[fmtMethods]int{{}: 1}, map[fmtPtrMethod]int{{}: 1},
+		map[[1]fmtPlain]int{{}: 1}, map[fmtOuter]int{{}: 1}, map[fmtPlain]int{},
 	} {
 		want, wantErr := stdjson.Marshal(v)
 		got, gotErr := jsoncolor.Marshal(v)
