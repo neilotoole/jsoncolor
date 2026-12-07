@@ -909,10 +909,12 @@ func (d decoder) decodeStruct(b []byte, p unsafe.Pointer, st *structType) ([]byt
 			return b, syntaxError(b, "cannot decode object key string from 'null' value")
 		}
 
+		quoted := b
 		k, b, _, err = parseStringUnquote(b, nil)
 		if err != nil {
 			return objectKeyError(b, err)
 		}
+		quoted = quoted[:len(quoted)-len(b)]
 		b = skipSpaces(b)
 
 		if len(b) == 0 {
@@ -931,6 +933,15 @@ func (d decoder) decodeStruct(b []byte, p unsafe.Pointer, st *structType) ([]byt
 		}
 
 		if f == nil {
+			if st.fallback != nil {
+				// A member no field matches goes to the struct's catch-all
+				// field, even with DisallowUnknownFields, as in
+				// encoding/json (#103).
+				if b, err = d.decodeFallbackMember(b, p, st.fallback, k, quoted); err != nil {
+					return structMemberError(input, st, k, err)
+				}
+				continue
+			}
 			if (d.flags & DisallowUnknownFields) != 0 {
 				return b, fmt.Errorf("json: unknown field %q", k)
 			}
@@ -941,20 +952,27 @@ func (d decoder) decodeStruct(b []byte, p unsafe.Pointer, st *structType) ([]byt
 		}
 
 		if b, err = f.codec.decode(d, b, unsafe.Pointer(uintptr(p)+f.offset)); err != nil {
-			_, r, err2 := parseValue(input)
-			if err2 != nil {
-				return r, err2
-			}
-			b = r
-
-			var e *UnmarshalTypeError
-			if errors.As(err, &e) {
-				e.Struct = st.typ.String() + e.Struct
-				e.Field = string(k) + "." + e.Field
-			}
-			return b, err
+			return structMemberError(input, st, k, err)
 		}
 	}
+}
+
+// structMemberError returns err, from decoding the value of the member
+// named k of the struct st, which starts input, with the rest of the input
+// after the struct, and with the member's name added to an
+// *UnmarshalTypeError.
+func structMemberError(input []byte, st *structType, k []byte, err error) ([]byte, error) {
+	_, r, err2 := parseValue(input)
+	if err2 != nil {
+		return r, err2
+	}
+
+	var e *UnmarshalTypeError
+	if errors.As(err, &e) {
+		e.Struct = st.typ.String() + e.Struct
+		e.Field = string(k) + "." + e.Field
+	}
+	return r, err
 }
 
 func (d decoder) decodeEmbeddedStructPointer(b []byte, p unsafe.Pointer, t reflect.Type, unexported bool, offset uintptr, decode decodeFunc) ([]byte, error) {
