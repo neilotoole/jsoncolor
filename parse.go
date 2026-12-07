@@ -399,6 +399,10 @@ func parseStringFast(b []byte) ([]byte, []byte, bool, error) {
 	if n > 1 && bytes.IndexByte(b[1:n], '\\') < 0 && asciiValidPrint(b[1:n]) {
 		return b[:n], b[n:], false, nil
 	}
+	if n <= 1 && bytes.IndexByte(b[1:], '\\') < 0 && asciiValidPrint(b[1:]) {
+		// Cut short, with nothing in it that could be invalid.
+		return nil, b[len(b):], false, syntaxError(b, "missing '\"' at the end of a string value")
+	}
 
 	for i := 1; i < len(b); i++ {
 		switch b[i] {

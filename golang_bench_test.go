@@ -197,6 +197,29 @@ func BenchmarkCodeDecoderReads(b *testing.B) {
 	}
 }
 
+// BenchmarkDecoderLongString decodes a 1 MiB string with a new Decoder, read
+// 16 KiB at a time or as much as fits, so that its partial parses and the
+// scan between them cover a long string's bytes (#114).
+func BenchmarkDecoderLongString(b *testing.B) {
+	in := []byte(`"` + strings.Repeat("x", 1<<20) + `"`)
+	for _, size := range []int{16384, math.MaxInt} {
+		name := strconv.Itoa(size)
+		if size == math.MaxInt {
+			name = "all"
+		}
+		b.Run(name, func(b *testing.B) {
+			b.ReportAllocs()
+			b.SetBytes(int64(len(in)))
+			var s string
+			for i := 0; i < b.N; i++ {
+				if err := NewDecoder(&chunkedReader{b: in, size: size}).Decode(&s); err != nil {
+					b.Fatal("Decode:", err)
+				}
+			}
+		})
+	}
+}
+
 // chunkedReader reads b at most size bytes at a time.
 type chunkedReader struct {
 	b    []byte

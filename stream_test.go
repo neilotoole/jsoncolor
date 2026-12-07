@@ -355,6 +355,12 @@ func TestDecoder_ReturnsWithoutRefillingAcrossReads(t *testing.T) {
 		{[]string{`[t`, `x`}, nil},
 		{[]string{`[1e`, `x`}, nil},
 		{[]string{`["a\`, `q"`}, nil},
+		{[]string{`["\u12`, `x`}, nil},
+		{[]string{`["\u`, `1`, `2`, `"`}, nil},
+		{[]string{`["\u00`, `4`, `1"]`}, []any{"A"}},
+		{[]string{`1`, `2.`, `x`}, nil},
+		{[]string{strings.Repeat("7", 100), `1 `}, mustParseFloat(strings.Repeat("7", 100) + "1")},
+		{[]string{strings.Repeat("7", 100), `.`, `x`}, nil},
 		{[]string{`["a`, "\x01"}, nil},
 		{[]string{`[1,`, `}`}, nil},
 		{[]string{`{"a":1`, `]`}, nil},
@@ -413,4 +419,12 @@ func (r *chunkReader) Read(p []byte) (int, error) {
 	n := copy(p[:min(len(p), r.size)], r.s)
 	r.s = r.s[n:]
 	return n, nil
+}
+
+func mustParseFloat(s string) float64 {
+	f, err := strconv.ParseFloat(s, 64)
+	if err != nil {
+		panic(err)
+	}
+	return f
 }

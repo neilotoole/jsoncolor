@@ -2,6 +2,7 @@ package jsoncolor
 
 import (
 	"bytes"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"io"
@@ -453,12 +454,6 @@ func (dec *Decoder) readValue() (v []byte, err error) {
 	}
 }
 
-// isScalarStart reports whether c starts neither an object, an array nor a
-// string.
-func isScalarStart(c byte) bool {
-	return c != '{' && c != '[' && c != '"'
-}
-
 // valueScan follows a JSON value as a Decoder reads it, so that readValue
 // parses the value only when that can tell it something: when the value may
 // be complete, when its input has a byte that can't be valid there, or when
@@ -476,22 +471,51 @@ type valueScan struct {
 	parsed int  // bytes of the value when it was last parsed
 	depth  int  // objects and arrays open
 	str    bool // in a string
+	hex    int  // hex digits still to come in a \u escape
 	esc    bool // after a backslash in a string
 	bad    bool // seen a byte that can't be valid
 }
+
+// maxEagerNumber is how long a top-level number can be and still be parsed
+// after every read, so that a syntax error in it, such as the e in 1.e, is
+// reported as soon as it's read. Past that, it's parsed again only
+// when a byte that can't be part of it arrives, or when it grows fourfold.
+const maxEagerNumber = 64
 
 // ready reports whether readValue should parse b, the value's input so far:
 // the same bytes as at the last call, and any that a read has added since.
 func (s *valueScan) ready(b []byte) bool {
 	// The growth check goes first: it's true on the first call, so a
 	// value already in the buffer, perhaps among many others, is parsed
-	// without being scanned. A number or a literal is parsed after every
-	// read: it's short, and its end isn't always plain from its bytes.
-	if len(b) >= 4*s.parsed || isScalarStart(b[0]) || s.scan(b) {
-		s.parsed = len(b)
-		return true
+	// without being scanned.
+	var ready bool
+	switch c := b[0]; {
+	case len(b) >= 4*s.parsed:
+		ready = true
+	case c == '{' || c == '[' || c == '"':
+		ready = s.scan(b)
+	case isNumberStart(c):
+		ready = len(b) <= maxEagerNumber || s.scanNumber(b)
+	default:
+		// A literal, or a syntax error: either is plain from its first
+		// five bytes, and parsing it after every read stops there.
+		ready = true
 	}
-	return false
+	if ready {
+		s.parsed = len(b)
+	}
+	return ready
+}
+
+// scanNumber scans b, a number, from where the last call stopped. It reports
+// whether b has a byte that can't be part of a number, which ends it.
+func (s *valueScan) scanNumber(b []byte) bool {
+	i := s.n
+	for i < len(b) && scanClass[b[i]] == scanNumByte {
+		i++
+	}
+	s.n = len(b)
+	return i < len(b)
 }
 
 // scan scans b, an object, an array or a string, from where the last call
@@ -504,10 +528,16 @@ func (s *valueScan) scan(b []byte) bool {
 	i := s.n
 	for i < len(b) {
 		if s.str {
-			// Skip the bytes that matter only as part of the string; the
-			// byte after a backslash matters.
-			for !s.esc && i < len(b) && strPlain[b[i]] {
-				i++
+			// Skip the bytes that matter only as part of the string, eight
+			// at a time while there are that many; those of an escape
+			// matter.
+			if !s.esc && s.hex == 0 {
+				for i+8 <= len(b) && !hasStringSpecial(binary.LittleEndian.Uint64(b[i:])) {
+					i += 8
+				}
+				for i < len(b) && strPlain[b[i]] {
+					i++
+				}
 			}
 			if i == len(b) {
 				break
@@ -515,10 +545,18 @@ func (s *valueScan) scan(b []byte) bool {
 			c := b[i]
 			i++
 			switch {
+			case s.hex > 0:
+				s.hex--
+				if !isHexDigit(c) {
+					s.hex = 0
+					found = s.invalid() || found
+				}
 			case s.esc:
 				s.esc = false
 				switch c {
-				case '"', '\\', '/', 'b', 'f', 'n', 'r', 't', 'u':
+				case 'u':
+					s.hex = 4
+				case '"', '\\', '/', 'b', 'f', 'n', 'r', 't':
 				default:
 					found = s.invalid() || found
 				}
@@ -533,7 +571,7 @@ func (s *valueScan) scan(b []byte) bool {
 			continue
 		}
 
-		for i < len(b) && scanClass[b[i]] == scanOther {
+		for i < len(b) && scanPlain[b[i]] {
 			i++
 		}
 		if i == len(b) {
@@ -557,23 +595,37 @@ func (s *valueScan) scan(b []byte) bool {
 	return found
 }
 
-// The classes of bytes outside strings for valueScan.scan. scanOther is
-// whitespace, a comma or a colon, or a byte of a number or a literal.
+// The classes of bytes outside strings for valueScan.scan. scanNumByte is a
+// byte of a number, and scanOther is whitespace, a comma or a colon, or a
+// byte of a literal.
 const (
 	scanInvalid = iota
 	scanOther
+	scanNumByte
 	scanQuote
 	scanOpen
 	scanClose
 )
 
 var scanClass = func() (t [256]uint8) {
-	for _, c := range []byte(" \t\n\r,:-+.0123456789eEaflnrstu") {
+	for _, c := range []byte(" \t\n\r,:aflnrstu") {
 		t[c] = scanOther
+	}
+	for _, c := range []byte("-+.0123456789eE") {
+		t[c] = scanNumByte
 	}
 	t['"'] = scanQuote
 	t['{'], t['['] = scanOpen, scanOpen
 	t['}'], t[']'] = scanClose, scanClose
+	return t
+}()
+
+// scanPlain reports for each byte whether, outside strings, it's one that
+// valueScan.scan passes over: of class scanOther or scanNumByte.
+var scanPlain = func() (t [256]bool) {
+	for c, class := range scanClass {
+		t[c] = class == scanOther || class == scanNumByte
+	}
 	return t
 }()
 
@@ -585,6 +637,19 @@ var strPlain = func() (t [256]bool) {
 	}
 	return t
 }()
+
+// hasStringSpecial reports whether x, eight bytes of a string, has one that
+// strPlain doesn't: a quote, a backslash or a control character.
+func hasStringSpecial(x uint64) bool {
+	return hasLess64(x, 0x20) ||
+		hasLess64(x^(hasLessConstL64*'"'), 1) ||
+		hasLess64(x^(hasLessConstL64*'\\'), 1)
+}
+
+// isHexDigit reports whether c is a hexadecimal digit.
+func isHexDigit(c byte) bool {
+	return '0' <= c && c <= '9' || 'a' <= c && c <= 'f' || 'A' <= c && c <= 'F'
+}
 
 // invalid notes a byte that can't be valid, and reports whether it's the
 // first.

@@ -232,9 +232,10 @@ A few things are worth knowing:
   can't be valid arrives, such as the `x` in `[1 x`, or when its input has grown fourfold,
   so that decoding stays linear in the value's size. So a syntax error that no single
   byte shows, such as the missing comma in `[1 2` when the `2` arrives in a later read
-  than the `[1`, is reported only once the value's input has grown fourfold or the stream
-  has ended. `encoding/json` scans every byte as it arrives and reports it at once, which
-  matters only on a stream that stops sending partway through an invalid value
+  than the `[1`, or the `e` in a top-level number more than 64 bytes long that ends `.e`,
+  is reported only once the value's input has grown fourfold or the stream has ended.
+  `encoding/json` scans every byte as it arrives and reports it at once, which matters
+  only on a stream that stops sending partway through an invalid value
   ([#114](https://github.com/neilotoole/jsoncolor/issues/114)).
 - jsoncolor follows Go 1.27's default `encoding/json`, which is backed by json/v2. Built
   with `GOEXPERIMENT=nojsonv2`, where `encoding/json` reverts to its older implementation,

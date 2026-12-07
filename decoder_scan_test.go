@@ -17,6 +17,8 @@ func TestValueScan_ParsesBounded(t *testing.T) {
 		`"` + strings.Repeat(`ab\"\\`, 20000) + `"`,
 		// Invalid, with a byte that can't be valid early on.
 		`[1 x` + strings.Repeat(` 2`, 50000),
+		// A number has no fixed length.
+		strings.Repeat("7", 100000) + ".5e+3",
 	} {
 		b := []byte(in)
 		var s valueScan
@@ -26,9 +28,14 @@ func TestValueScan_ParsesBounded(t *testing.T) {
 				parses++
 			}
 		}
-		// One parse per fourfold growth, and one more for the first byte
-		// that may complete the value or can't be valid.
-		require.LessOrEqual(t, parses, bits.Len(uint(len(b)))/2+2, in[:10])
+		// One parse per fourfold growth, one more for the first byte that
+		// may complete the value or can't be valid, and for a number, one
+		// for each of its first 64 bytes.
+		limit := bits.Len(uint(len(b)))/2 + 2
+		if isNumberStart(b[0]) {
+			limit += maxEagerNumber
+		}
+		require.LessOrEqual(t, parses, limit, in[:10])
 	}
 }
 
@@ -68,5 +75,34 @@ func TestValueScan_ValidJSON(t *testing.T) {
 		require.False(t, s.bad, in[:10])
 		require.False(t, s.str, in[:10])
 		require.Zero(t, s.depth, in[:10])
+	}
+}
+
+// TestValueScan_StringAlignment checks the scan of a string eight bytes at
+// a time: a quote, an escape or a control character at any offset is found.
+func TestValueScan_StringAlignment(t *testing.T) {
+	var sb strings.Builder
+	sb.WriteString(`"`)
+	for k := range 40 {
+		for _, esc := range []string{`\"`, `\\`, `\n`, `\u00e9`, "é"} {
+			sb.WriteString(strings.Repeat("x", k))
+			sb.WriteString(esc)
+		}
+	}
+	sb.WriteString(`"`)
+	in := sb.String()
+	var s valueScan
+	s.parsed = len(in)
+	require.True(t, s.scan([]byte(in)))
+	require.False(t, s.bad)
+	require.False(t, s.str)
+
+	for k := range 40 {
+		for _, bad := range []string{"\x01", "\x1f", `\q`, `\u12x`} {
+			in := `"` + strings.Repeat("x", k) + bad
+			s := valueScan{parsed: len(in)}
+			require.True(t, s.scan([]byte(in)), "%q", in)
+			require.True(t, s.bad, "%q", in)
+		}
 	}
 }
