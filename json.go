@@ -251,7 +251,7 @@ func Unmarshal(b []byte, x interface{}) error {
 	if err := checkTarget(x); err != nil {
 		return err
 	}
-	r, err := Parse(b, x, 0)
+	r, err := parse(b, x, 0)
 	if len(r) == 0 {
 		return err
 	}
@@ -299,6 +299,11 @@ func Parse(b []byte, x interface{}, flags ParseFlags) ([]byte, error) {
 		_, r, _ := parseValue(skipSpaces(b))
 		return skipSpaces(r), err
 	}
+	return parse(b, x, flags)
+}
+
+// parse is Parse for a target that checkTarget has accepted.
+func parse(b []byte, x interface{}, flags ParseFlags) ([]byte, error) {
 	t := reflect.TypeOf(x).Elem()
 	p := (*iface)(unsafe.Pointer(&x)).ptr
 
