@@ -18,6 +18,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/stretchr/testify/require"
 
@@ -139,6 +140,8 @@ func TestUnmarshal_LegacyOptionsMatchStdlib(t *testing.T) {
 		{"method/text-string", `"s"`, func() any { var x v1cText; return &x }},
 		{"method/text-map-value", `{"a":"s"}`, func() any { var x map[string]v1cText; return &x }},
 		{"number/negative-zero", `-0`, func() any { var x float64; return &x }},
+		{"number/negative-zero-any", `-0`, func() any { var x any; return &x }},
+		{"number/negative-zero-float", `-0.0`, func() any { var x float64; return &x }},
 		{"number/json-number", `1.50`, func() any { var x stdjson.Number; return &x }},
 		{"map/int-keys", `{"1":1,"-2":2}`, func() any { var x map[int]int; return &x }},
 		{"raw/spaces", ` {"a" : 1} `, func() any { var x stdjson.RawMessage; return &x }},
@@ -156,6 +159,87 @@ func TestUnmarshal_LegacyOptionsMatchStdlib(t *testing.T) {
 			gotErr := jsoncolor.Unmarshal([]byte(tc.in), got)
 			requireSameError(t, wantErr, gotErr)
 			require.Equal(t, want, got)
+			// Equal compares floats with ==, for which -0 equals 0.
+			require.Equal(t, floatBits(want), floatBits(got), "float bits")
+		})
+	}
+}
+
+// floatBits returns the bits of the float64 that p points to, directly or
+// in an interface, or 0 if it points to something else.
+func floatBits(p any) uint64 {
+	switch v := p.(type) {
+	case *float64:
+		return math.Float64bits(*v)
+	case *any:
+		if f, ok := (*v).(float64); ok {
+			return math.Float64bits(f)
+		}
+	}
+	return 0
+}
+
+// TestUnmarshal_MergeKeepsPointersMatchesStdlib checks that jsoncolor
+// decodes into an existing pointer where encoding/json does, rather than
+// into an equal copy, and replaces one where encoding/json does.
+func TestUnmarshal_MergeKeepsPointersMatchesStdlib(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		in   string
+		// mk returns a pointer to the destination, and the pointer in it
+		// that decoding may keep.
+		mk func() (dst any, orig unsafe.Pointer)
+		// ptr returns that pointer's current value.
+		ptr func(dst any) unsafe.Pointer
+	}{
+		{
+			"pointer", `{"B":2}`,
+			func() (any, unsafe.Pointer) { x := &v1cPair{1, 0}; return &x, unsafe.Pointer(x) },
+			func(dst any) unsafe.Pointer { return unsafe.Pointer(*dst.(**v1cPair)) },
+		},
+		{
+			"pointer-null", `null`,
+			func() (any, unsafe.Pointer) { x := &v1cPair{1, 0}; return &x, unsafe.Pointer(x) },
+			func(dst any) unsafe.Pointer { return unsafe.Pointer(*dst.(**v1cPair)) },
+		},
+		{
+			"struct-field", `{"P":{"B":2}}`,
+			func() (any, unsafe.Pointer) {
+				x := struct{ P *v1cPair }{&v1cPair{1, 0}}
+				return &x, unsafe.Pointer(x.P)
+			},
+			func(dst any) unsafe.Pointer { return unsafe.Pointer(dst.(*struct{ P *v1cPair }).P) },
+		},
+		{
+			"slice-element", `[{"B":2}]`,
+			func() (any, unsafe.Pointer) { x := []*v1cPair{{1, 0}}; return &x, unsafe.Pointer(x[0]) },
+			func(dst any) unsafe.Pointer { return unsafe.Pointer((*dst.(*[]*v1cPair))[0]) },
+		},
+		{
+			"map-value", `{"a":{"B":2}}`,
+			func() (any, unsafe.Pointer) {
+				x := map[string]*v1cPair{"a": {1, 0}}
+				return &x, unsafe.Pointer(x["a"])
+			},
+			func(dst any) unsafe.Pointer { return unsafe.Pointer((*dst.(*map[string]*v1cPair))["a"]) },
+		},
+		{
+			"any-pointer", `{"B":2}`,
+			func() (any, unsafe.Pointer) { p := &v1cPair{1, 0}; var x any = p; return &x, unsafe.Pointer(p) },
+			func(dst any) unsafe.Pointer { p, _ := (*dst.(*any)).(*v1cPair); return unsafe.Pointer(p) },
+		},
+		{
+			"any-pointer-number", `7`,
+			func() (any, unsafe.Pointer) { p := new(int); var x any = p; return &x, unsafe.Pointer(p) },
+			func(dst any) unsafe.Pointer { p, _ := (*dst.(*any)).(*int); return unsafe.Pointer(p) },
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			want, wantOrig := tc.mk()
+			got, gotOrig := tc.mk()
+			requireSameError(t, stdjson.Unmarshal([]byte(tc.in), want), jsoncolor.Unmarshal([]byte(tc.in), got))
+			require.Equal(t, want, got)
+			require.Equal(t, tc.ptr(want) == wantOrig, tc.ptr(got) == gotOrig, "pointer kept")
 		})
 	}
 }
@@ -282,19 +366,27 @@ type streamDecoder interface {
 	UseNumber()
 }
 
-// failingReader returns data one byte at a time, then err.
+// failingReader returns data one byte at a time, then err. If withLast,
+// it returns the last byte together with err, as io.Reader allows.
 type failingReader struct {
-	data []byte
-	err  error
+	data     []byte
+	err      error
+	withLast bool
 }
 
 func (r *failingReader) Read(p []byte) (int, error) {
 	if len(r.data) == 0 {
 		return 0, r.err
 	}
-	p[0] = r.data[0]
-	r.data = r.data[1:]
-	return 1, nil
+	if len(p) == 0 {
+		return 0, nil
+	}
+	n := copy(p, r.data[:1])
+	r.data = r.data[n:]
+	if r.withLast && len(r.data) == 0 {
+		return n, r.err
+	}
+	return n, nil
 }
 
 // TestDecoder_StreamMatchesStdlib decodes a stream of values with a
@@ -309,6 +401,8 @@ func TestDecoder_StreamMatchesStdlib(t *testing.T) {
 		opt     func(streamDecoder)
 		mk      func() any
 		readErr error // if set, the input is read one byte at a time, then this error
+		// withLast makes the reader return its last byte with readErr.
+		withLast bool
 	}{
 		{name: "adjacent-objects", in: `{}{}`},
 		{name: "adjacent-strings", in: `"a""b"`},
@@ -333,6 +427,11 @@ func TestDecoder_StreamMatchesStdlib(t *testing.T) {
 		{name: "use-number", in: `{"a":1.50}`, opt: streamDecoder.UseNumber},
 		{name: "read-error", in: `{"A":1`, mk: func() any { return new(pair) }, readErr: errors.New("boom")},
 		{name: "read-unexpected-eof", in: `{"A":1`, mk: func() any { return new(pair) }, readErr: io.ErrUnexpectedEOF},
+		{name: "read-eof-with-data", in: `{"A":1}`, mk: func() any { return new(pair) }, readErr: io.EOF, withLast: true},
+		{name: "read-eof-with-number", in: `[]12`, readErr: io.EOF, withLast: true},
+		{name: "read-error-with-data", in: `{"A":1}`, mk: func() any { return new(pair) }, readErr: errors.New("boom"), withLast: true},
+		{name: "read-error-with-second", in: `{"A":1}{"A":2}`, mk: func() any { return new(pair) }, readErr: errors.New("boom"), withLast: true},
+		{name: "read-unexpected-eof-with-data", in: `{"A":1`, mk: func() any { return new(pair) }, readErr: io.ErrUnexpectedEOF, withLast: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			mk := tc.mk
@@ -341,7 +440,7 @@ func TestDecoder_StreamMatchesStdlib(t *testing.T) {
 			}
 			reader := func() io.Reader {
 				if tc.readErr != nil {
-					return &failingReader{data: []byte(tc.in), err: tc.readErr}
+					return &failingReader{data: []byte(tc.in), err: tc.readErr, withLast: tc.withLast}
 				}
 				return strings.NewReader(tc.in)
 			}
@@ -354,6 +453,13 @@ func TestDecoder_StreamMatchesStdlib(t *testing.T) {
 				want, got := mk(), mk()
 				wantErr, gotErr := wantDec.Decode(want), gotDec.Decode(got)
 				requireSameError(t, wantErr, gotErr)
+				// The type and message don't tell a sentinel error from a
+				// copy, so check that each is the reader's own.
+				for _, sentinel := range []error{io.EOF, io.ErrUnexpectedEOF, tc.readErr} {
+					if sentinel != nil {
+						require.Equal(t, errors.Is(wantErr, sentinel), errors.Is(gotErr, sentinel), "errors.Is(err, %v), value %d", sentinel, i)
+					}
+				}
 				require.Equal(t, want, got, "value %d", i)
 				require.Equal(t, wantDec.InputOffset(), gotDec.InputOffset(), "InputOffset after value %d", i)
 				if wantErr == io.EOF {
