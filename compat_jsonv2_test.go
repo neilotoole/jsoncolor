@@ -56,6 +56,9 @@ type (
 	v1cTimeString struct {
 		T time.Time `json:",string"`
 	}
+
+	// v1cTimePtr is a defined pointer to a time.Time, which has no methods.
+	v1cTimePtr *time.Time
 )
 
 func (b v1cMethodByte) MarshalJSON() ([]byte, error) { return fmt.Appendf(nil, `"m%d"`, b), nil }
@@ -277,6 +280,7 @@ type V1cInt int
 func TestMarshal_LegacyOptionsMatchStdlib(t *testing.T) {
 	empty := stdjson.Number("")
 	outOfRange := time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)
+	inRange := time.Date(2020, 1, 2, 3, 4, 5, 0, time.UTC)
 	for _, tc := range []struct {
 		name string
 		v    any
@@ -314,6 +318,9 @@ func TestMarshal_LegacyOptionsMatchStdlib(t *testing.T) {
 		{"time-out-of-range-map-key", map[time.Time]int{outOfRange: 1}},
 		{"time-out-of-range-pointer-map-key", map[*time.Time]int{&outOfRange: 1}},
 		{"time-nil-pointer-map-key", map[*time.Time]int{nil: 1}},
+		{"time-defined-pointer-map-key", map[v1cTimePtr]int{v1cTimePtr(&inRange): 1}},
+		{"time-defined-pointer-nil-map-key", map[v1cTimePtr]int{nil: 1}},
+		{"time-defined-pointer-out-of-range-map-key", map[v1cTimePtr]int{v1cTimePtr(&outOfRange): 1}},
 		{"time-out-of-range-any-map-key", map[any]int{outOfRange: 1}},
 		{"time-out-of-range-embedded", struct{ time.Time }{outOfRange}},
 		{"time-out-of-range-embedded-map-key", map[struct{ time.Time }]int{{outOfRange}: 1}},

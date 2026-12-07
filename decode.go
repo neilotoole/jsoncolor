@@ -448,7 +448,14 @@ func (d decoder) decodeDuration(b []byte, p unsafe.Pointer) ([]byte, error) {
 
 	v, r, err := parseInt(b, durationType)
 	if err != nil {
-		return r, err
+		// parseInt reports a malformed number ("123e") as a type error, and
+		// leaves a number that overflows unconsumed. As inputError does,
+		// report a syntax error first, and return the input after the value.
+		_, rest, perr := parseValue(b)
+		if perr != nil {
+			return rest, perr
+		}
+		return skipSpaces(rest), err
 	}
 
 	*(*time.Duration)(p) = time.Duration(v)

@@ -55,6 +55,27 @@ func TestMarshal_TimeOutOfRange(t *testing.T) {
 	}
 }
 
+// timePtr is a defined pointer to a time.Time, which has no methods.
+type timePtr *time.Time
+
+// TestMarshal_TimeDefinedPointerKey checks that a map key of a defined
+// pointer type to time.Time, which has no methods, isn't named "" when
+// nil, as a *time.Time key is: it fails as in encoding/json.
+func TestMarshal_TimeDefinedPointerKey(t *testing.T) {
+	_, err := jsoncolor.Marshal(map[timePtr]int{nil: 1})
+	var uve *jsoncolor.UnsupportedValueError
+	require.ErrorAs(t, err, &uve)
+
+	tt := time.Date(2000, 1, 2, 3, 4, 5, 0, time.UTC)
+	b, err := jsoncolor.Marshal(map[timePtr]int{&tt: 1})
+	require.NoError(t, err)
+	require.Equal(t, `{"2000-01-02T03:04:05Z":1}`, string(b))
+
+	b, err = jsoncolor.Marshal(map[*time.Time]int{nil: 1})
+	require.NoError(t, err)
+	require.Equal(t, `{"":1}`, string(b))
+}
+
 // TestMarshal_TimeColored checks that a time.Time is still colored with
 // Colors.Time.
 func TestMarshal_TimeColored(t *testing.T) {
@@ -143,6 +164,28 @@ func TestUnmarshal_Duration(t *testing.T) {
 		var got time.Duration
 		require.NoError(t, jsoncolor.Unmarshal([]byte(in), &got), in)
 		require.Equal(t, want, got, in)
+	}
+
+	// A malformed number is a syntax error, not a type error.
+	for _, in := range []string{`123e`, `123.`, `1.e5`, `-`, `-1e`} {
+		got := time.Duration(5)
+		err := jsoncolor.Unmarshal([]byte(in), &got)
+		var se *jsoncolor.SyntaxError
+		require.ErrorAs(t, err, &se, in)
+		require.Equal(t, time.Duration(5), got, in)
+	}
+
+	// Parse returns the input after a value that fails, so a caller can
+	// go on from there.
+	for _, in := range []string{
+		`9223372036854775808 42`, `-9223372036854775809 42`, `1.5 42`, `1e3 42`, `"1s" 42`, `true 42`,
+	} {
+		var got time.Duration
+		rest, err := jsoncolor.Parse([]byte(in), &got, 0)
+		var te *jsoncolor.UnmarshalTypeError
+		require.ErrorAs(t, err, &te, in)
+		require.Equal(t, reflect.TypeFor[time.Duration](), te.Type, in)
+		require.Equal(t, "42", string(rest), in)
 	}
 
 	// The string option quotes the number, as for an int64.

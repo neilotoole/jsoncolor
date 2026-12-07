@@ -155,7 +155,9 @@ func constructKeyNameFunc(t reflect.Type) func(reflect.Value) (string, error) {
 	var name func(reflect.Value) (string, error)
 	switch {
 	case methods.Kind() == reflect.Interface || methods.Kind() == reflect.Pointer || methods.Kind() == reflect.String:
-	case methods == timeType:
+	case t == timeType || t == timePtrType:
+		// Not a defined pointer type, which has no methods: a nil one
+		// isn't named "", and a non-nil one is named by keyName, below.
 		name = timeKeyName
 	case t.Implements(textAppenderType):
 		name = callAppendText
