@@ -875,6 +875,15 @@ func (d decoder) decodeStruct(b []byte, p unsafe.Pointer, st *structType) ([]byt
 	if len(b) < 2 || b[0] != '{' {
 		return inputError(b, st.typ)
 	}
+	if st.format != nil {
+		// As in encoding/json, only an object fails, and the decoding
+		// stops there; the object is skipped.
+		_, r, err := parseValue(b)
+		if err != nil {
+			return r, err
+		}
+		return r, st.format.unmarshalError()
+	}
 
 	var err error
 	var k []byte
@@ -1182,7 +1191,7 @@ func (d decoder) decodeTextUnmarshaler(b []byte, p unsafe.Pointer, t reflect.Typ
 		tu, _ := u.Interface().(encoding.TextUnmarshaler)
 		return b, tu.UnmarshalText(s)
 	case '{':
-		value = "object"
+		value = valueObject
 	case '[':
 		value = "array"
 	case 't':

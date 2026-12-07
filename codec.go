@@ -570,13 +570,14 @@ func constructStructType(t reflect.Type, seen structTypeCache, canAddr bool) *st
 
 		seen[key] = st
 		var bfs []int
-		st.fields, bfs, st.fallback = appendStructFields(st.fields, t, seen, canAddr)
+		st.fields, bfs, st.fallback, st.format = appendStructFields(st.fields, t, seen, canAddr)
 
 		for i := range st.fields {
 			if st.fields[i].flags&fieldZeroOnCopy != 0 {
 				st.encodeCopy = true
 			}
 		}
+		st.encodeCheck = st.encodeCopy || st.format != nil
 
 		for i := range st.fields {
 			f := &st.fields[i]
@@ -605,15 +606,22 @@ func constructStructType(t reflect.Type, seen structTypeCache, canAddr bool) *st
 
 func constructStructEncodeFunc(st *structType) encodeFunc {
 	return func(e encoder, b []byte, p unsafe.Pointer) ([]byte, error) {
-		// encodeCopy is read here, not when the closure is built: a struct
-		// type that refers to itself gets its encoder before its fields,
-		// and so encodeCopy, are known. A struct already inside a writable
-		// copy (a copied root or struct, or a map value) is not copied again.
-		if st.encodeCopy && e.flags&writableCopy == 0 {
-			c := reflect.New(st.typ)
-			c.Elem().Set(reflect.NewAt(st.typ, p).Elem())
-			p = c.UnsafePointer()
-			e.flags |= writableCopy
+		// The struct's fields are read here, not when the closure is built:
+		// a struct type that refers to itself gets its encoder before its
+		// fields, and so encodeCopy and format, are known. One check
+		// covers both, for the common struct that has neither.
+		if st.encodeCheck {
+			if st.format != nil {
+				return b, st.format.marshalError()
+			}
+			// A struct already inside a writable copy (a copied root or
+			// struct, or a map value) is not copied again.
+			if st.encodeCopy && e.flags&writableCopy == 0 {
+				c := reflect.New(st.typ)
+				c.Elem().Set(reflect.NewAt(st.typ, p).Elem())
+				p = c.UnsafePointer()
+				e.flags |= writableCopy
+			}
 		}
 		return e.encodeStruct(b, p, st)
 	}
@@ -720,11 +728,12 @@ func pointerIsNil(p unsafe.Pointer) bool { return *(*unsafe.Pointer)(p) == nil }
 // the structs it embeds, that encoding/json encodes and decodes, in the
 // order it writes them. It also returns the indexes in fields of those it
 // appended, in breadth-first order, the order in which encoding/json
-// chooses among fields whose names match a member's in another case, and
-// t's catch-all field, if it has one.
-func appendStructFields(fields []structField, t reflect.Type, seen structTypeCache, canAddr bool) (_ []structField, bfs []int, fallback *structFallback) {
+// chooses among fields whose names match a member's in another case, t's
+// catch-all field, if it has one, and its first field with a format
+// option, if any.
+func appendStructFields(fields []structField, t reflect.Type, seen structTypeCache, canAddr bool) (_ []structField, bfs []int, fallback *structFallback, format *unsupportedFormat) {
 	base := len(fields)
-	cands, fallbacks := structFieldCandidates(t, canAddr)
+	cands, fallbacks, format := structFieldCandidates(t, canAddr)
 	// As in json/v2, the least deep catch-all field is used, unless
 	// another is as shallow, when none is.
 	if n := len(fallbacks); n == 1 || n > 1 && len(fallbacks[0].index) != len(fallbacks[1].index) {
@@ -751,7 +760,7 @@ func appendStructFields(fields []structField, t reflect.Type, seen structTypeCac
 		fields[i].keyIndent = fields[i].json + ": "
 		fields[i].keyIndentHTML = fields[i].html + ": "
 	}
-	return fields, bfs, fallback
+	return fields, bfs, fallback, format
 }
 
 // fieldCandidate is a field of a struct type, or of a struct it embeds,
@@ -784,8 +793,10 @@ type fieldCandidate struct {
 // embeds only the first time it is reached.
 //
 // It also returns, in the same order, the candidate catch-all fields: maps
-// with string keys and RawMessages with the embed option and no name.
-func structFieldCandidates(root reflect.Type, canAddr bool) (cands, fallbacks []fieldCandidate) {
+// with string keys and RawMessages with the embed option and no name. And
+// it returns the first candidate with a format option, if any, as
+// encoding/json finds it: among all the candidates, before dominance.
+func structFieldCandidates(root reflect.Type, canAddr bool) (cands, fallbacks []fieldCandidate, format *unsupportedFormat) {
 	type queueEntry struct {
 		typ           reflect.Type
 		path          []embedStep
@@ -866,6 +877,9 @@ func structFieldCandidates(root reflect.Type, canAddr bool) (cands, fallbacks []
 				}
 			}
 
+			if tag.format && format == nil {
+				format = &unsupportedFormat{typ: t, field: f.Name}
+			}
 			cands = append(cands, fieldCandidate{
 				field:      f,
 				path:       qe.path,
@@ -881,7 +895,7 @@ func structFieldCandidates(root reflect.Type, canAddr bool) (cands, fallbacks []
 			})
 		}
 	}
-	return cands, fallbacks
+	return cands, fallbacks, format
 }
 
 // dominantFieldCandidates returns, of each set of candidates with the same
@@ -1765,6 +1779,13 @@ type structType struct {
 	// fallback is the struct's catch-all field, if it has one (#103).
 	fallback *structFallback
 
+	// format names the struct's first field with a format option, if it
+	// has one, which makes encoding and decoding it fail (#104).
+	format *unsupportedFormat
+
+	// encodeCheck reports that encodeCopy is set or format is not nil.
+	encodeCheck bool
+
 	// pending is set instead of the fields above when the entry stands for
 	// a named slice, array, map or pointer type whose codec is being built;
 	// see constructCodec.
@@ -1870,6 +1891,10 @@ const (
 	fieldViaPointer
 )
 
+// valueObject is an UnmarshalTypeError's Value for a JSON object, as
+// encoding/json names it.
+const valueObject = "object"
+
 func unmarshalTypeError(b []byte, t reflect.Type) error {
 	return &UnmarshalTypeError{Value: strconv.Quote(prefix(b)), Type: t}
 }
@@ -1889,6 +1914,34 @@ func syntaxError(b []byte, msg string, args ...interface{}) error {
 	// Hack to set the unexported `msg` field.
 	*(*string)(p) = s
 	return e
+}
+
+// unsupportedFormat names a field with json/v2's format option: field, of
+// the struct type typ. Go 1.27's encoding/json supports the option only
+// through json/v2's API, and through the old API fails to encode or decode
+// a struct that has such a field, or inlines one, with the errors below.
+// (With GOEXPERIMENT=nojsonv2 it ignores the option; jsoncolor follows the
+// default, #98.)
+type unsupportedFormat struct {
+	typ   reflect.Type
+	field string
+}
+
+func (u *unsupportedFormat) msg() string {
+	return "Go struct field " + u.field + " has unsupported `format` tag option"
+}
+
+// marshalError returns the error for encoding the struct.
+func (u *unsupportedFormat) marshalError() error {
+	return &UnsupportedValueError{Str: u.msg()}
+}
+
+// unmarshalError returns the error for decoding a JSON object into the
+// struct: an *UnmarshalTypeError giving the reason (see jsonv2.go and
+// nojsonv2.go). It is a new error each time, since decodeStruct adds to it
+// the name of the member being decoded.
+func (u *unsupportedFormat) unmarshalError() error {
+	return unmarshalTypeErrorWithReason(&UnmarshalTypeError{Value: valueObject, Type: u.typ}, u.msg())
 }
 
 func inputError(b []byte, t reflect.Type) ([]byte, error) {
