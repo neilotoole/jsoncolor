@@ -129,13 +129,14 @@ func (e encoder) appendFallbackMembers(b []byte, p unsafe.Pointer, fb *structFal
 		sort.Slice(keys, func(i, j int) bool { return keys[i].String() < keys[j].String() })
 	}
 
-	// Each value is copied to fresh memory, writable, as a map value read
-	// through MapIndex is.
+	// Each value is copied into v, writable heap memory, as a map value
+	// read through MapIndex is. As in encoding/json, v is reused for every
+	// member.
 	ev := e
 	ev.flags |= writableCopy
+	v := reflect.New(fb.elemType)
 	for _, k := range keys {
 		b = e.appendFallbackMemberKey(b, n, ind, k.String())
-		v := reflect.New(fb.elemType)
 		v.Elem().Set(m.MapIndex(k))
 		var err error
 		if b, err = fb.encodeElem(ev, b, v.UnsafePointer()); err != nil {

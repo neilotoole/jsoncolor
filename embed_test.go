@@ -70,3 +70,25 @@ func TestUnmarshal_EmbedFallbackRawLinear(t *testing.T) {
 	require.Equal(t, string(in), string(v.R))
 	require.Less(t, after.TotalAlloc-before.TotalAlloc, uint64(20*len(in)))
 }
+
+// TestMarshal_EmbedFallbackMapAllocs checks that encoding a map catch-all
+// field allocates no more per member than encoding the map on its own.
+func TestMarshal_EmbedFallbackMapAllocs(t *testing.T) {
+	type E struct{ N int }
+	type R struct {
+		M map[string]E `json:",embed"`
+	}
+	const n = 1000
+	r := R{M: make(map[string]E, n)}
+	for i := range n {
+		r.M["k"+strconv.Itoa(i)] = E{N: i}
+	}
+	allocs := func(v any) float64 {
+		return testing.AllocsPerRun(10, func() {
+			if _, err := jsoncolor.Marshal(v); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+	require.LessOrEqual(t, allocs(r), allocs(r.M)+5)
+}
