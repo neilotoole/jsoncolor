@@ -351,10 +351,15 @@ func constructSliceCodec(t reflect.Type, seen structTypeCache) codec {
 			c.encode = encoder.encodeBytes
 		}
 
-		if c.decode != nil {
+		switch {
+		case c.decode != nil:
 			c.decode = constructSliceDecodeFunc(s, t, c.decode)
-		} else {
+		case t == bytesType:
 			c.decode = decoder.decodeBytes
+		default:
+			c.decode = func(d decoder, b []byte, p unsafe.Pointer) ([]byte, error) {
+				return d.decodeBytesOf(b, p, t)
+			}
 		}
 
 		return c

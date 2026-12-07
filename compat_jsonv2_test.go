@@ -118,6 +118,12 @@ func TestUnmarshal_LegacyOptionsMatchStdlib(t *testing.T) {
 		{"bytes/named-base64", `"AQI="`, func() any { var x []v1cByte; return &x }},
 		{"bytes/named-array", `[1,2]`, func() any { var x []v1cByte; return &x }},
 		{"bytes/byte-array", `[1,2]`, func() any { var x [2]byte; return &x }},
+		// Bad base64 is an *UnmarshalTypeError wrapping the
+		// base64.CorruptInputError (#90).
+		{"bytes/bad-base64", `"0"`, func() any { var x []byte; return &x }},
+		{"bytes/bad-base64-padding", `"AQ="`, func() any { var x []byte; return &x }},
+		{"bytes/bad-base64-keeps-value", `"AQ==x"`, func() any { x := []byte{9}; return &x }},
+		{"bytes/bad-base64-named", `"0"`, func() any { var x []v1cByte; return &x }},
 		// ParseTimeWithLooseRFC3339 and FormatDurationAsNano.
 		{"time/rfc3339", `"2020-01-02T03:04:05Z"`, func() any { var x time.Time; return &x }},
 		{"time/fraction", `"2020-01-02T03:04:05.000Z"`, func() any { var x time.Time; return &x }},
@@ -179,6 +185,12 @@ func TestUnmarshal_LegacyOptionsMatchStdlib(t *testing.T) {
 		{"struct/embedded-non-struct-pointer", `{"V1cInt":3}`, func() any { var x struct{ *V1cInt }; return &x }},
 		{"interface/non-empty-null", `null`, func() any { var x io.Reader = strings.NewReader(""); return &x }},
 		{"target/non-pointer", `1`, func() any { return 0 }},
+		// The target is checked before the input's syntax (#90).
+		{"target/nil-malformed", "\xad", func() any { return nil }},
+		{"target/nil-empty", ``, func() any { return nil }},
+		{"target/non-pointer-malformed", `{`, func() any { return 0 }},
+		{"target/nil-pointer-malformed", `[1,]`, func() any { return (*int)(nil) }},
+		{"target/non-pointer-trailing", `1 x`, func() any { return map[string]int{} }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			want, got := tc.mk(), tc.mk()

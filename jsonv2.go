@@ -20,6 +20,12 @@ var (
 // unmarshalTypeErrorWithReason returns e with its Err set to reason, which
 // its message then ends with.
 func unmarshalTypeErrorWithReason(e *UnmarshalTypeError, reason string) error {
-	e.Err = errors.New(reason)
+	return unmarshalTypeErrorWithErr(e, errors.New(reason))
+}
+
+// unmarshalTypeErrorWithErr returns e with its Err set to err, which its
+// message then ends with, and which it unwraps to.
+func unmarshalTypeErrorWithErr(e *UnmarshalTypeError, err error) error {
+	e.Err = err
 	return e
 }

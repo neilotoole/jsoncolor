@@ -250,6 +250,9 @@ func Unmarshal(b []byte, x interface{}) error {
 	if len(r) == 0 {
 		return err
 	}
+	if _, ok := err.(*InvalidUnmarshalError); ok { //nolint:errorlint // returned by Parse itself, never wrapped
+		return err
+	}
 	var e *SyntaxError
 	if errors.As(err, &e) {
 		return err
@@ -281,12 +284,11 @@ func Parse(b []byte, x interface{}, flags ParseFlags) ([]byte, error) {
 	p := (*iface)(unsafe.Pointer(&x)).ptr
 
 	if t == nil || p == nil || t.Kind() != reflect.Pointer {
-		_, r, err := parseValue(skipSpaces(b))
-		r = skipSpaces(r)
-		if err != nil {
-			return r, err
-		}
-		return r, &InvalidUnmarshalError{Type: t}
+		// As in encoding/json (Go 1.27), the target is checked before the
+		// input's syntax. The input after the value, if it's valid, is
+		// still returned.
+		_, r, _ := parseValue(skipSpaces(b))
+		return skipSpaces(r), &InvalidUnmarshalError{Type: t}
 	}
 	t = t.Elem()
 
