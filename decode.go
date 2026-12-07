@@ -403,13 +403,21 @@ func (d decoder) decodeFromStringToInt(b []byte, p unsafe.Pointer, t reflect.Typ
 }
 
 func (d decoder) decodeBytes(b []byte, p unsafe.Pointer) ([]byte, error) {
+	return d.decodeBytesOf(b, p, bytesType)
+}
+
+// decodeBytesOf decodes into a slice of type t, whose elements are bytes,
+// from base64 or a JSON array. Its errors name t. A string that isn't
+// valid base64 fails as in encoding/json (Go 1.27): an
+// *UnmarshalTypeError wrapping the base64.CorruptInputError.
+func (d decoder) decodeBytesOf(b []byte, p unsafe.Pointer, t reflect.Type) ([]byte, error) {
 	if hasNullPrefix(b) {
 		*(*[]byte)(p) = nil
 		return b[4:], nil
 	}
 
 	if len(b) < 2 {
-		return inputError(b, bytesType)
+		return inputError(b, t)
 	}
 
 	if b[0] != '"' {
@@ -417,21 +425,21 @@ func (d decoder) decodeBytes(b []byte, p unsafe.Pointer) ([]byte, error) {
 		if len(b) > 0 && b[0] == '[' {
 			return d.decodeSlice(b, p, 1, bytesType, decoder.decodeUint8)
 		}
-		return inputError(b, bytesType)
+		return inputError(b, t)
 	}
 
 	// The input string contains escaped sequences, we need to parse it before
 	// decoding it to match the encoding/json package behvaior.
 	src, r, _, err := parseStringUnquote(b, nil)
 	if err != nil {
-		return inputError(b, bytesType)
+		return inputError(b, t)
 	}
 
 	dst := make([]byte, base64.StdEncoding.DecodedLen(len(src)))
 
 	n, err := base64.StdEncoding.Decode(dst, src)
 	if err != nil {
-		return r, err
+		return r, unmarshalTypeErrorWithErr(&UnmarshalTypeError{Value: "string", Type: t}, err)
 	}
 
 	*(*[]byte)(p) = dst[:n]
@@ -577,7 +585,7 @@ func (d decoder) decodeSlice(b []byte, p unsafe.Pointer, size uintptr, t reflect
 		// type is byte; allow conversions from JSON strings even tho the
 		// underlying type implemented unmarshaler interfaces.
 		if t.Elem().Kind() == reflect.Uint8 {
-			return d.decodeBytes(b, p)
+			return d.decodeBytesOf(b, p, t)
 		}
 		return inputError(b, t)
 	}

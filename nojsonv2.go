@@ -29,3 +29,22 @@ type reasonError struct {
 func (e *reasonError) Error() string { return e.err.Error() + ": " + e.reason }
 
 func (e *reasonError) Unwrap() error { return e.err }
+
+// unmarshalTypeErrorWithErr returns e, with err added to its message.
+// Without the jsonv2 experiment, UnmarshalTypeError has no Err field to
+// hold it, so it is added by a wrapper, which unwraps to both e and err.
+func unmarshalTypeErrorWithErr(e *UnmarshalTypeError, err error) error {
+	return &causeError{err: e, cause: err}
+}
+
+// causeError is an *UnmarshalTypeError with the error that caused it added
+// to its message. The message is made when it is asked for, so that it
+// reflects changes to err.
+type causeError struct {
+	err   *UnmarshalTypeError
+	cause error
+}
+
+func (e *causeError) Error() string { return e.err.Error() + ": " + e.cause.Error() }
+
+func (e *causeError) Unwrap() []error { return []error{e.err, e.cause} }

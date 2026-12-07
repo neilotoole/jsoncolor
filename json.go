@@ -250,6 +250,13 @@ func Unmarshal(b []byte, x interface{}) error {
 	if len(r) == 0 {
 		return err
 	}
+	// As in encoding/json (Go 1.27), a target that isn't a non-nil pointer
+	// is reported before the input's syntax. An *InvalidUnmarshalError for
+	// a valid target came from decoding, such as from an UnmarshalJSON
+	// method, and a syntax error goes first, as for any other error.
+	if _, ok := err.(*InvalidUnmarshalError); ok && !validTarget(x) { //nolint:errorlint // only Parse's own, never wrapped, matters
+		return err
+	}
 	var e *SyntaxError
 	if errors.As(err, &e) {
 		return err
@@ -274,6 +281,12 @@ func Unmarshal(b []byte, x interface{}) error {
 	return err
 }
 
+// validTarget reports whether x, a decoding target, is a non-nil pointer.
+func validTarget(x interface{}) bool {
+	t := reflect.TypeOf(x)
+	return t != nil && t.Kind() == reflect.Pointer && (*iface)(unsafe.Pointer(&x)).ptr != nil
+}
+
 // Parse behaves like Unmarshal but the caller can pass a set of flags to
 // configure the parsing behavior.
 func Parse(b []byte, x interface{}, flags ParseFlags) ([]byte, error) {
@@ -281,12 +294,11 @@ func Parse(b []byte, x interface{}, flags ParseFlags) ([]byte, error) {
 	p := (*iface)(unsafe.Pointer(&x)).ptr
 
 	if t == nil || p == nil || t.Kind() != reflect.Pointer {
-		_, r, err := parseValue(skipSpaces(b))
-		r = skipSpaces(r)
-		if err != nil {
-			return r, err
-		}
-		return r, &InvalidUnmarshalError{Type: t}
+		// As in encoding/json (Go 1.27), the target is checked before the
+		// input's syntax. The input after the value, if it's valid, is
+		// still returned.
+		_, r, _ := parseValue(skipSpaces(b))
+		return skipSpaces(r), &InvalidUnmarshalError{Type: t}
 	}
 	t = t.Elem()
 
