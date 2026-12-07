@@ -42,6 +42,12 @@ type jsonTag struct {
 	// embed reports that the tag has json/v2's embed option; see
 	// dropEmbedOptions.
 	embed bool
+
+	// format reports that the tag has json/v2's format option, with a
+	// value. Go 1.27's encoding/json supports it only through json/v2's
+	// API, so a struct with such a field fails to encode and decode
+	// (#104).
+	format bool
 }
 
 // dropEmbedOptions applies json/v2's embed option, if the tag has it and
@@ -50,7 +56,7 @@ type jsonTag struct {
 // structFieldCandidates), and a field of another type is a regular field.
 func (t *jsonTag) dropEmbedOptions() {
 	if t.embed && !t.hasName {
-		t.omitEmpty, t.omitZero, t.stringify, t.caseStrict = false, false, false, false
+		t.omitEmpty, t.omitZero, t.stringify, t.caseStrict, t.format = false, false, false, false, false
 	}
 }
 
@@ -108,7 +114,7 @@ func parseJSONTag(tag string) (t jsonTag) {
 			t.embed = true
 		case "case", "format":
 			// These take a value, consumed here so that it is not taken
-			// for an option. A format value is not used (#104).
+			// for an option. Only whether a format has one matters.
 			if !strings.HasPrefix(tag, ":") {
 				break
 			}
@@ -119,7 +125,9 @@ func parseJSONTag(tag string) (t jsonTag) {
 				break
 			}
 			tag = tag[n:]
-			if !isFormat {
+			if isFormat {
+				t.format = true
+			} else {
 				switch val {
 				case "ignore":
 					caseIgnore = true

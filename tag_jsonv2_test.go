@@ -35,6 +35,9 @@ func TestMarshal_TagsMatchStdlib(t *testing.T) {
 		`json:"x,case:Strict"`, `json:",case:strict"`, `json:"x,case:'strict'"`,
 		`json:",omitempty,embed"`, `json:",string,embed"`, `json:",embed,omitempty"`, `json:",embed"`,
 		`json:"x,omitempty,embed"`, `json:",case:strict,embed"`, `json:",format:x,embed"`,
+		`json:"x,format:x"`, `json:"x,format:"`, `json:"x,format"`, `json:"x,format:''"`,
+		`json:"x,format:'a,b',omitempty"`, `json:"x,format:'a"`, `json:"x,format:1"`,
+		`json:"x,format:x,format:"`, `json:"x,Format:x"`, `json:"-,format:x"`, `json:"x,format:x,embed"`,
 	} {
 		t.Run(tag, func(t *testing.T) {
 			typ := reflect.StructOf([]reflect.StructField{
@@ -52,22 +55,24 @@ func TestMarshal_TagsMatchStdlib(t *testing.T) {
 }
 
 // requireTagsMatchStdlib checks that jsoncolor encodes v as encoding/json
-// does, unless encoding/json fails, and decodes that output, and the output
-// with its member names in upper and in lower case, into the same fields.
+// does, and decodes that output, and the output with its member names in
+// upper and in lower case, into the same fields. If encoding/json fails, as
+// it does for a format option (#104), jsoncolor must fail the same way, in
+// both directions.
 func requireTagsMatchStdlib(t *testing.T, v any) {
 	t.Helper()
-	want, err := stdjson.Marshal(v)
-	if err != nil {
-		// encoding/json rejects a format option, in either direction,
-		// which jsoncolor does not yet (#104).
-		require.ErrorContains(t, err, "unsupported `format` tag option")
+	typ := reflect.TypeOf(v)
+	want, wantErr := stdjson.Marshal(v)
+	got, gotErr := jsoncolor.Marshal(v)
+	requireSameError(t, wantErr, gotErr)
+	if wantErr != nil {
+		require.ErrorContains(t, wantErr, "unsupported `format` tag option")
+		wantV, gotV := reflect.New(typ), reflect.New(typ)
+		requireSameError(t, stdjson.Unmarshal([]byte(`{}`), wantV.Interface()), jsoncolor.Unmarshal([]byte(`{}`), gotV.Interface()))
 		return
 	}
-	got, err := jsoncolor.Marshal(v)
-	require.NoError(t, err)
 	require.Equal(t, string(want), string(got), "%T", v)
 
-	typ := reflect.TypeOf(v)
 	for _, in := range [][]byte{want, withNamesCase(t, want, strings.ToUpper), withNamesCase(t, want, strings.ToLower)} {
 		wantV, gotV := reflect.New(typ), reflect.New(typ)
 		wantErr := stdjson.Unmarshal(in, wantV.Interface())
@@ -108,6 +113,7 @@ func TestMarshal_RandomTagsMatchStdlib(t *testing.T) {
 		"x", "X", "Y", "a", "é", "💥", "\xff", " ", "-", "_", "1", ",", ",", ",",
 		"\\", "'", `"`, "`", ":", "omitempty", "omitzero", "string", "case", "ignore",
 		"format", "embed", "OmitEmpty", "strict", "case:strict", "case:ignore",
+		"format:x", "format:'a,b'", "format:''",
 	}
 	rng := rand.New(rand.NewPCG(5, 6))
 	for i := range 5000 {

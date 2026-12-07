@@ -4,6 +4,7 @@ package jsoncolor
 
 import (
 	jsonv2 "encoding/json/v2"
+	"errors"
 	"reflect"
 )
 
@@ -15,3 +16,10 @@ var (
 	jsonMarshalerToType     = reflect.TypeFor[jsonv2.MarshalerTo]()
 	jsonUnmarshalerFromType = reflect.TypeFor[jsonv2.UnmarshalerFrom]()
 )
+
+// unmarshalTypeErrorWithReason returns e with its Err set to reason, which
+// its message then ends with.
+func unmarshalTypeErrorWithReason(e *UnmarshalTypeError, reason string) error {
+	e.Err = errors.New(reason)
+	return e
+}

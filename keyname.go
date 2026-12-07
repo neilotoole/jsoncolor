@@ -262,6 +262,14 @@ func keyName(v reflect.Value, addr bool) (string, error) {
 	case reflect.Complex64, reflect.Complex128, reflect.Chan, reflect.Func, reflect.UnsafePointer:
 		return "", &UnsupportedTypeError{Type: t}
 	}
+	if t.Kind() == reflect.Struct {
+		// encoding/json writes a struct key with the struct's encoder,
+		// which first fails on a format option (#104), even when the type
+		// has MarshalJSON, which keys don't use.
+		if _, _, format := structFieldCandidates(t, false); format != nil {
+			return "", format.marshalError()
+		}
+	}
 	return "", errNonStringName // bool, struct, array
 }
 
