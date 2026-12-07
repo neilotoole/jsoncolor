@@ -371,6 +371,18 @@ func TestDecoder_ReturnsWithoutRefillingAcrossReads(t *testing.T) {
 		{[]string{strings.Repeat("7", 100) + "e", `-`, `1`, ` `}, mustParseFloat(strings.Repeat("7", 100) + "e-1")},
 		{[]string{strings.Repeat("7", 100) + "e-", `-`}, nil},
 		{[]string{`["a`, "\x01"}, nil},
+		// Errors that only the syntax around them shows.
+		{[]string{`{ `, `1`}, nil},
+		{[]string{`{"a":1,`, `2`}, nil},
+		{[]string{`[1`, ` 2`}, nil},
+		{[]string{`{"a"`, ` 1`}, nil},
+		{[]string{`["a"`, `:`}, nil},
+		{[]string{`[[`, `}`}, nil},
+		{[]string{`[t`, `a`}, nil},
+		{[]string{`{"a":`, `}`}, nil},
+		{[]string{`[`, `,`}, nil},
+		{[]string{`{"a":1}`, `}`}, map[string]any{"a": float64(1)}},
+		{[]string{`[0`, `1]`}, nil},
 		{[]string{`[1,`, `}`}, nil},
 		{[]string{`{"a":1`, `]`}, nil},
 	} {

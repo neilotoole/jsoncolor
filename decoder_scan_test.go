@@ -2,6 +2,7 @@ package jsoncolor
 
 import (
 	"math/bits"
+	"math/rand/v2"
 	"strings"
 	"testing"
 
@@ -28,14 +29,9 @@ func TestValueScan_ParsesBounded(t *testing.T) {
 				parses++
 			}
 		}
-		// One parse per fourfold growth, one more for the first byte that
-		// may complete the value or can't be valid, and for a number, one
-		// for each of its first 64 bytes.
-		limit := bits.Len(uint(len(b)))/2 + 2
-		if isNumberStart(b[0]) {
-			limit += maxEagerNumber
-		}
-		require.LessOrEqual(t, parses, limit, in[:10])
+		// One parse per 64-fold growth, and one more for the byte that
+		// completes the value or can't be valid.
+		require.LessOrEqual(t, parses, bits.Len(uint(len(b)))/6+2, in[:10])
 	}
 }
 
@@ -73,8 +69,7 @@ func TestValueScan_ValidJSON(t *testing.T) {
 		}
 		require.True(t, s.scan(b), in[:10])
 		require.False(t, s.bad, in[:10])
-		require.False(t, s.str, in[:10])
-		require.Zero(t, s.depth, in[:10])
+		require.Equal(t, uint8(stDone), s.state, in[:10])
 	}
 }
 
@@ -95,7 +90,7 @@ func TestValueScan_StringAlignment(t *testing.T) {
 	s.parsed = len(in)
 	require.True(t, s.scan([]byte(in)))
 	require.False(t, s.bad)
-	require.False(t, s.str)
+	require.Equal(t, uint8(stDone), s.state)
 
 	for k := range 40 {
 		for _, bad := range []string{"\x01", "\x1f", `\q`, `\u12x`} {
@@ -105,4 +100,120 @@ func TestValueScan_StringAlignment(t *testing.T) {
 			require.True(t, s.bad, "%q", in)
 		}
 	}
+}
+
+// TestValueScan_MatchesParser checks valueScan against the parser on every
+// prefix of random JSON, valid and corrupted, fed a byte at a time: the scan
+// must find the value complete, or invalid, or needing more input, exactly
+// when the parser does. readValue parses when the scan finds either of the
+// first two, so that it returns on an open stream as soon as it can.
+func TestValueScan_MatchesParser(t *testing.T) {
+	rng := rand.New(rand.NewPCG(3, 4))
+	for range 20000 {
+		in := []byte(randJSON(rng, 3))
+		if rng.IntN(2) == 0 {
+			in = corrupt(rng, in)
+		}
+		if len(in) == 0 || isSpace(in[0]) {
+			continue
+		}
+		var s valueScan
+		for k := 1; k <= len(in); k++ {
+			p := in[:k]
+			s.scan(p)
+			scanned := "more"
+			switch {
+			case s.bad:
+				scanned = "invalid"
+			case s.state == stDone:
+				scanned = "complete"
+			}
+
+			v, r, err := parseValue(p)
+			parsed := "complete"
+			switch {
+			case err != nil && len(r) == 0:
+				parsed = "more"
+			case err != nil:
+				parsed = "invalid"
+			case isNumberStart(v[0]) && len(r) == 0:
+				parsed = "more" // the number may go on
+			}
+			if scanned != parsed {
+				t.Fatalf("prefix %q of %q: scan says %s, parser says %s (err=%v, rest=%q)", p, in, scanned, parsed, err, r)
+			}
+		}
+	}
+}
+
+// randJSON returns a random JSON value, nested at most depth deep, with
+// random whitespace, escapes and number forms.
+func randJSON(rng *rand.Rand, depth int) string {
+	ws := func() string { return []string{"", "", " ", "\n\t", "\r "}[rng.IntN(5)] }
+	n := rng.IntN(8)
+	if depth == 0 {
+		n = 3 + rng.IntN(5)
+	}
+	switch n {
+	case 0, 1:
+		var sb strings.Builder
+		sb.WriteString("[" + ws())
+		for i := range rng.IntN(4) {
+			if i > 0 {
+				sb.WriteString(ws() + "," + ws())
+			}
+			sb.WriteString(randJSON(rng, depth-1))
+		}
+		sb.WriteString(ws() + "]")
+		return sb.String()
+	case 2:
+		var sb strings.Builder
+		sb.WriteString("{" + ws())
+		for i := range rng.IntN(4) {
+			if i > 0 {
+				sb.WriteString(ws() + "," + ws())
+			}
+			sb.WriteString(randString(rng) + ws() + ":" + ws() + randJSON(rng, depth-1))
+		}
+		sb.WriteString(ws() + "}")
+		return sb.String()
+	case 3, 4:
+		return randString(rng)
+	case 5:
+		return []string{"true", "false", "null"}[rng.IntN(3)]
+	default:
+		return []string{"0", "-0", "12", "-3.25", "0.5e10", "1E-7", "6.02e+23", "-0.0", "123456789012345678901234567890"}[rng.IntN(9)]
+	}
+}
+
+func randString(rng *rand.Rand) string {
+	parts := []string{"a", "bc", "é", " ", `\"`, `\\`, `\/`, `\n`, `\t`, `\b`, `\f`, `\r`, `\u0041`, `\u00e9`, `\ud83d\ude00`, "xyzxyzxyz"}
+	var sb strings.Builder
+	sb.WriteByte('"')
+	for range rng.IntN(6) {
+		sb.WriteString(parts[rng.IntN(len(parts))])
+	}
+	sb.WriteByte('"')
+	return sb.String()
+}
+
+// corrupt changes, inserts or deletes a few bytes of b at random.
+func corrupt(rng *rand.Rand, b []byte) []byte {
+	const set = "{}[]\":,.-+eE01aftnux\\ \x01\x7f\xff"
+	b = append([]byte(nil), b...)
+	for range 1 + rng.IntN(2) {
+		if len(b) == 0 {
+			break
+		}
+		i := rng.IntN(len(b))
+		switch rng.IntN(3) {
+		case 0:
+			b[i] = set[rng.IntN(len(set))]
+		case 1:
+			b = append(b[:i], append([]byte{set[rng.IntN(len(set))]}, b[i:]...)...)
+		default:
+			b = append(b[:i], b[i+1:]...)
+		}
+	}
+	return b
 }
