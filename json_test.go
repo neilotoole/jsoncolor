@@ -380,9 +380,11 @@ func TestCodec(t *testing.T) {
 				t.Logf("found:    %#v", x2)
 			}
 
+			// As in encoding/json, the whitespace after the value, the
+			// Encoder's newline, is still buffered.
 			if b, err := ioutil.ReadAll(dec.Buffered()); err != nil {
 				t.Error(err)
-			} else if len(b) != 0 {
+			} else if len(bytes.TrimSpace(b)) != 0 {
 				t.Errorf("leftover trailing bytes in the decoder: %q", b)
 			}
 		})

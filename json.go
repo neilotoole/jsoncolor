@@ -318,11 +318,13 @@ type Decoder struct {
 	err    error
 	flags  ParseFlags
 
-	// consumed is the input offset of remain: the bytes before it have
-	// been read and parsed, including the whitespace after the last value.
-	// valueEnd is the offset just past the last value read, which
-	// InputOffset reports.
-	consumed, valueEnd int64
+	// valueEnd is the input offset just past the last value read, which
+	// InputOffset reports. remain starts there, so that Buffered does too,
+	// as in encoding/json: the whitespace after a value is skipped only
+	// once the next value has been read. Unlike encoding/json, whitespace
+	// that fills the buffer is dropped before it's refilled, so that a long
+	// run of it doesn't grow the buffer; dropped counts it.
+	valueEnd, dropped int64
 }
 
 // NewDecoder is documented at https://golang.org/pkg/encoding/json/#NewDecoder
@@ -348,6 +350,14 @@ const (
 	minReadSize   = 4096
 )
 
+// errNeedMore makes readValue read more input before taking a number that
+// ends at the end of its buffer. It's never returned.
+var errNeedMore = errors.New("json: need more input")
+
+func isNumberStart(c byte) bool {
+	return c == '-' || '0' <= c && c <= '9'
+}
+
 // readValue reads one JSON value from the buffer and returns its raw bytes. It
 // is optimized for the "one JSON value per line" case.
 func (dec *Decoder) readValue() (v []byte, err error) {
@@ -355,12 +365,22 @@ func (dec *Decoder) readValue() (v []byte, err error) {
 	var r []byte
 
 	for {
-		if len(dec.remain) != 0 {
-			v, r, err = parseValue(dec.remain)
+		// remain starts with the whitespace before the value, which stays
+		// in it until the value has been read (see valueEnd).
+		var rest []byte
+		rest, n = skipSpacesN(dec.remain)
+		if len(rest) != 0 {
+			v, r, err = parseValue(rest)
+			// A number that ends at the end of the buffer may go on in the
+			// input not yet read, so it's taken only at the end of the
+			// input. Any other value is complete when its last byte is.
+			if err == nil && len(r) == 0 && dec.err == nil && isNumberStart(v[0]) {
+				err = errNeedMore
+			}
 			if err == nil {
-				dec.valueEnd = dec.consumed + int64(len(v))
-				dec.remain, n = skipSpacesN(r)
-				dec.consumed = dec.valueEnd + int64(n)
+				dec.valueEnd += dec.dropped + int64(n+len(v))
+				dec.dropped = 0
+				dec.remain = r
 				return v, nil
 			}
 			if len(r) != 0 {
@@ -372,12 +392,16 @@ func (dec *Decoder) readValue() (v []byte, err error) {
 		}
 
 		if err = dec.err; err != nil {
-			if len(dec.remain) != 0 && errors.Is(err, io.EOF) {
+			if len(rest) != 0 && errors.Is(err, io.EOF) {
 				err = io.ErrUnexpectedEOF
 			}
 			return v, err
 		}
 
+		if len(rest) == 0 {
+			dec.dropped += int64(len(dec.remain))
+			dec.remain = nil
+		}
 		if dec.buffer == nil {
 			dec.buffer = make([]byte, 0, minBufferSize)
 		} else {
@@ -400,8 +424,7 @@ func (dec *Decoder) readValue() (v []byte, err error) {
 		} else if errors.Is(err, io.ErrUnexpectedEOF) {
 			err = io.EOF
 		}
-		dec.remain, n = skipSpacesN(dec.buffer)
-		dec.consumed += int64(n)
+		dec.remain = dec.buffer
 		dec.err = err
 	}
 }
@@ -486,7 +509,8 @@ func (enc *Encoder) Encode(v interface{}) error {
 	b := buf.data
 
 	// As in encoding/json, a write error is returned, and returned again by
-	// every later call.
+	// every later call without encoding. An error from Append above isn't
+	// kept, so a later call can still succeed.
 	_, err = enc.writer.Write(b)
 	encoderBufferPool.Put(buf)
 	if err != nil {
