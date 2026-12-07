@@ -501,21 +501,46 @@ func (e encoder) encodeDuration(b []byte, p unsafe.Pointer) ([]byte, error) {
 }
 
 func (e encoder) encodeTime(b []byte, p unsafe.Pointer) ([]byte, error) {
-	if e.clrs == nil || len(e.clrs.Time) == 0 {
-		t := *(*time.Time)(p)
-		b = append(b, '"')
-		b = t.AppendFormat(b, time.RFC3339Nano)
-		b = append(b, '"')
-		return b, nil
+	colored := e.clrs != nil && len(e.clrs.Time) != 0
+	if colored {
+		b = append(b, e.clrs.Time...)
 	}
-
-	t := *(*time.Time)(p)
-	b = append(b, e.clrs.Time...)
 	b = append(b, '"')
-	b = t.AppendFormat(b, time.RFC3339Nano)
+	b, err := appendTime(b, *(*time.Time)(p))
+	if err != nil {
+		return b, err
+	}
 	b = append(b, '"')
-	b = append(b, ansiReset...)
+	if colored {
+		b = append(b, ansiReset...)
+	}
 	return b, nil
+}
+
+// appendTime appends t in RFC 3339 format, as time.Time's MarshalJSON
+// does, without the quotes. As MarshalJSON does, it fails for a time
+// whose year is outside 0-9999, or whose zone offset is 24 hours or more,
+// which RFC 3339 can't represent. The error is encoding/json's (Go 1.27):
+// a *MarshalerError for MarshalJSON on *time.Time, without the method's
+// "Time.MarshalJSON: " prefix.
+func appendTime(b []byte, t time.Time) ([]byte, error) {
+	n := len(b)
+	b = t.AppendFormat(b, time.RFC3339Nano)
+	s := b[n:]
+	switch {
+	case s[len("9999")] != '-': // the year is 4 digits
+		return b, timeMarshalerError(t, "year outside of range [0,9999]")
+	case s[len(s)-1] != 'Z':
+		// The offset is [+-]hh:mm, of 2-digit hours less than 24.
+		if c := s[len(s)-len("Z07:00")]; '0' <= c && c <= '9' || (s[len(s)-5]-'0')*10+s[len(s)-4]-'0' >= 24 {
+			return b, timeMarshalerError(t, "timezone hour outside of range [0,23]")
+		}
+	}
+	return b, nil
+}
+
+func timeMarshalerError(t time.Time, msg string) error {
+	return marshalerError(reflect.ValueOf(t), errors.New(msg), "MarshalJSON")
 }
 
 func (e encoder) encodeArray(b []byte, p unsafe.Pointer, n int, size uintptr, _ reflect.Type, encode encodeFunc) ([]byte, error) {

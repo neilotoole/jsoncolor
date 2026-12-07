@@ -438,68 +438,48 @@ func (d decoder) decodeBytes(b []byte, p unsafe.Pointer) ([]byte, error) {
 	return r, nil
 }
 
+// decodeDuration decodes a time.Duration as an int64, as encoding/json
+// does: a JSON string fails, as for any integer, and an error names
+// time.Duration.
 func (d decoder) decodeDuration(b []byte, p unsafe.Pointer) ([]byte, error) {
 	if hasNullPrefix(b) {
 		return b[4:], nil
 	}
 
-	// In order to interoperate with the stdlib, we must be able to interpret
-	// durations passed as integer values.  there's some discussion about being
-	// flexible on how durations are formatted, but for the time being, it's
-	// been punted to go2 at the earliest: https://github.com/golang/go/issues/4712
-	if len(b) > 0 && b[0] != '"' {
-		v, r, err := parseInt(b, durationType)
-		if err != nil {
-			return inputError(b, int32Type)
-		}
-
-		*(*time.Duration)(p) = time.Duration(v)
-		return r, nil
-	}
-
-	if len(b) < 2 || b[0] != '"' {
-		return inputError(b, durationType)
-	}
-
-	i := bytes.IndexByte(b[1:], '"') + 1
-	if i <= 0 {
-		return inputError(b, durationType)
-	}
-
-	s := b[1:i] // trim quotes
-
-	v, err := time.ParseDuration(*(*string)(unsafe.Pointer(&s)))
+	v, r, err := parseInt(b, durationType)
 	if err != nil {
-		return inputError(b, durationType)
+		return r, err
 	}
 
-	*(*time.Duration)(p) = v
-	return b[i+1:], nil
+	*(*time.Duration)(p) = time.Duration(v)
+	return r, nil
 }
 
+// decodeTime decodes a time.Time from a JSON string as encoding/json does
+// (Go 1.27): it unescapes the string and parses it with time.Time's
+// UnmarshalText, returning the time package's error as it is. The target
+// keeps its value if the time fails to parse.
 func (d decoder) decodeTime(b []byte, p unsafe.Pointer) ([]byte, error) {
 	if hasNullPrefix(b) {
 		return b[4:], nil
 	}
 
-	if len(b) < 2 || b[0] != '"' {
+	if len(b) == 0 || b[0] != '"' {
 		return inputError(b, timeType)
 	}
 
-	i := bytes.IndexByte(b[1:], '"') + 1
-	if i <= 0 {
-		return inputError(b, timeType)
-	}
-
-	s := b[1:i] // trim quotes
-
-	v, err := time.Parse(time.RFC3339Nano, *(*string)(unsafe.Pointer(&s)))
+	s, r, _, err := parseStringUnquote(b, nil)
 	if err != nil {
-		return inputError(b, timeType)
+		return r, err
 	}
 
-	*(*time.Time)(p) = v
-	return b[i+1:], nil
+	var t time.Time
+	if err = t.UnmarshalText(s); err != nil {
+		return r, err
+	}
+
+	*(*time.Time)(p) = t
+	return r, nil
 }
 
 func (d decoder) decodeArray(b []byte, p unsafe.Pointer, n int, size uintptr, t reflect.Type, decode decodeFunc) ([]byte, error) {
