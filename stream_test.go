@@ -196,3 +196,81 @@ func TestDecoder_LongWhitespaceBoundedMemory(t *testing.T) {
 	require.Equal(t, int64(1+run+1), dec.InputOffset())
 	require.Less(t, after.TotalAlloc-before.TotalAlloc, uint64(run/8), "bytes allocated decoding past the whitespace")
 }
+
+// noRefillReader models an open stream whose next bytes have not arrived.
+// Fail instead of blocking if Decode asks for them unnecessarily.
+type noRefillReader struct {
+	input string
+	reads int
+}
+
+var errUnexpectedRefill = errors.New("unexpected read from an open stream")
+
+func (r *noRefillReader) Read(p []byte) (int, error) {
+	r.reads++
+	if r.reads > 1 {
+		return 0, errUnexpectedRefill
+	}
+	return copy(p, r.input), nil
+}
+
+func TestDecoder_ReturnsWithoutRefilling(t *testing.T) {
+	for _, tc := range []struct {
+		in     string
+		want   any
+		syntax bool
+	}{
+		{in: `{}`, want: map[string]any{}},
+		{in: `[1,2]`, want: []any{float64(1), float64(2)}},
+		{in: `"hello"`, want: "hello"},
+		{in: `true`, want: true},
+		{in: `false`, want: false},
+		{in: `null`},
+		{in: "12 ", want: float64(12)},
+		{in: `[1 x`, syntax: true},
+		{in: `{ 1`, syntax: true},
+		{in: `{"a":1,2`, syntax: true},
+	} {
+		t.Run(strconv.Quote(tc.in), func(t *testing.T) {
+			r := &noRefillReader{input: tc.in}
+			dec := jsoncolor.NewDecoder(r)
+			var v any
+			err := dec.Decode(&v)
+			if tc.syntax {
+				var syntaxErr *jsoncolor.SyntaxError
+				require.ErrorAs(t, err, &syntaxErr)
+			} else {
+				require.NoError(t, err)
+				require.Equal(t, tc.want, v)
+			}
+			require.Equal(t, 1, r.reads)
+		})
+	}
+}
+
+func TestDecoder_InvalidObjectKeyAtEOF(t *testing.T) {
+	for _, in := range []string{`{ 1`, `{"a":1,2`} {
+		for _, oneByte := range []bool{false, true} {
+			var r io.Reader = strings.NewReader(in)
+			if oneByte {
+				r = iotest.OneByteReader(r)
+			}
+			var v any
+			var syntaxErr *jsoncolor.SyntaxError
+			require.ErrorAs(t, jsoncolor.NewDecoder(r).Decode(&v), &syntaxErr, "%s, oneByte=%v", in, oneByte)
+		}
+	}
+}
+
+func TestDecoder_FragmentedValues(t *testing.T) {
+	for _, in := range []string{`{"a":[true,false,null,"\u1234"]}`, `"escaped\"text"`, `-1.25e+3 `} {
+		var readers []io.Reader
+		for i := range in {
+			readers = append(readers, strings.NewReader(in[i:i+1]))
+		}
+		var got, want any
+		require.NoError(t, jsoncolor.NewDecoder(strings.NewReader(in)).Decode(&want))
+		require.NoError(t, jsoncolor.NewDecoder(io.MultiReader(readers...)).Decode(&got))
+		require.Equal(t, want, got)
+	}
+}

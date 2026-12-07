@@ -369,6 +369,8 @@ The following changes bring the encoder's handling of marshaling methods in line
 
 #### Fixed
 
+- [#114](https://github.com/neilotoole/jsoncolor/issues/114): `Decoder.Decode` returns when a complete value or syntax error is available on an open stream, instead of waiting to fill its read buffer. An invalid one-byte object key is reported as a syntax error rather than unexpected EOF.
+
 - Encoding a map whose key type is a pointer with `MarshalText`, or a pointer-shaped type, no longer reads invalid memory and crashes the process.
 - Encoding a value whose type is an array of one pointer-shaped element (`[1]*T`, `[1]map[K]V`, or such an array of structs), or a value containing one, no longer crashes the process.
 - A type that refers to itself other than through a struct, such as `type Tree map[string]Tree`, `type List []List` or `type P *P`, no longer overflows the stack when first encoded or decoded.
