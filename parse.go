@@ -242,30 +242,32 @@ func parseNull(b []byte) ([]byte, []byte, error) {
 	if hasNullPrefix(b) {
 		return b[:4], b[4:], nil
 	}
-	if len(b) < 4 {
-		return nil, b[len(b):], unexpectedEOF(b)
-	}
-	return nil, b, syntaxError(b, "expected 'null' but found invalid token")
+	return parseLiteralError(b, "null")
 }
 
 func parseTrue(b []byte) ([]byte, []byte, error) {
 	if hasTruePrefix(b) {
 		return b[:4], b[4:], nil
 	}
-	if len(b) < 4 {
-		return nil, b[len(b):], unexpectedEOF(b)
-	}
-	return nil, b, syntaxError(b, "expected 'true' but found invalid token")
+	return parseLiteralError(b, "true")
 }
 
 func parseFalse(b []byte) ([]byte, []byte, error) {
 	if hasFalsePrefix(b) {
 		return b[:5], b[5:], nil
 	}
-	if len(b) < 5 {
+	return parseLiteralError(b, "false")
+}
+
+// parseLiteralError returns parseNull's, parseTrue's or parseFalse's error
+// for b, which doesn't start with lit. Input that ends partway through lit
+// is cut short, and anything else is a syntax error, even when it's as
+// short as that: a Decoder must report it without waiting for more input.
+func parseLiteralError(b []byte, lit string) ([]byte, []byte, error) {
+	if len(b) < len(lit) && lit[:len(b)] == string(b) {
 		return nil, b[len(b):], unexpectedEOF(b)
 	}
-	return nil, b, syntaxError(b, "expected 'false' but found invalid token")
+	return nil, b, syntaxError(b, "expected '%s' but found invalid token", lit)
 }
 
 func parseNumber(b []byte) (v, r []byte, err error) {
@@ -349,7 +351,7 @@ func parseNumber(b []byte) (v, r []byte, err error) {
 		for i < len(b) {
 			if c := b[i]; c < '0' || c > '9' {
 				if i == exponentStart {
-					err = syntaxError(b, "expected digit but found '%c'", c)
+					r, err = b[i:], syntaxError(b, "expected digit but found '%c'", c)
 					return v, r, err
 				}
 				break
@@ -390,11 +392,11 @@ func parseStringFast(b []byte) ([]byte, []byte, bool, error) {
 		return nil, b[len(b):], false, unexpectedEOF(b)
 	}
 
+	// Without its closing quote, the string is cut short, but the loop below
+	// still reports a bad escape or control character in what there is, so
+	// that a Decoder needn't wait for more input to report it.
 	n := bytes.IndexByte(b[1:], '"') + 2
-	if n <= 1 {
-		return nil, b[len(b):], false, syntaxError(b, "missing '\"' at the end of a string value")
-	}
-	if bytes.IndexByte(b[1:n], '\\') < 0 && asciiValidPrint(b[1:n]) {
+	if n > 1 && bytes.IndexByte(b[1:n], '\\') < 0 && asciiValidPrint(b[1:n]) {
 		return b[:n], b[n:], false, nil
 	}
 
@@ -405,6 +407,10 @@ func parseStringFast(b []byte) ([]byte, []byte, bool, error) {
 				switch b[i] {
 				case '"', '\\', '/', 'n', 'r', 't', 'f', 'b':
 				case 'u':
+					if h := b[i+1:]; len(h) < 4 && isHexPrefix(h) {
+						// Cut short; the closing quote is missing too.
+						return nil, b[len(b):], false, syntaxError(b, "missing '\"' at the end of a string value")
+					}
 					_, n, err := parseUnicode(b[i+1:])
 					if err != nil {
 						return nil, b, false, err

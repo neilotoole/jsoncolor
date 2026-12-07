@@ -376,6 +376,7 @@ func (dec *Decoder) readValue() (v []byte, err error) {
 	var n int
 	var r []byte
 	var spaces int
+	var scan valueScan
 
 	for {
 		// remain starts with the whitespace before the value, which stays
@@ -384,7 +385,7 @@ func (dec *Decoder) readValue() (v []byte, err error) {
 		rest, n = skipSpacesN(dec.remain[spaces:])
 		n += spaces
 		spaces = n
-		if len(rest) != 0 {
+		if len(rest) != 0 && (dec.err != nil || scan.ready(rest)) {
 			v, r, err = parseValue(rest)
 			// A number that ends at the end of the buffer may go on in the
 			// input not yet read, so it's taken only at the end of the
@@ -419,9 +420,15 @@ func (dec *Decoder) readValue() (v []byte, err error) {
 			dec.remain = nil
 			spaces = 0
 		}
-		if dec.buffer == nil {
+		switch {
+		case dec.buffer == nil:
 			dec.buffer = make([]byte, 0, minBufferSize)
-		} else {
+		case cap(dec.remain) == cap(dec.buffer):
+			// remain already starts the buffer, as it does after the
+			// first refill for a value: there's nothing to move.
+			dec.buffer = dec.remain
+			dec.remain = nil
+		default:
 			dec.buffer = dec.buffer[:copy(dec.buffer[:cap(dec.buffer)], dec.remain)]
 			dec.remain = nil
 		}
@@ -444,6 +451,147 @@ func (dec *Decoder) readValue() (v []byte, err error) {
 		dec.remain = dec.buffer
 		dec.err = err
 	}
+}
+
+// isScalarStart reports whether c starts neither an object, an array nor a
+// string.
+func isScalarStart(c byte) bool {
+	return c != '{' && c != '[' && c != '"'
+}
+
+// valueScan follows a JSON value as a Decoder reads it, so that readValue
+// parses the value only when that can tell it something: when the value may
+// be complete, when its input has a byte that can't be valid there, or when
+// its input has grown fourfold since the last parse. Parsing it again after
+// every read instead would make reading a large value in small pieces
+// quadratic. With growth of four rather than two, the parses before the
+// last add up to at most 4/3 of the value's size rather than twice it, which
+// pays for the scan.
+//
+// The cost is that a syntax error that valueScan doesn't see, such as a
+// missing comma, is reported only once the input has grown fourfold or
+// ended, rather than as soon as it's read.
+type valueScan struct {
+	n      int  // bytes of the value scanned
+	parsed int  // bytes of the value when it was last parsed
+	depth  int  // objects and arrays open
+	str    bool // in a string
+	esc    bool // after a backslash in a string
+	bad    bool // seen a byte that can't be valid
+}
+
+// ready reports whether readValue should parse b, the value's input so far:
+// the same bytes as at the last call, and any that a read has added since.
+func (s *valueScan) ready(b []byte) bool {
+	// The growth check goes first: it's true on the first call, so a
+	// value already in the buffer, perhaps among many others, is parsed
+	// without being scanned. A number or a literal is parsed after every
+	// read: it's short, and its end isn't always plain from its bytes.
+	if len(b) >= 4*s.parsed || isScalarStart(b[0]) || s.scan(b) {
+		s.parsed = len(b)
+		return true
+	}
+	return false
+}
+
+// scan scans b, an object, an array or a string, from where the last call
+// stopped. It reports whether the value may now be complete, or has a byte
+// that can't be valid where it is. Only the first such byte is reported: if
+// parsing then asks for more input, as it might for some invalid input, the
+// growth check keeps the parses bounded.
+func (s *valueScan) scan(b []byte) bool {
+	found := false
+	i := s.n
+	for i < len(b) {
+		if s.str {
+			// Skip the bytes that matter only as part of the string; the
+			// byte after a backslash matters.
+			for !s.esc && i < len(b) && strPlain[b[i]] {
+				i++
+			}
+			if i == len(b) {
+				break
+			}
+			c := b[i]
+			i++
+			switch {
+			case s.esc:
+				s.esc = false
+				switch c {
+				case '"', '\\', '/', 'b', 'f', 'n', 'r', 't', 'u':
+				default:
+					found = s.invalid() || found
+				}
+			case c == '\\':
+				s.esc = true
+			case c == '"':
+				s.str = false
+				found = found || s.depth == 0
+			default: // a control character
+				found = s.invalid() || found
+			}
+			continue
+		}
+
+		for i < len(b) && scanClass[b[i]] == scanOther {
+			i++
+		}
+		if i == len(b) {
+			break
+		}
+		c := b[i]
+		i++
+		switch scanClass[c] {
+		case scanQuote:
+			s.str = true
+		case scanOpen:
+			s.depth++
+		case scanClose:
+			s.depth--
+			found = found || s.depth <= 0
+		case scanInvalid:
+			found = s.invalid() || found
+		}
+	}
+	s.n = len(b)
+	return found
+}
+
+// The classes of bytes outside strings for valueScan.scan. scanOther is
+// whitespace, a comma or a colon, or a byte of a number or a literal.
+const (
+	scanInvalid = iota
+	scanOther
+	scanQuote
+	scanOpen
+	scanClose
+)
+
+var scanClass = func() (t [256]uint8) {
+	for _, c := range []byte(" \t\n\r,:-+.0123456789eEaflnrstu") {
+		t[c] = scanOther
+	}
+	t['"'] = scanQuote
+	t['{'], t['['] = scanOpen, scanOpen
+	t['}'], t[']'] = scanClose, scanClose
+	return t
+}()
+
+// strPlain reports for each byte whether, in a string and not after a
+// backslash, it can't end the string, start an escape or be invalid.
+var strPlain = func() (t [256]bool) {
+	for c := 0x20; c < 256; c++ {
+		t[c] = c != '"' && c != '\\'
+	}
+	return t
+}()
+
+// invalid notes a byte that can't be valid, and reports whether it's the
+// first.
+func (s *valueScan) invalid() bool {
+	first := !s.bad
+	s.bad = true
+	return first
 }
 
 // DisallowUnknownFields is documented at https://golang.org/pkg/encoding/json/#Decoder.DisallowUnknownFields

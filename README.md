@@ -227,6 +227,15 @@ A few things are worth knowing:
   [`Buffered`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#Decoder.Buffered) starts
   part-way through it, not at `InputOffset`
   ([#109](https://github.com/neilotoole/jsoncolor/issues/109)).
+- A [`Decoder`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#Decoder) reading a value
+  that spans several reads parses it again only when it may be complete, when a byte that
+  can't be valid arrives, such as the `x` in `[1 x`, or when its input has grown fourfold,
+  so that decoding stays linear in the value's size. So a syntax error that no single
+  byte shows, such as the missing comma in `[1 2` when the `2` arrives in a later read
+  than the `[1`, is reported only once the value's input has grown fourfold or the stream
+  has ended. `encoding/json` scans every byte as it arrives and reports it at once, which
+  matters only on a stream that stops sending partway through an invalid value
+  ([#114](https://github.com/neilotoole/jsoncolor/issues/114)).
 - jsoncolor follows Go 1.27's default `encoding/json`, which is backed by json/v2. Built
   with `GOEXPERIMENT=nojsonv2`, where `encoding/json` reverts to its older implementation,
   jsoncolor keeps the default behavior rather than the older one: for example, it still
@@ -369,8 +378,7 @@ The following changes bring the encoder's handling of marshaling methods in line
 
 #### Fixed
 
-- [#114](https://github.com/neilotoole/jsoncolor/issues/114): `Decoder.Decode` returns when a complete value or syntax error is available on an open stream, instead of waiting to fill its read buffer. An invalid one-byte object key is reported as a syntax error rather than unexpected EOF.
-
+- [#114](https://github.com/neilotoole/jsoncolor/issues/114): [`Decoder.Decode`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#Decoder.Decode) returns as soon as the input it has read holds a complete value, or a byte that makes it invalid, instead of waiting for its 32 KiB read buffer to fill. On a stream that sends a value and then waits for a reply, such as a pipe or a network connection, `Decode` used to block until more input arrived or the stream ended. Reading a large value in small pieces stays linear in its size (see [Relationship to `encoding/json`](#relationship-to-encodingjson) for the syntax errors this reports later than `encoding/json`). Input that ends in a byte that can't be valid there, such as `{ 1`, `[tx`, `[1ex` or `"\q`, is a `*SyntaxError`, not `io.ErrUnexpectedEOF`, from `Decode` and `Unmarshal`, as in `encoding/json`.
 - Encoding a map whose key type is a pointer with `MarshalText`, or a pointer-shaped type, no longer reads invalid memory and crashes the process.
 - Encoding a value whose type is an array of one pointer-shaped element (`[1]*T`, `[1]map[K]V`, or such an array of structs), or a value containing one, no longer crashes the process.
 - A type that refers to itself other than through a struct, such as `type Tree map[string]Tree`, `type List []List` or `type P *P`, no longer overflows the stack when first encoded or decoded.
