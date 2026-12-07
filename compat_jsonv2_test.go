@@ -50,6 +50,15 @@ type (
 		PS *string        `json:",string"`
 		N  stdjson.Number `json:",string"`
 	}
+
+	// v1cTimeString has a time.Time field with the string option, which
+	// legacy semantics ignore for it.
+	v1cTimeString struct {
+		T time.Time `json:",string"`
+	}
+
+	// v1cTimePtr is a defined pointer to a time.Time, which has no methods.
+	v1cTimePtr *time.Time
 )
 
 func (b v1cMethodByte) MarshalJSON() ([]byte, error) { return fmt.Appendf(nil, `"m%d"`, b), nil }
@@ -119,6 +128,24 @@ func TestUnmarshal_LegacyOptionsMatchStdlib(t *testing.T) {
 		{"time/one-digit-hour", `"2020-01-02T3:04:05Z"`, func() any { var x time.Time; return &x }},
 		{"time/comma", `"2020-01-02T03:04:05,5Z"`, func() any { var x time.Time; return &x }},
 		{"duration/number", `1500`, func() any { var x time.Duration; return &x }},
+		{"duration/null", `null`, func() any { x := time.Duration(5); return &x }},
+		// time.Time is parsed with UnmarshalText from the unescaped string,
+		// and fails with *time.ParseError, keeping its value (#108).
+		{"time/bad", `"bad"`, func() any { var x time.Time; return &x }},
+		{"time/bad-keeps-value", `"bad"`, func() any { x := time.Unix(5, 0).UTC(); return &x }},
+		{"time/empty", `""`, func() any { var x time.Time; return &x }},
+		{"time/truncated", `"2020-01-02T03:04"`, func() any { var x time.Time; return &x }},
+		{"time/lower-case", `"2020-01-02t03:04:05z"`, func() any { var x time.Time; return &x }},
+		{"time/escaped", "\"\x5cu0032020-01-02T03:04:05\x5cu005a\"", func() any { var x time.Time; return &x }},
+		{"time/escaped-bad", "\"\x5cu0032020-01-02T03:04:05\"", func() any { var x time.Time; return &x }},
+		{"time/escaped-quote", `"2020-01-02T03:04:05Z\""`, func() any { var x time.Time; return &x }},
+		{"time/invalid-utf8", "\"\xff\"", func() any { var x time.Time; return &x }},
+		{"time/null-keeps-value", `null`, func() any { x := time.Unix(5, 0).UTC(); return &x }},
+		{"time/field-bad", `{"T":"bad"}`, func() any { var x struct{ T time.Time }; return &x }},
+		{"time/pointer-field-bad", `{"T":"bad"}`, func() any { var x struct{ T *time.Time }; return &x }},
+		{"time/string-option", `{"T":"2020-01-02T03:04:05Z"}`, func() any { var x v1cTimeString; return &x }},
+		{"time/string-option-quoted", `{"T":"\"2020-01-02T03:04:05Z\""}`, func() any { var x v1cTimeString; return &x }},
+		{"time/map-key-bad", `{"bad":1}`, func() any { x := map[time.Time]int{}; return &x }},
 		// AllowInvalidUTF8 and AllowDuplicateNames.
 		{"utf8/string", "\"a\xffb\"", func() any { var x string; return &x }},
 		{"utf8/any", "\"a\xffb\"", func() any { var x any; return &x }},
@@ -252,6 +279,8 @@ type V1cInt int
 // indentation, and requires the same output and error as encoding/json.
 func TestMarshal_LegacyOptionsMatchStdlib(t *testing.T) {
 	empty := stdjson.Number("")
+	outOfRange := time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)
+	inRange := time.Date(2020, 1, 2, 3, 4, 5, 0, time.UTC)
 	for _, tc := range []struct {
 		name string
 		v    any
@@ -274,6 +303,27 @@ func TestMarshal_LegacyOptionsMatchStdlib(t *testing.T) {
 		{"time-zone-negative", time.Date(2020, 1, 2, 3, 4, 5, 0, time.FixedZone("", -90))},
 		{"time-nil-pointer", struct{ T *time.Time }{}},
 		{"time-map-key", map[time.Time]int{time.Unix(0, 0).UTC(): 1}},
+		// A time.Time RFC 3339 can't represent fails, as with MarshalJSON
+		// (#108).
+		{"time-year-10000", time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)},
+		{"time-year-minus-1", time.Date(-1, 12, 31, 0, 0, 0, 0, time.UTC)},
+		{"time-year-9999", time.Date(9999, 12, 31, 23, 59, 59, 999999999, time.UTC)},
+		{"time-zone-25h", time.Date(2020, 1, 1, 0, 0, 0, 0, time.FixedZone("", 25*3600))},
+		{"time-zone-minus-24h", time.Date(2020, 1, 1, 0, 0, 0, 0, time.FixedZone("", -24*3600))},
+		{"time-zone-100h", time.Date(2020, 1, 1, 0, 0, 0, 0, time.FixedZone("", 100*3600))},
+		{"time-zone-23h59m", time.Date(2020, 1, 1, 0, 0, 0, 0, time.FixedZone("", 23*3600+59*60))},
+		{"time-out-of-range-pointer", &outOfRange},
+		{"time-out-of-range-field", struct{ T time.Time }{outOfRange}},
+		{"time-out-of-range-any", []any{outOfRange}},
+		{"time-out-of-range-map-key", map[time.Time]int{outOfRange: 1}},
+		{"time-out-of-range-pointer-map-key", map[*time.Time]int{&outOfRange: 1}},
+		{"time-nil-pointer-map-key", map[*time.Time]int{nil: 1}},
+		{"time-defined-pointer-map-key", map[v1cTimePtr]int{v1cTimePtr(&inRange): 1}},
+		{"time-defined-pointer-nil-map-key", map[v1cTimePtr]int{nil: 1}},
+		{"time-defined-pointer-out-of-range-map-key", map[v1cTimePtr]int{v1cTimePtr(&outOfRange): 1}},
+		{"time-out-of-range-any-map-key", map[any]int{outOfRange: 1}},
+		{"time-out-of-range-embedded", struct{ time.Time }{outOfRange}},
+		{"time-out-of-range-embedded-map-key", map[struct{ time.Time }]int{{outOfRange}: 1}},
 		{"time-string-option", struct {
 			T time.Time `json:",string"`
 		}{}},

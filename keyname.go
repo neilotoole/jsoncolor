@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -154,6 +155,10 @@ func constructKeyNameFunc(t reflect.Type) func(reflect.Value) (string, error) {
 	var name func(reflect.Value) (string, error)
 	switch {
 	case methods.Kind() == reflect.Interface || methods.Kind() == reflect.Pointer || methods.Kind() == reflect.String:
+	case t == timeType || t == timePtrType:
+		// Not a defined pointer type, which has no methods: a nil one
+		// isn't named "", and a non-nil one is named by keyName, below.
+		name = timeKeyName
 	case t.Implements(textAppenderType):
 		name = callAppendText
 	case t.Implements(textMarshalerType):
@@ -236,6 +241,9 @@ func keyName(v reflect.Value, addr bool) (string, error) {
 		return keyName(v.Elem(), true)
 	}
 
+	if t == timeType {
+		return timeKeyName(v)
+	}
 	if t.Kind() != reflect.String {
 		switch {
 		case t.Implements(textAppenderType):
@@ -271,6 +279,20 @@ func keyName(v reflect.Value, addr bool) (string, error) {
 		}
 	}
 	return "", errNonStringName // bool, struct, array
+}
+
+// timeKeyName names a time.Time key, or a non-nil pointer to one. Go
+// 1.27's encoding/json writes it as it does a time.Time value, rather than
+// with its AppendText method, so it fails with the value's error, naming
+// MarshalJSON (see appendTime). A type that embeds time.Time does use the
+// promoted AppendText.
+func timeKeyName(v reflect.Value) (string, error) {
+	if v.Kind() == reflect.Pointer {
+		v = v.Elem()
+	}
+	t, _ := v.Interface().(time.Time)
+	b, err := appendTime(nil, t)
+	return string(b), err
 }
 
 // callAppendText names a key through its AppendText method.
