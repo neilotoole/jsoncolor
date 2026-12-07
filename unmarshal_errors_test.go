@@ -31,6 +31,31 @@ func TestUnmarshal_InvalidTargetFirst(t *testing.T) {
 	}
 }
 
+// invalidTarget has an UnmarshalJSON that returns an *InvalidUnmarshalError.
+type invalidTarget struct{}
+
+func (*invalidTarget) UnmarshalJSON([]byte) error {
+	return &jsoncolor.InvalidUnmarshalError{Type: reflect.TypeFor[int]()}
+}
+
+// TestUnmarshal_InvalidUnmarshalErrorFromDecoding checks that an
+// *InvalidUnmarshalError from decoding into a valid target, which isn't
+// about the target itself, doesn't hide a syntax error after the value, as
+// in encoding/json (Go 1.27).
+func TestUnmarshal_InvalidUnmarshalErrorFromDecoding(t *testing.T) {
+	var it invalidTarget
+	var typedNil any = (*int)(nil)
+	for _, target := range []any{&it, &typedNil} {
+		msg := fmt.Sprintf("into %T", target)
+		var se *jsoncolor.SyntaxError
+		require.ErrorAs(t, jsoncolor.Unmarshal([]byte(`1 x`), target), &se, msg)
+	}
+
+	// Without the syntax error, the method's error is returned.
+	var ie *jsoncolor.InvalidUnmarshalError
+	require.ErrorAs(t, jsoncolor.Unmarshal([]byte(`1`), &it), &ie)
+}
+
 // jsonByte and textByte are byte types with UnmarshalJSON and
 // UnmarshalText. A slice of either still decodes from base64.
 type (
