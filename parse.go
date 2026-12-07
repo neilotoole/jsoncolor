@@ -30,7 +30,7 @@ func skipSpacesN(b []byte) ([]byte, int) {
 			return b[i:], i
 		}
 	}
-	return nil, 0
+	return nil, len(b)
 }
 
 // parseInt parses a decimanl representation of an int64 from b.

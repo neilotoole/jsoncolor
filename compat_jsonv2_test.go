@@ -362,6 +362,7 @@ func TestMarshal_LegacyOptionsMatchStdlib(t *testing.T) {
 type streamDecoder interface {
 	Decode(v any) error
 	InputOffset() int64
+	Buffered() io.Reader
 	DisallowUnknownFields()
 	UseNumber()
 }
@@ -442,6 +443,28 @@ func TestDecoder_StreamMatchesStdlib(t *testing.T) {
 		// a complete number, not the reader's error.
 		{name: "read-error-with-truncated", in: `{"A":1`, mk: func() any { return new(pair) }, readErr: errors.New("boom"), withLast: true},
 		{name: "read-error-with-number", in: `12`, readErr: errors.New("boom"), withLast: true},
+		// InputOffset is the end of the last value, not counting the
+		// whitespace after it (#109). One-byte reads (readErr io.EOF) mustn't
+		// change that.
+		{name: "offset/space-between", in: "1 2"},
+		{name: "offset/space-between-one-byte", in: "1\t\n\r 2", readErr: io.EOF},
+		{name: "offset/trailing-space", in: "1   "},
+		{name: "offset/trailing-space-one-byte", in: "[1] [2]  ", readErr: io.EOF},
+		{name: "offset/leading-space", in: "  1"},
+		{name: "offset/objects", in: "{} {}"},
+		{name: "offset/strings", in: `"a" "b"`},
+		{name: "offset/literals", in: "true false"},
+		{name: "offset/truncated", in: "1 {"},
+		{name: "offset/truncated-array", in: "[1,2] ["},
+		{name: "offset/truncated-second", in: `{"A":1} {"A"`, mk: func() any { return new(pair) }, readErr: errors.New("boom")},
+		{name: "offset/unknown-field", in: `{"Z":1} {"A":1}`, opt: streamDecoder.DisallowUnknownFields, mk: func() any { return new(pair) }},
+		{name: "offset/use-number", in: "1e400 1.0", opt: streamDecoder.UseNumber},
+		{name: "offset/newline-at-buffer-end", in: `"` + strings.Repeat("a", decoderBufferSize-3) + "\"\n2"},
+		{name: "offset/buffer-of-spaces", in: strings.Repeat(" ", decoderBufferSize) + "1"},
+		{name: "offset/buffer-of-spaces-one-byte", in: strings.Repeat(" ", decoderBufferSize) + "1", readErr: io.EOF},
+		// A number split by the end of the first buffer is one value.
+		{name: "number-at-buffer-end", in: strings.Repeat(" ", decoderBufferSize-1) + "12 3"},
+		{name: "number-at-buffer-end-last", in: strings.Repeat(" ", decoderBufferSize-2) + "-1.5"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			mk := tc.mk
@@ -472,11 +495,33 @@ func TestDecoder_StreamMatchesStdlib(t *testing.T) {
 				}
 				require.Equal(t, want, got, "value %d", i)
 				require.Equal(t, wantDec.InputOffset(), gotDec.InputOffset(), "InputOffset after value %d", i)
+				// How much input is buffered differs, but in both, Buffered
+				// starts at InputOffset.
+				for _, dec := range []streamDecoder{wantDec, gotDec} {
+					buffered, err := io.ReadAll(dec.Buffered())
+					require.NoError(t, err)
+					require.True(t, strings.HasPrefix(tc.in[dec.InputOffset():], string(buffered)), "%T: Buffered doesn't start at InputOffset after value %d", dec, i)
+				}
 				if wantErr == io.EOF {
 					break
 				}
 			}
 		})
+	}
+}
+
+// TestEncoder_WriteErrorMatchesStdlib checks that an Encoder returns a
+// failed write's error from the call that failed, and from every later one
+// without writing again, as encoding/json does (#109).
+func TestEncoder_WriteErrorMatchesStdlib(t *testing.T) {
+	wantW := &errWriter{err: errors.New("write failed")}
+	gotW := &errWriter{err: wantW.err}
+	wantEnc, gotEnc := stdjson.NewEncoder(wantW), jsoncolor.NewEncoder(gotW)
+	for i := range 3 {
+		wantErr, gotErr := wantEnc.Encode(i), gotEnc.Encode(i)
+		require.ErrorIs(t, wantErr, wantW.err)
+		require.ErrorIs(t, gotErr, gotW.err, "call %d", i)
+		require.Equal(t, wantW.calls, gotW.calls, "writes after call %d", i)
 	}
 }
 

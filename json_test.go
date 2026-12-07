@@ -380,9 +380,11 @@ func TestCodec(t *testing.T) {
 				t.Logf("found:    %#v", x2)
 			}
 
+			// As in encoding/json, the whitespace after the value, the
+			// Encoder's newline, is still buffered.
 			if b, err := ioutil.ReadAll(dec.Buffered()); err != nil {
 				t.Error(err)
-			} else if len(b) != 0 {
+			} else if len(bytes.TrimSpace(b)) != 0 {
 				t.Errorf("leftover trailing bytes in the decoder: %q", b)
 			}
 		})
@@ -1471,7 +1473,9 @@ func TestDecoderInputOffset(t *testing.T) {
 	if err := d.Decode(&a); err != nil {
 		t.Error("unexpected decode error", err)
 	}
-	expected = int64(38)
+	// As in encoding/json, the newline and tab after the value aren't
+	// counted.
+	expected = int64(36)
 	checkOffset(d.InputOffset(), expected)
 
 	if err := d.Decode(&a); err != nil {
