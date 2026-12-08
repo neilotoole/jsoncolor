@@ -69,18 +69,17 @@ var (
 //     this decoder's flags.
 //   - If it doesn't read exactly one value, or declines after reading, it
 //     fails with json/v2's error for that.
-//   - Its own error is returned as encoding/json returns it: as it is,
-//     but for json/v2's errors, which are converted to encoding/json's,
-//     and io.EOF, which means the value ended early. (As for an error
-//     from UnmarshalJSON, an *UnmarshalTypeError then has the struct
-//     field's path added to it, in place, which encoding/json doesn't do:
-//     #125.)
+//   - Its own error is returned as encoding/json returns it: as it is
+//     (see methodError), but for json/v2's errors, which are converted to
+//     encoding/json's, and io.EOF, which means the value ended early.
 //
 // The method reads a decoder of the value alone, not of the enclosing
 // document, so jsontext.Decoder state that depends on position, such as
 // StackPointer and InputOffset, is that of a top-level value, as for
-// MarshalJSONTo (see encodeJSONMarshalerTo), and a method that reads past
-// the value finds the end of the input.
+// MarshalJSONTo (see encodeJSONMarshalerTo). So is the path in an
+// *UnmarshalTypeError the method gets from decoding with json/v2: it's
+// within the value, where encoding/json's is within the document (#128). A
+// method that reads past the value finds the end of the input.
 func (d decoder) decodeJSONUnmarshalerFrom(b []byte, p unsafe.Pointer, t reflect.Type, next decodeFunc, stringTag bool) ([]byte, error) {
 	v, r, err := parseValue(b)
 	if err != nil {
@@ -105,16 +104,19 @@ func (d decoder) decodeJSONUnmarshalerFrom(b []byte, p unsafe.Pointer, t reflect
 	}
 	switch err.(type) { //nolint:errorlint // encoding/json converts only these, unwrapped
 	case *jsonv2.SemanticError, *jsontext.SyntacticError:
-		err = legacyUnmarshalError(x, err, opts)
+		// A new error, which, like jsoncolor's own, gets the path of the
+		// value: encoding/json's has the path in the document, which the
+		// method's decoder shares there.
+		return r, legacyUnmarshalError(x, err, opts)
 	}
 	if err == io.EOF { //nolint:errorlint // encoding/json converts only io.EOF itself
 		// encoding/json reserves io.EOF for the end of a stream: from a
 		// method, it means the value ended early. Its offset there is the
 		// end of the input, which isn't known here, as for jsoncolor's
 		// other syntax errors from decoding (#90).
-		err = newSyntaxError("unexpected end of JSON input", 0)
+		return r, newSyntaxError("unexpected end of JSON input", 0)
 	}
-	return r, err
+	return r, methodErr(err)
 }
 
 // legacyUnmarshalError returns err, a json/v2 error from the

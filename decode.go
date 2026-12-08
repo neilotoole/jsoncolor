@@ -1019,7 +1019,7 @@ func (d decoder) decodeInterface(b []byte, p unsafe.Pointer) ([]byte, error) {
 			return b[4:], nil
 		}
 
-		parsedBytes, err := Parse(b, val, d.flags)
+		parsedBytes, err := parse(b, val, d.flags)
 		// As in encoding/json, the interface keeps a non-nil pointer even
 		// when decoding into it fails.
 		if err == nil || !reflect.ValueOf(val).IsNil() {
@@ -1101,7 +1101,7 @@ func (d decoder) decodeMaybeEmptyInterface(b []byte, p unsafe.Pointer, t reflect
 	// pointer it holds; anything else is an error, as in encoding/json.
 	if x := reflect.NewAt(t, p).Elem(); !x.IsNil() {
 		if e := x.Elem(); e.Kind() == reflect.Pointer && !e.IsNil() {
-			return Parse(b, e.Interface(), d.flags)
+			return parse(b, e.Interface(), d.flags)
 		}
 	}
 
@@ -1144,7 +1144,27 @@ func (d decoder) decodeJSONUnmarshaler(b []byte, p unsafe.Pointer, t reflect.Typ
 	}
 
 	um, _ := reflect.NewAt(t, p).Interface().(Unmarshaler)
-	return b, um.UnmarshalJSON(v)
+	return b, methodErr(um.UnmarshalJSON(v))
+}
+
+// methodError holds an error that a value's own decoding method returned:
+// UnmarshalJSON, UnmarshalText or UnmarshalJSONFrom. encoding/json (Go
+// 1.27) returns such an error as it is. So methodError has no Unwrap
+// method: the decoders that add the path of a struct field, an element or
+// a map key to an *UnmarshalTypeError don't find one inside it, and don't
+// change an error that the method may return again, or return to other
+// goroutines (#125). Parse returns the error it holds.
+type methodError struct{ err error }
+
+func (e *methodError) Error() string { return e.err.Error() }
+
+// methodErr returns err, an error from a value's decoding method, in a
+// *methodError, or nil if err is nil.
+func methodErr(err error) error {
+	if err == nil {
+		return nil
+	}
+	return &methodError{err: err}
 }
 
 // decodeTextUnmarshaler decodes b, a JSON string, with the UnmarshalText
@@ -1171,7 +1191,7 @@ func (d decoder) decodeTextUnmarshaler(b []byte, p unsafe.Pointer, t reflect.Typ
 			return b, err
 		}
 		tu, _ := reflect.NewAt(t, p).Interface().(encoding.TextUnmarshaler)
-		return b, tu.UnmarshalText(s)
+		return b, methodErr(tu.UnmarshalText(s))
 	case '{':
 		value = valueObject
 	case '[':
