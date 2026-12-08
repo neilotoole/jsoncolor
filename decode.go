@@ -333,25 +333,25 @@ func (d decoder) decodeString(b []byte, p unsafe.Pointer) ([]byte, error) {
 	return r, nil
 }
 
-func (d decoder) decodeFromString(b []byte, p unsafe.Pointer, decode decodeFunc) ([]byte, error) {
-	if hasNullPrefix(b) {
-		return decode(d, b, p)
+// decodeInterfaceKey decodes b, a JSON string, into the map key of an
+// interface type without methods at p: the key is the string.
+func (d decoder) decodeInterfaceKey(b []byte, p unsafe.Pointer) ([]byte, error) {
+	var s string
+	r, err := d.decodeString(b, unsafe.Pointer(&s))
+	if err == nil {
+		*(*any)(p) = s
 	}
+	return r, err
+}
 
-	v, b, _, err := parseStringUnquote(b, nil)
+// decodeUnsupportedMapKey reports that b, a JSON string, can't be decoded
+// into a map key of type t, as encoding/json does.
+func (d decoder) decodeUnsupportedMapKey(b []byte, t reflect.Type) ([]byte, error) {
+	_, r, err := parseString(b)
 	if err != nil {
-		return inputError(v, stringType)
+		return r, err
 	}
-
-	if v, err = decode(d, v, p); err != nil {
-		return b, err
-	}
-
-	if v = skipSpaces(v); len(v) != 0 {
-		return b, syntaxError(v, "unexpected trailing tokens after string value")
-	}
-
-	return b, nil
+	return r, &UnmarshalTypeError{Value: valueString, Type: t}
 }
 
 func (d decoder) decodeBytes(b []byte, p unsafe.Pointer) ([]byte, error) {
@@ -668,8 +668,20 @@ func (d decoder) decodeMap(b []byte, p unsafe.Pointer, t, kt, vt reflect.Type, d
 			return b, syntaxError(b, "cannot decode object key string from 'null' value")
 		}
 
+		if len(b) == 0 {
+			return b, unexpectedEOF(b)
+		}
+		if b[0] != '"' {
+			return b, syntaxError(b, "invalid character '%c' looking for beginning of object key", b[0])
+		}
 		if b, err = decodeKey(d, b, kptr); err != nil {
-			return objectKeyError(b, err)
+			// As for a value, below: the rest of the object is skipped, or
+			// a syntax error in it reported instead.
+			_, r, err2 := parseValue(input)
+			if err2 != nil {
+				return r, err2
+			}
+			return r, err
 		}
 		b = skipSpaces(b)
 
