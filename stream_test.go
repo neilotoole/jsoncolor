@@ -3,6 +3,7 @@ package jsoncolor_test
 import (
 	"errors"
 	"io"
+	"math/rand/v2"
 	"runtime"
 	"strconv"
 	"strings"
@@ -230,6 +231,16 @@ func TestDecoder_ReturnsWithoutRefilling(t *testing.T) {
 		{in: `[1 x`, syntax: true},
 		{in: `{ 1`, syntax: true},
 		{in: `{"a":1,2`, syntax: true},
+		// A bad last byte isn't mistaken for input cut short.
+		{in: `tx`, syntax: true},
+		{in: `[nx`, syntax: true},
+		{in: `[fx`, syntax: true},
+		{in: `[1ex`, syntax: true},
+		{in: `[1e+x`, syntax: true},
+		{in: `"\q`, syntax: true},
+		{in: `"\ux`, syntax: true},
+		{in: `["\u12x`, syntax: true},
+		{in: "[\"a\x01", syntax: true},
 	} {
 		t.Run(strconv.Quote(tc.in), func(t *testing.T) {
 			r := &noRefillReader{input: tc.in}
@@ -273,4 +284,203 @@ func TestDecoder_FragmentedValues(t *testing.T) {
 		require.NoError(t, jsoncolor.NewDecoder(io.MultiReader(readers...)).Decode(&got))
 		require.Equal(t, want, got)
 	}
+}
+
+// TestDecoder_InvalidLastByteAtEOF checks that input ending in a byte that
+// can't be valid there is a syntax error, not io.ErrUnexpectedEOF, as in
+// encoding/json, and that input that's merely cut short still is.
+func TestDecoder_InvalidLastByteAtEOF(t *testing.T) {
+	for _, in := range []string{`tx`, `[nx`, `[fx`, `[1ex`, `[1e+x`, `"\q`, `"\ux`, `["\u12x`, "[\"a\x01"} {
+		for _, oneByte := range []bool{false, true} {
+			var r io.Reader = strings.NewReader(in)
+			if oneByte {
+				r = iotest.OneByteReader(r)
+			}
+			var v any
+			var syntaxErr *jsoncolor.SyntaxError
+			require.ErrorAs(t, jsoncolor.NewDecoder(r).Decode(&v), &syntaxErr, "%s, oneByte=%v", in, oneByte)
+			err := jsoncolor.Unmarshal([]byte(in), &v)
+			require.ErrorAs(t, err, &syntaxErr, in)
+			require.NotContains(t, err.Error(), "unexpected end", in)
+		}
+	}
+	for _, in := range []string{`t`, `tru`, `[n`, `[fals`, `[1e`, `[1e+`, `"\`, `"\u`, `["\u12`, `"ab`} {
+		for _, oneByte := range []bool{false, true} {
+			var r io.Reader = strings.NewReader(in)
+			if oneByte {
+				r = iotest.OneByteReader(r)
+			}
+			var v any
+			require.ErrorIs(t, jsoncolor.NewDecoder(r).Decode(&v), io.ErrUnexpectedEOF, "%s, oneByte=%v", in, oneByte)
+		}
+	}
+}
+
+// stalledReader models an open stream that has sent chunks, one per read,
+// and nothing more yet. It fails instead of blocking if Decode asks for
+// more, and records that it did: readValue parses what it has after a read
+// error, so the error alone wouldn't show it.
+type stalledReader struct {
+	chunks   []string
+	overread bool
+}
+
+func (r *stalledReader) Read(p []byte) (int, error) {
+	if len(r.chunks) == 0 {
+		r.overread = true
+		return 0, errUnexpectedRefill
+	}
+	n := copy(p, r.chunks[0])
+	r.chunks = r.chunks[1:]
+	return n, nil
+}
+
+// TestDecoder_ReturnsWithoutRefillingAcrossReads checks that Decode returns
+// a value, or a syntax error that a byte plainly invalid where it is shows,
+// once the read that completes it arrives, without asking for more.
+func TestDecoder_ReturnsWithoutRefillingAcrossReads(t *testing.T) {
+	for _, tc := range []struct {
+		chunks []string
+		want   any
+	}{
+		{[]string{`{"a":`, `1}`}, map[string]any{"a": float64(1)}},
+		{[]string{`[`, `"x`, `"]`}, []any{"x"}},
+		{[]string{`["]`, `"]`}, []any{"]"}},
+		{[]string{`"a\`, `"b`, `"`}, `a"b`},
+		{[]string{`["a\`, `nb"`, `]`}, []any{"a\nb"}},
+		{[]string{`["\u00`, `e9", "\/"`, `]`}, []any{"é", "/"}},
+		{[]string{`["\\`, `"`, `]`}, []any{`\`}},
+		{[]string{`[1,`, `[2,`, `[]]`, `]`}, []any{float64(1), []any{float64(2), []any{}}}},
+		{[]string{`1`, `2 `}, float64(12)},
+		{[]string{`tr`, `ue`, ` `}, true},
+		{[]string{`[1`, ` x`}, nil},
+		{[]string{`["a"`, `x`}, nil},
+		{[]string{`[t`, `x`}, nil},
+		{[]string{`[1e`, `x`}, nil},
+		{[]string{`["a\`, `q"`}, nil},
+		{[]string{`["\u12`, `x`}, nil},
+		{[]string{`["\u`, `1`, `2`, `"`}, nil},
+		{[]string{`["\u00`, `4`, `1"]`}, []any{"A"}},
+		{[]string{`1`, `2.`, `x`}, nil},
+		{[]string{strings.Repeat("7", 100), `1 `}, mustParseFloat(strings.Repeat("7", 100) + "1")},
+		{[]string{strings.Repeat("7", 100), `.`, `x`}, nil},
+		// A sign ends a long number unless it follows its e.
+		{[]string{strings.Repeat("7", 100), `-2`}, mustParseFloat(strings.Repeat("7", 100))},
+		{[]string{strings.Repeat("7", 100) + ".5", `-2`}, mustParseFloat(strings.Repeat("7", 100) + ".5")},
+		{[]string{strings.Repeat("7", 100) + "e+1", `-2`}, mustParseFloat(strings.Repeat("7", 100) + "e+1")},
+		{[]string{strings.Repeat("7", 100) + "e", `-`, `1`, ` `}, mustParseFloat(strings.Repeat("7", 100) + "e-1")},
+		{[]string{strings.Repeat("7", 100) + "e-", `-`}, nil},
+		{[]string{`["a`, "\x01"}, nil},
+		// Errors that only the syntax around them shows.
+		{[]string{`{ `, `1`}, nil},
+		{[]string{`{"a":1,`, `2`}, nil},
+		{[]string{`[1`, ` 2`}, nil},
+		{[]string{`{"a"`, ` 1`}, nil},
+		{[]string{`["a"`, `:`}, nil},
+		{[]string{`[[`, `}`}, nil},
+		{[]string{`[t`, `a`}, nil},
+		{[]string{`{"a":`, `}`}, nil},
+		{[]string{`[`, `,`}, nil},
+		{[]string{`{"a":1}`, `}`}, map[string]any{"a": float64(1)}},
+		{[]string{`[0`, `1]`}, nil},
+		{[]string{`[1,`, `}`}, nil},
+		{[]string{`{"a":1`, `]`}, nil},
+	} {
+		t.Run(strconv.Quote(strings.Join(tc.chunks, "|")), func(t *testing.T) {
+			r := &stalledReader{chunks: tc.chunks}
+			var v any
+			err := jsoncolor.NewDecoder(r).Decode(&v)
+			require.False(t, r.overread, "Decode asked for more input")
+			if tc.want == nil {
+				var syntaxErr *jsoncolor.SyntaxError
+				require.ErrorAs(t, err, &syntaxErr)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tc.want, v)
+		})
+	}
+}
+
+// TestDecoder_RandomSplits checks that valid values split into chunks at
+// random, as reads might return them, decode as from one read, and that
+// Decode returns once the last chunk has arrived, without asking for more.
+func TestDecoder_RandomSplits(t *testing.T) {
+	vals := []string{
+		`{"a":[1,2.5e-3,true,false,null,"x\"y\\z\u00e9\n"],"b":{"c":[]}}`,
+		`"` + strings.Repeat(`ab\u0041\"`, 300) + `"`,
+		`[` + strings.Repeat(`{"k":"v","n":-12.5E+2},`, 200) + `0]`,
+		`[` + strings.Repeat(`"a\nb","c\td",{"e\/f":"g\u0041h"},"\"x",`, 100) + `0]`,
+		`true`,
+		`null`,
+		`false`,
+		strings.Repeat("9", 200) + ` `,
+		`-1.5e+300 `,
+	}
+	rng := rand.New(rand.NewPCG(1, 2))
+	for _, in := range vals {
+		var want any
+		require.NoError(t, jsoncolor.Unmarshal([]byte(in), &want), in)
+		for range 300 {
+			var chunks []string
+			for rest := in; rest != ""; {
+				n := 1 + rng.IntN(min(len(rest), 1+rng.IntN(400)))
+				chunks = append(chunks, rest[:n])
+				rest = rest[n:]
+			}
+			r := &stalledReader{chunks: chunks}
+			var got any
+			require.NoError(t, jsoncolor.NewDecoder(r).Decode(&got), "%q", chunks)
+			require.False(t, r.overread, "%q", chunks)
+			require.Equal(t, want, got)
+		}
+	}
+}
+
+// TestDecoder_SmallReadsMatchOneRead checks that a large value read in
+// pieces of many sizes decodes the same as when read whole.
+func TestDecoder_SmallReadsMatchOneRead(t *testing.T) {
+	var sb strings.Builder
+	sb.WriteString(`[`)
+	for i := range 2000 {
+		if i > 0 {
+			sb.WriteString(`,`)
+		}
+		sb.WriteString(`{"s":"a\"]}\\","n":[-1.5e+3,true,null,{}],"u":"\u00e9"}`)
+	}
+	sb.WriteString(`] `)
+	in := sb.String()
+
+	var want any
+	require.NoError(t, jsoncolor.Unmarshal([]byte(in), &want))
+	for _, size := range []int{1, 2, 3, 7, 64, 1448, 4096, 40000} {
+		var got any
+		dec := jsoncolor.NewDecoder(&chunkReader{s: in, size: size})
+		require.NoError(t, dec.Decode(&got), size)
+		require.Equal(t, want, got, size)
+		require.Equal(t, int64(len(in)-1), dec.InputOffset(), size)
+	}
+}
+
+// chunkReader reads s at most size bytes at a time.
+type chunkReader struct {
+	s    string
+	size int
+}
+
+func (r *chunkReader) Read(p []byte) (int, error) {
+	if r.s == "" {
+		return 0, io.EOF
+	}
+	n := copy(p[:min(len(p), r.size)], r.s)
+	r.s = r.s[n:]
+	return n, nil
+}
+
+func mustParseFloat(s string) float64 {
+	f, err := strconv.ParseFloat(s, 64)
+	if err != nil {
+		panic(err)
+	}
+	return f
 }

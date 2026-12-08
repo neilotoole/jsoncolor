@@ -2,6 +2,7 @@ package jsoncolor
 
 import (
 	"bytes"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"io"
@@ -376,6 +377,7 @@ func (dec *Decoder) readValue() (v []byte, err error) {
 	var n int
 	var r []byte
 	var spaces int
+	var scan valueScan
 
 	for {
 		// remain starts with the whitespace before the value, which stays
@@ -384,7 +386,7 @@ func (dec *Decoder) readValue() (v []byte, err error) {
 		rest, n = skipSpacesN(dec.remain[spaces:])
 		n += spaces
 		spaces = n
-		if len(rest) != 0 {
+		if len(rest) != 0 && (dec.err != nil || scan.ready(rest)) {
 			v, r, err = parseValue(rest)
 			// A number that ends at the end of the buffer may go on in the
 			// input not yet read, so it's taken only at the end of the
@@ -419,9 +421,15 @@ func (dec *Decoder) readValue() (v []byte, err error) {
 			dec.remain = nil
 			spaces = 0
 		}
-		if dec.buffer == nil {
+		switch {
+		case dec.buffer == nil:
 			dec.buffer = make([]byte, 0, minBufferSize)
-		} else {
+		case cap(dec.remain) == cap(dec.buffer):
+			// remain already starts the buffer, as it does after the
+			// first refill for a value: there's nothing to move.
+			dec.buffer = dec.remain
+			dec.remain = nil
+		default:
 			dec.buffer = dec.buffer[:copy(dec.buffer[:cap(dec.buffer)], dec.remain)]
 			dec.remain = nil
 		}
@@ -444,6 +452,390 @@ func (dec *Decoder) readValue() (v []byte, err error) {
 		dec.remain = dec.buffer
 		dec.err = err
 	}
+}
+
+// valueScan follows the syntax of a JSON value as a Decoder reads it, so
+// that readValue parses the value only when that can tell it something: when
+// the value is complete, when its input has a byte that can't be valid where
+// it is, or when its input has grown 64-fold since the last parse. Parsing
+// it again after every read instead would make reading a large value in
+// small pieces quadratic. valueScan scans only the input that's new since
+// its last call, and finds a syntax error at the byte where the parser
+// would, so a Decoder on a stream that stops partway through an invalid
+// value reports the error without waiting for more input.
+//
+// The growth check is a safety net, which bounds the input buffered if the
+// parser ever finds an error where valueScan doesn't, and the parses if the
+// parser ever asks for more input where valueScan finds an error: tests
+// check that they agree. With growth of 64 rather than 4, the partial parses
+// that the check adds come to at most 64/63 of the value's size rather than
+// 4/3, and usually far less: decoding codeJSON in pieces took a tenth to a
+// fifth less time. The check divides rather than multiplies, so that it
+// can't overflow.
+type valueScan struct {
+	n      int    // bytes of the value scanned
+	parsed int    // bytes of the value when it was last parsed
+	stack  []byte // the objects and arrays open: '{' or '['
+	lit    string // the rest of a literal being read
+	state  uint8  // what may come next, between tokens
+	tok    uint8  // the token being read
+	num    uint8  // the state of a number being read
+	hex    uint8  // hex digits still to come in a \u escape
+	esc    bool   // after a backslash in a string
+	bad    bool   // seen a byte that can't be valid
+}
+
+// What may come next between tokens, for valueScan.
+const (
+	stValue        = iota // a value
+	stValueOrClose        // a value, or the ] of an empty array
+	stKeyOrClose          // a key, or the } of an empty object
+	stKey                 // a key
+	stColon               // the colon after a key
+	stCommaOrClose        // a comma, or the close of the object or array
+	stDone                // nothing: the value is complete
+)
+
+// The tokens that valueScan reads.
+const (
+	tokNone    = iota // between tokens
+	tokString         // a string that's a value
+	tokKey            // a string that's an object's key
+	tokNumber         // a number
+	tokLiteral        // true, false or null
+)
+
+// ready reports whether readValue should parse b, the value's input so far:
+// the same bytes as at the last call, and any that a read has added since.
+func (s *valueScan) ready(b []byte) bool {
+	// The growth check goes first: it's true on the first call, so a
+	// value already in the buffer, perhaps among many others, is parsed
+	// without being scanned.
+	if len(b)/64 >= s.parsed || s.scan(b) {
+		s.parsed = len(b)
+		return true
+	}
+	return false
+}
+
+// scan scans b from where the last call stopped. It reports whether the
+// value is now complete, or b has a byte that can't be valid where it is.
+// A top-level number is complete at the byte after it, which can't go on
+// it. Only the first syntax error is reported: after it, scan stops.
+//
+// It's one function, not a method per token, because it's the Decoder's
+// hot loop: with a method per token, scanning codeJSON took a fifth longer.
+func (s *valueScan) scan(b []byte) bool { //nolint:gocognit,gocyclo,cyclop,funlen // see above
+	if s.bad || s.state == stDone {
+		s.n = len(b)
+		return false
+	}
+	found := false
+	i := s.n
+scan:
+	for i < len(b) {
+		switch s.tok {
+		case tokString, tokKey:
+			// Skip the bytes that matter only as part of the string, eight
+			// at a time while there are that many; those of an escape
+			// matter.
+			if !s.esc && s.hex == 0 {
+				for i+8 <= len(b) && !hasStringSpecial(binary.LittleEndian.Uint64(b[i:])) {
+					i += 8
+				}
+				for i < len(b) && strPlain[b[i]] {
+					i++
+				}
+				if i == len(b) {
+					break scan
+				}
+			}
+			c := b[i]
+			i++
+			switch {
+			case s.hex > 0:
+				s.hex--
+				if !isHexDigit(c) {
+					found = s.invalid()
+					break scan
+				}
+			case s.esc:
+				s.esc = false
+				switch c {
+				case 'u':
+					s.hex = 4
+				case '"', '\\', '/', 'b', 'f', 'n', 'r', 't':
+				default:
+					found = s.invalid()
+					break scan
+				}
+			case c == '\\':
+				s.esc = true
+			case c == '"':
+				if s.tok == tokKey {
+					s.tok, s.state = tokNone, stColon
+				} else if s.endValue() {
+					found = true
+					break scan
+				}
+			default: // a control character
+				found = s.invalid()
+				break scan
+			}
+			continue
+
+		case tokNumber:
+			if s.num == numInt || s.num == numFrac || s.num == numExp {
+				for i < len(b) && '0' <= b[i] && b[i] <= '9' {
+					i++
+				}
+				if i == len(b) {
+					break scan
+				}
+			}
+			if next := numNext(s.num, b[i]); next != numEnded {
+				s.num = next
+				i++
+				continue
+			}
+			// b[i] can't go on the number: the number ends before it,
+			// and b[i] is read again after it.
+			switch s.num {
+			case numZero, numInt, numFrac, numExp:
+			default:
+				found = s.invalid()
+				break scan
+			}
+			if s.endValue() {
+				found = true
+				break scan
+			}
+			continue
+
+		case tokLiteral:
+			if b[i] != s.lit[0] {
+				found = s.invalid()
+				break scan
+			}
+			i++
+			if s.lit = s.lit[1:]; s.lit == "" && s.endValue() {
+				found = true
+				break scan
+			}
+			continue
+		}
+
+		for i < len(b) && spaceTable[b[i]] {
+			i++
+		}
+		if i == len(b) {
+			break
+		}
+		c := b[i]
+		i++
+		value := s.state <= stValueOrClose // stValue or stValueOrClose
+		switch c {
+		case '"':
+			switch {
+			case value:
+				s.tok = tokString
+			case s.state == stKeyOrClose || s.state == stKey:
+				s.tok = tokKey
+			default:
+				found = s.invalid()
+				break scan
+			}
+		case ',':
+			switch {
+			case s.state != stCommaOrClose:
+				found = s.invalid()
+				break scan
+			case s.stack[len(s.stack)-1] == '{':
+				s.state = stKey
+			default:
+				s.state = stValue
+			}
+		case ':':
+			if s.state != stColon {
+				found = s.invalid()
+				break scan
+			}
+			s.state = stValue
+		case '{', '[':
+			if !value {
+				found = s.invalid()
+				break scan
+			}
+			s.stack = append(s.stack, c)
+			if c == '{' {
+				s.state = stKeyOrClose
+			} else {
+				s.state = stValueOrClose
+			}
+		case '}', ']':
+			if !s.canClose(c) {
+				found = s.invalid()
+				break scan
+			}
+			s.stack = s.stack[:len(s.stack)-1]
+			if s.endValue() {
+				found = true
+				break scan
+			}
+		case 't', 'f', 'n':
+			if !value {
+				found = s.invalid()
+				break scan
+			}
+			s.tok, s.lit = tokLiteral, literalRest(c)
+		default:
+			if !value || !isNumberStart(c) {
+				found = s.invalid()
+				break scan
+			}
+			s.tok, s.num = tokNumber, numNext(numStart, c)
+		}
+	}
+	s.n = len(b)
+	return found
+}
+
+// literalRest returns the rest of the literal that c, t, f or n, starts.
+func literalRest(c byte) string {
+	switch c {
+	case 't':
+		return "rue"
+	case 'f':
+		return "alse"
+	}
+	return "ull"
+}
+
+// canClose reports whether c, } or ], can close the object or array open.
+func (s *valueScan) canClose(c byte) bool {
+	open := byte('{')
+	if c == ']' {
+		open = '['
+	}
+	if len(s.stack) == 0 || s.stack[len(s.stack)-1] != open {
+		return false
+	}
+	switch s.state {
+	case stCommaOrClose:
+		return true
+	case stKeyOrClose:
+		return c == '}'
+	case stValueOrClose:
+		return c == ']'
+	}
+	return false
+}
+
+// endValue ends the token or the object or array just read, which was a
+// value, and reports whether that completes the top-level value.
+func (s *valueScan) endValue() bool {
+	s.tok = tokNone
+	if len(s.stack) == 0 {
+		s.state = stDone
+		return true
+	}
+	s.state = stCommaOrClose
+	return false
+}
+
+// invalid notes a byte that can't be valid where it is, and reports whether
+// it's the first.
+func (s *valueScan) invalid() bool {
+	first := !s.bad
+	s.bad = true
+	return first
+}
+
+// The states of a number for valueScan: after the part of a number named.
+const (
+	numStart = iota // nothing yet
+	numMinus        // a leading -
+	numZero         // an integer part of 0
+	numInt          // integer digits
+	numDot          // the .
+	numFrac         // fraction digits
+	numE            // the e or E
+	numESign        // the exponent's sign
+	numExp          // exponent digits
+	numEnded        // a byte that can't go on the number
+)
+
+// numNext returns the state of a number in state st after the byte c.
+func numNext(st uint8, c byte) uint8 {
+	digit := '0' <= c && c <= '9'
+	switch st {
+	case numStart:
+		switch {
+		case c == '-':
+			return numMinus
+		case c == '0':
+			return numZero
+		case digit:
+			return numInt
+		}
+	case numMinus:
+		switch {
+		case c == '0':
+			return numZero
+		case digit:
+			return numInt
+		}
+	case numZero, numInt, numFrac:
+		switch {
+		case digit && st != numZero:
+			return st
+		case c == '.' && st != numFrac:
+			return numDot
+		case c == 'e' || c == 'E':
+			return numE
+		}
+	case numDot:
+		if digit {
+			return numFrac
+		}
+	case numE:
+		switch {
+		case c == '+' || c == '-':
+			return numESign
+		case digit:
+			return numExp
+		}
+	case numESign, numExp:
+		if digit {
+			return numExp
+		}
+	}
+	return numEnded
+}
+
+// spaceTable reports for each byte whether it's JSON whitespace.
+var spaceTable = [256]bool{' ': true, '\t': true, '\n': true, '\r': true}
+
+// strPlain reports for each byte whether, in a string and not after a
+// backslash, it can't end the string, start an escape or be invalid.
+var strPlain = func() (t [256]bool) {
+	for c := 0x20; c < 256; c++ {
+		t[c] = c != '"' && c != '\\'
+	}
+	return t
+}()
+
+// hasStringSpecial reports whether x, eight bytes of a string, has one that
+// strPlain doesn't: a quote, a backslash or a control character.
+func hasStringSpecial(x uint64) bool {
+	return hasLess64(x, 0x20) ||
+		hasLess64(x^(hasLessConstL64*'"'), 1) ||
+		hasLess64(x^(hasLessConstL64*'\\'), 1)
+}
+
+// isHexDigit reports whether c is a hexadecimal digit.
+func isHexDigit(c byte) bool {
+	return '0' <= c && c <= '9' || 'a' <= c && c <= 'f' || 'A' <= c && c <= 'F'
 }
 
 // DisallowUnknownFields is documented at https://golang.org/pkg/encoding/json/#Decoder.DisallowUnknownFields

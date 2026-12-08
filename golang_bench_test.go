@@ -13,8 +13,11 @@ package jsoncolor
 import (
 	"bytes"
 	"compress/gzip"
+	"io"
 	"io/ioutil"
+	"math"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -165,6 +168,71 @@ func BenchmarkCodeDecoder(b *testing.B) {
 		}
 	})
 	b.SetBytes(int64(len(codeJSON)))
+}
+
+// BenchmarkCodeDecoderReads decodes codeJSON with a new Decoder from a
+// reader that returns at most a given number of bytes per read, as a network
+// connection or a pipe can, to check that decoding stays linear in the input
+// (#114). With "all", each read fills the Decoder's buffer, as from a file.
+func BenchmarkCodeDecoderReads(b *testing.B) {
+	if codeJSON == nil {
+		codeInit()
+	}
+	for _, size := range []int{1, 1448, 16384, math.MaxInt} {
+		name := strconv.Itoa(size)
+		if size == math.MaxInt {
+			name = "all"
+		}
+		b.Run(name, func(b *testing.B) {
+			b.ReportAllocs()
+			b.SetBytes(int64(len(codeJSON)))
+			var r codeResponse
+			for i := 0; i < b.N; i++ {
+				dec := NewDecoder(&chunkedReader{b: codeJSON, size: size})
+				if err := dec.Decode(&r); err != nil {
+					b.Fatal("Decode:", err)
+				}
+			}
+		})
+	}
+}
+
+// BenchmarkDecoderLongString decodes a 1 MiB string with a new Decoder, read
+// 16 KiB at a time or as much as fits, so that its partial parses and the
+// scan between them cover a long string's bytes (#114).
+func BenchmarkDecoderLongString(b *testing.B) {
+	in := []byte(`"` + strings.Repeat("x", 1<<20) + `"`)
+	for _, size := range []int{16384, math.MaxInt} {
+		name := strconv.Itoa(size)
+		if size == math.MaxInt {
+			name = "all"
+		}
+		b.Run(name, func(b *testing.B) {
+			b.ReportAllocs()
+			b.SetBytes(int64(len(in)))
+			var s string
+			for i := 0; i < b.N; i++ {
+				if err := NewDecoder(&chunkedReader{b: in, size: size}).Decode(&s); err != nil {
+					b.Fatal("Decode:", err)
+				}
+			}
+		})
+	}
+}
+
+// chunkedReader reads b at most size bytes at a time.
+type chunkedReader struct {
+	b    []byte
+	size int
+}
+
+func (r *chunkedReader) Read(p []byte) (int, error) {
+	if len(r.b) == 0 {
+		return 0, io.EOF
+	}
+	n := copy(p[:min(len(p), r.size)], r.b)
+	r.b = r.b[n:]
+	return n, nil
 }
 
 func BenchmarkUnicodeDecoder(b *testing.B) {
