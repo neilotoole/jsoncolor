@@ -131,10 +131,11 @@ const (
 // Append acts like Marshal but appends the json representation to b instead of
 // always reallocating a new slice.
 //
-// The memory x refers to must not overlap b's spare capacity,
-// b[len(b):cap(b)], which the output is written to: it can be overwritten
-// before it is read. A RawMessage passed as x itself is the exception; it
-// is copied first if it overlaps.
+// The output is written to b's spare capacity, b[len(b):cap(b)]. A
+// RawMessage, or the output of a MarshalJSON method, that lies there is
+// copied before it is written, so a RawMessage passed as x itself can share
+// b's memory. Other memory x refers to should not: earlier output can
+// overwrite it before it is read.
 //
 // The indentr argument controls indentation. Pass nil for compact output, or
 // construct an [Indenter] via [NewIndenter] to indent the output. The clrs

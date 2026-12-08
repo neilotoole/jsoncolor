@@ -64,9 +64,14 @@ func TestEncode_TrustedInvalidLineTerminatorsHTML(t *testing.T) {
 	}
 }
 
+// sharedJSON's MarshalJSON returns the bytes it holds, not a copy.
+type sharedJSON struct{ b []byte }
+
+func (s sharedJSON) MarshalJSON() ([]byte, error) { return s.b, nil }
+
 // TestAppend_RawMessageInSpareCapacity checks that a RawMessage passed to
-// Append in the spare capacity of the buffer it writes to is read before
-// it is overwritten, when the output is longer than the input: by escapes,
+// Append in the spare capacity of the buffer it writes to, or a MarshalJSON
+// method's output there, is read before it is overwritten, when the output is longer than the input: by escapes,
 // colors or indentation.
 func TestAppend_RawMessageInSpareCapacity(t *testing.T) {
 	for _, in := range []string{
@@ -93,6 +98,12 @@ func TestAppend_RawMessageInSpareCapacity(t *testing.T) {
 			got, err := jsoncolor.Append(buf[:0], jsoncolor.RawMessage(buf), tc.flags, tc.clrs, tc.ind)
 			require.NoError(t, err, "%s %q", tc.name, in)
 			require.Equal(t, string(want), string(got), "%s %q", tc.name, in)
+
+			// So is the output of a MarshalJSON method.
+			buf = append(make([]byte, 0, 4*len(in)), in...)
+			got, err = jsoncolor.Append(buf[:0], sharedJSON{buf}, tc.flags, tc.clrs, tc.ind)
+			require.NoError(t, err, "MarshalJSON %s %q", tc.name, in)
+			require.Equal(t, string(want), string(got), "MarshalJSON %s %q", tc.name, in)
 
 		}
 	}

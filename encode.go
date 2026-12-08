@@ -1859,6 +1859,10 @@ func (e encoder) encodeJSONMarshaler(b []byte, p unsafe.Pointer, t reflect.Type,
 	if err != nil {
 		return b, err
 	}
+	if spareOverlaps(b, s) {
+		// As in encodeRawMessage: writing would overwrite s.
+		s = bytes.Clone(s)
+	}
 	return e.appendRawMessageTokens(b, s)
 }
 
