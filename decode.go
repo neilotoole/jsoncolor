@@ -1,7 +1,6 @@
 package jsoncolor
 
 import (
-	"bytes"
 	"encoding"
 	"encoding/base64"
 	"encoding/json"
@@ -1146,37 +1145,6 @@ func (d decoder) decodeJSONUnmarshaler(b []byte, p unsafe.Pointer, t reflect.Typ
 
 	um, _ := reflect.NewAt(t, p).Interface().(Unmarshaler)
 	return b, um.UnmarshalJSON(v)
-}
-
-// decodeJSONUnmarshalerFrom decodes b, a JSON value, into the value of
-// type t at p with the json/v2 UnmarshalJSONFrom method of *T, where T is
-// t, which encoding/json in Go 1.27 prefers to every other method. The
-// standard library decodes the value, and so calls the method as it would,
-// with this decoder's UseNumber and DisallowUnknownFields; it also
-// decodes the value without the method, as it does, if the method declines
-// with errors.ErrUnsupported. Its error is returned as it reports it.
-//
-// The method runs in a standalone decoding of the value, not within the
-// enclosing document, so jsontext.Decoder state that depends on position,
-// such as StackPointer and InputOffset, is that of a top-level value, as
-// for MarshalJSONTo (see encodeJSONMarshalerTo).
-func (d decoder) decodeJSONUnmarshalerFrom(b []byte, p unsafe.Pointer, t reflect.Type) ([]byte, error) {
-	v, r, err := parseValue(b)
-	if err != nil {
-		return r, err
-	}
-	x := reflect.NewAt(t, p).Interface()
-	if d.flags&(UseNumber|DisallowUnknownFields) == 0 {
-		return r, json.Unmarshal(v, x)
-	}
-	dec := json.NewDecoder(bytes.NewReader(v))
-	if d.flags&UseNumber != 0 {
-		dec.UseNumber()
-	}
-	if d.flags&DisallowUnknownFields != 0 {
-		dec.DisallowUnknownFields()
-	}
-	return r, dec.Decode(x)
 }
 
 // decodeTextUnmarshaler decodes b, a JSON string, with the UnmarshalText

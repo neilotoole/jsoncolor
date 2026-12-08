@@ -25,6 +25,11 @@ import (
 type codec struct {
 	encode encodeFunc
 	decode decodeFunc
+
+	// decodeNext, for a type whose pointer has json/v2's
+	// UnmarshalJSONFrom, decodes the value as decode would without that
+	// method, as when the method declines (see decodeJSONUnmarshalerFrom).
+	decodeNext decodeFunc
 }
 
 // encoder carries the per-call state of an encode walk: the AppendFlags in
@@ -242,14 +247,17 @@ func constructCodec(t reflect.Type, seen structTypeCache, canAddr bool) (c codec
 	}
 
 	// As in encoding/json (Go 1.27), the methods rank UnmarshalJSONFrom,
-	// then UnmarshalJSON, then UnmarshalText.
+	// then UnmarshalJSON, then UnmarshalText, and the next one, or the
+	// type's own decoding, applies when UnmarshalJSONFrom declines.
 	switch {
-	case implementsPointer(t, jsonUnmarshalerFromType):
-		c.decode = constructJSONUnmarshalerFromDecodeFunc(t)
 	case p.Implements(jsonUnmarshalerType):
 		c.decode = constructJSONUnmarshalerDecodeFunc(t)
 	case p.Implements(textUnmarshalerType):
 		c.decode = constructTextUnmarshalerDecodeFunc(t)
+	}
+	if implementsPointer(t, jsonUnmarshalerFromType) {
+		c.decodeNext = c.decode
+		c.decode = constructJSONUnmarshalerFromDecodeFunc(t, c.decodeNext, false)
 	}
 
 	return c
@@ -327,7 +335,7 @@ func constructSliceCodec(t reflect.Type, seen structTypeCache) codec {
 		// encoding/json (#119).
 		switch {
 		case implementsPointer(e, jsonUnmarshalerFromType):
-			c.decode = constructJSONUnmarshalerFromDecodeFunc(e)
+			c.decode = constructCodec(e, seen, true).decode
 		case p.Implements(jsonUnmarshalerType):
 			c.decode = constructJSONUnmarshalerDecodeFunc(e)
 		case p.Implements(textUnmarshalerType):
@@ -974,6 +982,9 @@ func (c *fieldCandidate) structField(seen structTypeCache) structField {
 		wrapEncode := constructMethodEncodeFunc(f.Type, c.canAddr) == nil || isNumber
 		wrapDecode := !hasUnmarshalingMethods(f.Type) || isNumber
 		co = stringify(&f, co, wrapEncode, wrapDecode)
+		if decode := constructStringTaggedUnmarshalerFromDecodeFunc(f.Type, seen); decode != nil {
+			co.decode = decode
+		}
 	}
 
 	var flags fieldFlags
@@ -1162,12 +1173,37 @@ func constructJSONUnmarshalerDecodeFunc(t reflect.Type) decodeFunc {
 	}
 }
 
-// constructJSONUnmarshalerFromDecodeFunc returns the decoder of a value of
-// type t whose pointer has json/v2's UnmarshalJSONFrom method.
-func constructJSONUnmarshalerFromDecodeFunc(t reflect.Type) decodeFunc {
-	return func(d decoder, b []byte, p unsafe.Pointer) ([]byte, error) {
-		return d.decodeJSONUnmarshalerFrom(b, p, t)
+// constructStringTaggedUnmarshalerFromDecodeFunc returns the decoder of a
+// struct field of type ft with the string option, where ft, or the type
+// it points to, has json/v2's UnmarshalJSONFrom (other than Number, which
+// is decoded here without it), or nil for any other type. As in
+// encoding/json, the method is called with the option among its options;
+// if it declines, the value is decoded as the field would be without the
+// method: with UnmarshalJSON or UnmarshalText, which take precedence over
+// the option, or else with the option, where it applies. A pointer is
+// handled as for any type with the option.
+func constructStringTaggedUnmarshalerFromDecodeFunc(ft reflect.Type, seen structTypeCache) decodeFunc {
+	typ, ptr := ft, ft.Kind() == reflect.Pointer
+	if ptr {
+		typ = typ.Elem()
 	}
+	if typ == numberType || !implementsPointer(typ, jsonUnmarshalerFromType) {
+		return nil
+	}
+	next := constructCodec(typ, seen, true).decodeNext
+	if !implementsAny(typ, jsonUnmarshalerType, textUnmarshalerType) {
+		switch typ.Kind() { //nolint:exhaustive // the kinds the option applies to
+		case reflect.Bool, reflect.String, reflect.Float32, reflect.Float64,
+			reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+			reflect.Uint, reflect.Uintptr, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+			next = constructStringOptionDecodeFunc(typ, false)
+		}
+	}
+	decode := constructJSONUnmarshalerFromDecodeFunc(typ, next, true)
+	if ptr {
+		return constructStringOptionPointerDecodeFunc(typ, decode)
+	}
+	return decode
 }
 
 func constructTextMarshalerEncodeFunc(t reflect.Type, pointer bool) encodeFunc {
@@ -1831,8 +1867,9 @@ type structType struct {
 // when the reference is made.
 func (c *codec) indirect() codec {
 	return codec{
-		encode: func(e encoder, b []byte, p unsafe.Pointer) ([]byte, error) { return c.encode(e, b, p) },
-		decode: func(d decoder, b []byte, p unsafe.Pointer) ([]byte, error) { return c.decode(d, b, p) },
+		encode:     func(e encoder, b []byte, p unsafe.Pointer) ([]byte, error) { return c.encode(e, b, p) },
+		decode:     func(d decoder, b []byte, p unsafe.Pointer) ([]byte, error) { return c.decode(d, b, p) },
+		decodeNext: func(d decoder, b []byte, p unsafe.Pointer) ([]byte, error) { return c.decodeNext(d, b, p) },
 	}
 }
 

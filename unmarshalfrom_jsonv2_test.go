@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unsafe"
 
 	"github.com/stretchr/testify/require"
 
@@ -41,6 +42,14 @@ type (
 	ufInt int
 	// ufByte is a byte type with UnmarshalJSONFrom.
 	ufByte byte
+	// ufDeclineInt declines, without reading, so it decodes as an int.
+	ufDeclineInt int
+	// ufOpts records options it is called with, and reads the value.
+	ufOpts struct{ Stringify, RejectUnknown bool }
+	// ufMutate reads a token, and then declines, which json/v2 reports.
+	ufMutate struct{ S string }
+	// ufPartial reads only the first token of the value.
+	ufPartial struct{ S string }
 	// ufOuter has ufValue's method, promoted from its embedded field.
 	ufOuter struct {
 		ufValue
@@ -94,6 +103,27 @@ func (u *ufAny) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 }
 
 func (u *ufNone) UnmarshalJSONFrom(*jsontext.Decoder) error { return nil }
+
+func (u *ufDeclineInt) UnmarshalJSONFrom(*jsontext.Decoder) error { return errors.ErrUnsupported }
+
+func (u *ufOpts) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+	u.Stringify, _ = jsonv2.GetOption(dec.Options(), jsonv2.StringifyNumbers)
+	u.RejectUnknown, _ = jsonv2.GetOption(dec.Options(), jsonv2.RejectUnknownMembers)
+	return dec.SkipValue()
+}
+
+func (u *ufMutate) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+	if _, err := dec.ReadToken(); err != nil {
+		return err
+	}
+	return errors.ErrUnsupported
+}
+
+func (u *ufPartial) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+	tok, err := dec.ReadToken()
+	u.S = tok.String()
+	return err
+}
 
 func (u *ufInt) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	v, err := dec.ReadValue()
@@ -170,6 +200,28 @@ func TestUnmarshal_UnmarshalJSONFromMatchesStdlib(t *testing.T) {
 			}
 			return `{"` + strings.TrimSpace(in) + `":1}`
 		}},
+		{"opts", func() any { return &ufOpts{} }, nil},
+		{"field-opts", func() any {
+			return &struct{ X ufOpts }{}
+		}, func(in string) string { return `{"X":` + in + `}` }},
+		{"field-opts-string-option", func() any {
+			return &struct {
+				X ufOpts `json:",string"`
+			}{}
+		}, func(in string) string { return `{"X":` + in + `}` }},
+		{"field-decline-string-option", func() any {
+			return &struct {
+				X ufDeclineInt `json:",string"`
+			}{X: 7}
+		}, func(in string) string { return `{"X":` + in + `}` }},
+		{"field-decline-string-option-pointer", func() any {
+			n := ufDeclineInt(7)
+			return &struct {
+				X *ufDeclineInt `json:",string"`
+			}{X: &n}
+		}, func(in string) string { return `{"X":` + in + `}` }},
+		{"mutate", func() any { return &ufMutate{} }, nil},
+		{"partial", func() any { return &ufPartial{} }, nil},
 		{"embeds-number", func() any { return &struct{ stdjson.Number }{} }, nil},
 		{"field-number-string-option", func() any {
 			return &struct {
@@ -179,13 +231,17 @@ func TestUnmarshal_UnmarshalJSONFromMatchesStdlib(t *testing.T) {
 		{"any-holding-pointer", func() any { var x any = &ufValue{}; return &x }, nil},
 		{"bytes-of-method-byte", func() any { return &[]ufByte{} }, nil},
 	}
-	// The inputs used, where not all are. Into a slice, a value that isn't
-	// an array, a string or null gives an *UnmarshalTypeError whose Value
-	// differs from encoding/json's, for every slice type (#90). As a map
-	// key, an input with a string inside isn't valid JSON.
+	// The inputs used, where not all are. Into a slice or a struct, a value
+	// of another kind gives an *UnmarshalTypeError whose Value differs from
+	// encoding/json's, for every slice and struct type (#90); a struct
+	// whose method declines is decoded as a struct. As a map key, an input
+	// with a string inside isn't valid JSON.
+	objectOrNull := func(in string) bool { return in == `{}` || in == `{"A":1,"S":"s"}` || in == `null` }
 	only := map[string]func(in string) bool{
-		"bytes-of-method-byte": func(in string) bool { return strings.IndexAny(in[:1], `["n`) == 0 },
-		"map-key":              func(in string) bool { return !strings.Contains(strings.Trim(in, ` "`), `"`) },
+		"bytes-of-method-byte":    func(in string) bool { return strings.IndexAny(in[:1], `["n`) == 0 },
+		"unsupported-plain":       objectOrNull,
+		"field-unsupported-plain": objectOrNull,
+		"map-key":                 func(in string) bool { return !strings.Contains(strings.Trim(in, ` "`), `"`) },
 	}
 	for _, dst := range dests {
 		for _, in := range unmarshalFromInputs {
@@ -317,4 +373,58 @@ func requireSameUnmarshalFromError(t *testing.T, want, got error) {
 	require.Equal(t, wantTE.Value, gotTE.Value, "Value")
 	require.Equal(t, wantTE.Type, gotTE.Type, "Type")
 	require.Equal(t, fmt.Sprint(wantTE.Err), fmt.Sprint(gotTE.Err), "Err")
+}
+
+// ufPlain and ufDecline are the same struct, but ufDecline's
+// UnmarshalJSONFrom declines.
+type (
+	ufPlain struct {
+		A string
+		B jsoncolor.RawMessage
+		N jsoncolor.Number
+	}
+	ufDecline ufPlain
+)
+
+func (u *ufDecline) UnmarshalJSONFrom(*jsontext.Decoder) error { return errors.ErrUnsupported }
+
+// TestParse_UnmarshalJSONFromDeclines checks that a value whose
+// UnmarshalJSONFrom declines is decoded as it would be without the method,
+// with Parse's flags, which encoding/json doesn't have: the same value,
+// sharing the input's memory where it would, the same error, and the same
+// rest of the input.
+func TestParse_UnmarshalJSONFromDeclines(t *testing.T) {
+	docs := []string{
+		`{"a":"x","b":[1],"n":2} `, `{"A":"x","B":[1],"N":2}`, `{"A":"x\ty"}`,
+		`null`, `1`, `[]`, `{"A":1}`,
+	}
+	flags := []jsoncolor.ParseFlags{
+		0, jsoncolor.DontMatchCaseInsensitiveStructFields, jsoncolor.ZeroCopy,
+		jsoncolor.ZeroCopy | jsoncolor.DontMatchCaseInsensitiveStructFields, jsoncolor.DisallowUnknownFields,
+	}
+	for _, doc := range docs {
+		for _, f := range flags {
+			in := []byte(doc)
+			var plain ufPlain
+			var decl ufDecline
+			plainRest, plainErr := jsoncolor.Parse(in, &plain, f)
+			declRest, declErr := jsoncolor.Parse(in, &decl, f)
+			require.Equal(t, plain, ufPlain(decl), "%s %v", doc, f)
+			require.Equal(t, fmt.Sprint(plainErr), strings.ReplaceAll(fmt.Sprint(declErr), "ufDecline", "ufPlain"), "%s %v", doc, f)
+			require.Equal(t, string(plainRest), string(declRest), "%s %v", doc, f)
+			require.Equal(t, sharesMemory(in, []byte(plain.A)), sharesMemory(in, []byte(decl.A)), "A: %s %v", doc, f)
+			require.Equal(t, sharesMemory(in, plain.B), sharesMemory(in, decl.B), "B: %s %v", doc, f)
+			require.Equal(t, sharesMemory(in, []byte(plain.N)), sharesMemory(in, []byte(decl.N)), "N: %s %v", doc, f)
+		}
+	}
+}
+
+// sharesMemory reports whether b, if not empty, is within in.
+func sharesMemory(in, b []byte) bool {
+	if len(b) == 0 {
+		return false
+	}
+	start := uintptr(unsafe.Pointer(unsafe.SliceData(in)))
+	p := uintptr(unsafe.Pointer(unsafe.SliceData(b)))
+	return p >= start && p < start+uintptr(len(in))
 }

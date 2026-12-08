@@ -42,6 +42,16 @@ func constructStringOptionDecodeFunc(t reflect.Type, ptr bool) decodeFunc {
 	if !ptr {
 		return decode
 	}
+	return constructStringOptionPointerDecodeFunc(t, decode)
+}
+
+// constructStringOptionPointerDecodeFunc returns the decoder of a pointer
+// to t for a struct field with the string option, given decode, which
+// decodes a t for that field. As in encoding/json, null sets the pointer
+// to nil; anything else is decoded into what it points to, which is
+// allocated first, and then a JSON string that is exactly "null" sets it
+// to nil.
+func constructStringOptionPointerDecodeFunc(t reflect.Type, decode decodeFunc) decodeFunc {
 	return func(d decoder, b []byte, p unsafe.Pointer) ([]byte, error) {
 		r, err := d.decodePointer(b, p, t, decode)
 		if err == nil && hasPrefix(b, `"null"`) {
