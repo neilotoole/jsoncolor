@@ -76,7 +76,8 @@ const (
 	// known to be valid json (e.g., they were created by json.Unmarshal).
 	// A trusted message that turns out not to be valid JSON is written
 	// without colors, but U+2028 and U+2029 are still escaped wherever
-	// they are, and so are <, > and & with EscapeHTML.
+	// they are, and with EscapeHTML, <, > and & in what look like its
+	// strings.
 	TrustRawMessage
 )
 
@@ -129,6 +130,11 @@ const (
 
 // Append acts like Marshal but appends the json representation to b instead of
 // always reallocating a new slice.
+//
+// The memory x refers to must not overlap b's spare capacity,
+// b[len(b):cap(b)], which the output is written to: it can be overwritten
+// before it is read. A RawMessage passed as x itself is the exception; it
+// is copied first if it overlaps.
 //
 // The indentr argument controls indentation. Pass nil for compact output, or
 // construct an [Indenter] via [NewIndenter] to indent the output. The clrs
@@ -958,8 +964,8 @@ func (enc *Encoder) SetSortMapKeys(on bool) {
 // SetTrustRawMessage skips value checking when encoding a raw json message. It should only
 // be used if the values are known to be valid json, e.g. because they were originally created
 // by json.Unmarshal. A trusted message that turns out not to be valid JSON is written without
-// colors, but U+2028 and U+2029 are still escaped wherever they are, and so are <, > and &
-// with HTML escaping.
+// colors, but U+2028 and U+2029 are still escaped wherever they are, and with HTML escaping,
+// <, > and & in what look like its strings.
 func (enc *Encoder) SetTrustRawMessage(on bool) {
 	if on {
 		enc.flags |= TrustRawMessage

@@ -1566,6 +1566,13 @@ func (e encoder) encodeRawMessage(b []byte, p unsafe.Pointer) ([]byte, error) {
 		}
 	}
 
+	if spareOverlaps(b, s) {
+		// The message is in b's spare capacity, as when the caller appends
+		// to the buffer that holds it: writing would overwrite what is
+		// still to be read, as soon as the output grows past the input.
+		s = bytes.Clone(s)
+	}
+
 	b, err := e.appendRawMessageTokens(b, s)
 	if err != nil && trusted {
 		// The message was trusted but is not well-formed JSON. Per the
@@ -1577,21 +1584,20 @@ func (e encoder) encodeRawMessage(b []byte, p unsafe.Pointer) ([]byte, error) {
 }
 
 // appendRawMessageVerbatim appends a (possibly malformed) trusted RawMessage to
-// b without colorization. It escapes U+2028 and U+2029 wherever they are,
-// since s can't be parsed to find its strings, applies HTML escaping when
-// EscapeHTML is set, and best-effort indentation when an indenter is
-// configured.
+// b without colorization. With EscapeHTML, it is compacted and <, > and & in
+// what look like its strings are escaped, as before. U+2028 and U+2029 are
+// then escaped wherever they are, since s can't be parsed to find its
+// strings. With an indenter, it is indented as well as it can be.
 func (e encoder) appendRawMessageVerbatim(b, s []byte) ([]byte, error) {
+	if (e.flags & EscapeHTML) != 0 {
+		s = appendCompactEscapeHTML(nil, s)
+	}
+
 	if !e.indentr.enabled() {
-		if (e.flags & EscapeHTML) != 0 {
-			return appendCompactEscapeHTML(b, s), nil
-		}
 		return appendEscapeLineTerminators(b, s), nil
 	}
 
-	if (e.flags & EscapeHTML) != 0 {
-		s = appendCompactEscapeHTML(nil, s)
-	} else if bytes.IndexByte(s, 0xE2) >= 0 {
+	if bytes.IndexByte(s, 0xE2) >= 0 {
 		s = appendEscapeLineTerminators(nil, s)
 	}
 
@@ -1774,6 +1780,18 @@ func (e encoder) appendRawMessageScalar(b []byte, v RawValue, isKey, lineTerms b
 		b = append(b, v...)
 	}
 	return append(b, ansiReset...)
+}
+
+// spareOverlaps reports whether s lies, at least in part, in the spare
+// capacity of b, b[len(b):cap(b)], which appending to b writes to.
+func spareOverlaps(b, s []byte) bool {
+	n := cap(b) - len(b)
+	if n == 0 || len(s) == 0 {
+		return false
+	}
+	spare := uintptr(unsafe.Pointer(unsafe.SliceData(b))) + uintptr(len(b))
+	start := uintptr(unsafe.Pointer(unsafe.SliceData(s)))
+	return start < spare+uintptr(n) && spare < start+uintptr(len(s))
 }
 
 // appendStringToken appends s, a valid JSON string, quotes included, from
