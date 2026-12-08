@@ -167,6 +167,9 @@ func TestKnownDiffsStillFail(t *testing.T) {
 	if testing.Short() {
 		t.Skip("runs the tests again")
 	}
+	if len(knownDiffs) == 0 {
+		t.Skip("no known differences")
+	}
 	tops := map[string]bool{}
 	for pattern := range knownDiffs {
 		tops[strings.SplitN(pattern, "/", 2)[0]] = true
@@ -177,10 +180,11 @@ func TestKnownDiffsStillFail(t *testing.T) {
 	cmd.Env = append(os.Environ(), knownDiffsEnv+"=run")
 	out, err := cmd.CombinedOutput()
 	// The known differences fail, so the child exits 1, as a test binary
-	// does when tests fail. Anything else, such as a panic, a timeout, or
-	// no failure at all, means the run didn't go as expected.
+	// does when tests fail, or 0 if none of them does any more, which the
+	// checks below report entry by entry. Anything else, such as a panic
+	// or a timeout, means the run didn't go as expected.
 	var exitErr *exec.ExitError
-	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
+	if err != nil && (!errors.As(err, &exitErr) || exitErr.ExitCode() != 1) {
 		t.Fatalf("running the known differences: %v\n%s", err, out)
 	}
 
