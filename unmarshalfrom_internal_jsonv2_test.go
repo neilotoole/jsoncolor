@@ -69,6 +69,15 @@ func TestLegacyUnmarshalError(t *testing.T) {
 	var se *SyntaxError
 	require.ErrorAs(t, legacyUnmarshalError(&n, syntactic, opts), &se)
 
+	unknown := jsonv2.Unmarshal([]byte(`{"unexpected":1}`), &struct{}{}, jsonv2.RejectUnknownMembers(true))
+	require.IsType(t, &jsonv2.SemanticError{}, unknown)
+	require.EqualError(t, legacyUnmarshalError(&n, unknown, opts), `json: unknown field "unexpected"`)
+
+	nilDest := jsonv2.Unmarshal([]byte(`0`), nil)
+	require.IsType(t, &jsonv2.SemanticError{}, nilDest)
+	var iue *InvalidUnmarshalError
+	require.ErrorAs(t, legacyUnmarshalError(&n, nilDest, opts), &iue)
+
 	other := errors.New("other")
 	require.Same(t, other, legacyUnmarshalError(&n, other, opts))
 }

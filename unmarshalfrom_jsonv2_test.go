@@ -9,6 +9,7 @@ import (
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
+	"io"
 	"reflect"
 	"slices"
 	"strings"
@@ -50,6 +51,14 @@ type (
 	ufMutate struct{ S string }
 	// ufPartial reads only the first token of the value.
 	ufPartial struct{ S string }
+	// ufEOF returns io.EOF, without reading.
+	ufEOF struct{ S string }
+	// ufStrictV2 decodes the value with json/v2's own error reporting and
+	// rejecting unknown members.
+	ufStrictV2 struct{ A int }
+	// ufNilDest decodes the value into nil, with json/v2's own error
+	// reporting.
+	ufNilDest struct{ S string }
 	// ufOuter has ufValue's method, promoted from its embedded field.
 	ufOuter struct {
 		ufValue
@@ -117,6 +126,19 @@ func (u *ufMutate) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 		return err
 	}
 	return errors.ErrUnsupported
+}
+
+func (u *ufEOF) UnmarshalJSONFrom(*jsontext.Decoder) error { return io.EOF }
+
+func (u *ufStrictV2) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+	var v struct{ A int }
+	err := jsonv2.UnmarshalDecode(dec, &v, jsonv2.RejectUnknownMembers(true), stdjson.ReportErrorsWithLegacySemantics(false))
+	u.A = v.A
+	return err
+}
+
+func (u *ufNilDest) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+	return jsonv2.UnmarshalDecode(dec, nil, stdjson.ReportErrorsWithLegacySemantics(false))
 }
 
 func (u *ufPartial) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
@@ -221,6 +243,12 @@ func TestUnmarshal_UnmarshalJSONFromMatchesStdlib(t *testing.T) {
 			}{X: &n}
 		}, func(in string) string { return `{"X":` + in + `}` }},
 		{"mutate", func() any { return &ufMutate{} }, nil},
+		{"eof", func() any { return &ufEOF{} }, nil},
+		{"field-eof", func() any {
+			return &struct{ X ufEOF }{}
+		}, func(in string) string { return `{"X":` + in + `}` }},
+		{"strict-v2", func() any { return &ufStrictV2{} }, nil},
+		{"nil-dest", func() any { return &ufNilDest{} }, nil},
 		{"partial", func() any { return &ufPartial{} }, nil},
 		{"embeds-number", func() any { return &struct{ stdjson.Number }{} }, nil},
 		{"field-number-string-option", func() any {
@@ -427,4 +455,28 @@ func sharesMemory(in, b []byte) bool {
 	start := uintptr(unsafe.Pointer(unsafe.SliceData(in)))
 	p := uintptr(unsafe.Pointer(unsafe.SliceData(b)))
 	return p >= start && p < start+uintptr(len(in))
+}
+
+// TestDecoder_UnmarshalJSONFromEOF checks that io.EOF from UnmarshalJSONFrom
+// is an error about the value, not the end of the stream, as in
+// encoding/json: the next value is still decoded, and only then does the
+// stream end.
+func TestDecoder_UnmarshalJSONFromEOF(t *testing.T) {
+	const in = `{} 42`
+	std := stdjson.NewDecoder(strings.NewReader(in))
+	jc := jsoncolor.NewDecoder(strings.NewReader(in))
+
+	var wantV, gotV ufEOF
+	wantErr, gotErr := std.Decode(&wantV), jc.Decode(&gotV)
+	require.IsType(t, wantErr, gotErr)
+	require.Equal(t, wantErr.Error(), gotErr.Error())
+	require.NotErrorIs(t, gotErr, io.EOF)
+
+	var wantN, gotN int
+	require.NoError(t, std.Decode(&wantN))
+	require.NoError(t, jc.Decode(&gotN))
+	require.Equal(t, wantN, gotN)
+
+	require.ErrorIs(t, std.Decode(&wantN), io.EOF)
+	require.ErrorIs(t, jc.Decode(&gotN), io.EOF)
 }

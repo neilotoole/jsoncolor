@@ -8,6 +8,7 @@ import (
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
 	"errors"
+	"io"
 	"reflect"
 	"strings"
 	"sync"
@@ -68,7 +69,11 @@ var (
 //     this decoder's flags.
 //   - If it doesn't read exactly one value, or declines after reading, it
 //     fails with json/v2's error for that.
-//   - Its own error is returned as it is.
+//   - Its own error is returned as encoding/json returns it: as it is,
+//     but for json/v2's errors, which are converted to encoding/json's,
+//     and io.EOF, which means the value ended early. (As for an error
+//     from UnmarshalJSON, an *UnmarshalTypeError then has the struct
+//     field's path added to it, in place, which encoding/json doesn't do.)
 //
 // The method reads a decoder of the value alone, not of the enclosing
 // document, so jsontext.Decoder state that depends on position, such as
@@ -101,6 +106,13 @@ func (d decoder) decodeJSONUnmarshalerFrom(b []byte, p unsafe.Pointer, t reflect
 	case *jsonv2.SemanticError, *jsontext.SyntacticError:
 		err = legacyUnmarshalError(x, err, opts)
 	}
+	if err == io.EOF { //nolint:errorlint // encoding/json converts only io.EOF itself
+		// encoding/json reserves io.EOF for the end of a stream: from a
+		// method, it means the value ended early. Its offset there is the
+		// end of the input, which isn't known here, as for jsoncolor's
+		// other syntax errors from decoding (#90).
+		err = newSyntaxError("unexpected end of JSON input", 0)
+	}
 	return r, err
 }
 
@@ -113,9 +125,10 @@ func (d decoder) decodeJSONUnmarshalerFrom(b []byte, p unsafe.Pointer, t reflect
 // function, with opts, by json/v2's UnmarshalDecode, which applies it.
 // That relies on behavior Go 1.27 has but doesn't document: that with
 // encoding/json's options the function's error comes back unwrapped, and
-// that UnmarshalDecode then converts it. If it doesn't, or the call fails
-// otherwise, err is returned as it is. TestLegacyUnmarshalError checks
-// that the conversion still happens.
+// that UnmarshalDecode then converts it, to an *UnmarshalTypeError, a
+// *SyntaxError, an *InvalidUnmarshalError, or the error for an unknown
+// field. If the call ever returns no error, err is returned as it is, so
+// that it isn't lost. TestLegacyUnmarshalError checks the conversions.
 func legacyUnmarshalError(x any, err error, opts jsonv2.Options) error {
 	fn := jsonv2.UnmarshalFromFunc(func(dec *jsontext.Decoder, _ any) error {
 		if serr := dec.SkipValue(); serr != nil {
@@ -124,12 +137,10 @@ func legacyUnmarshalError(x any, err error, opts jsonv2.Options) error {
 		return err
 	})
 	dec := jsontext.NewDecoder(strings.NewReader("0"), opts)
-	switch got := jsonv2.UnmarshalDecode(dec, x, jsonv2.WithUnmarshalers(fn)); got.(type) { //nolint:errorlint // only these, unwrapped, are the conversion's
-	case *UnmarshalTypeError, *SyntaxError:
+	if got := jsonv2.UnmarshalDecode(dec, x, jsonv2.WithUnmarshalers(fn)); got != nil {
 		return got
-	default:
-		return err
 	}
+	return err
 }
 
 // unmarshalerFromOptions returns the options encoding/json passes an
