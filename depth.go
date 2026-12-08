@@ -288,7 +288,8 @@ const (
 
 // decodeChecked is set in a decoder's flags, which ParseFlags doesn't use,
 // while decodeInterface decodes a value it has parsed, and so checked: the
-// values nested in it aren't parsed again.
+// objects and arrays nested in it aren't parsed again. (Scalars are, which
+// costs little, so that the decoder of each gets the value alone.)
 const decodeChecked ParseFlags = 1 << 30
 
 // decodeInternalFlags are the bits of a decoder's flags that are its own
