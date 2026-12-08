@@ -1,0 +1,123 @@
+package jsoncolor_test
+
+import (
+	"errors"
+	"strconv"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/neilotoole/jsoncolor"
+)
+
+// These tests pin values that Unmarshal decodes as Go 1.27's encoding/json
+// does by default, in both experiment modes (#98, #107).
+// TestUnmarshal_LegacyOptionsMatchStdlib compares the same cases with
+// encoding/json directly, under the jsonv2 experiment.
+
+// nullJSON has a pointer-receiver UnmarshalJSON that records what it got.
+type nullJSON struct{ Got string }
+
+func (n *nullJSON) UnmarshalJSON(b []byte) error { n.Got = string(b); return nil }
+
+// TestUnmarshal_NullCallsUnmarshalJSON checks that null is passed to the
+// pointer-receiver UnmarshalJSON of a value that isn't a pointer, at the top
+// level, as a field, and as an element, and that a pointer is still set to
+// nil without calling it.
+func TestUnmarshal_NullCallsUnmarshalJSON(t *testing.T) {
+	var v nullJSON
+	require.NoError(t, jsoncolor.Unmarshal([]byte(`null`), &v))
+	require.Equal(t, "null", v.Got)
+
+	var s struct {
+		V nullJSON
+		P *nullJSON
+	}
+	s.P = &nullJSON{Got: "orig"}
+	require.NoError(t, jsoncolor.Unmarshal([]byte(`{"V":null,"P":null}`), &s))
+	require.Equal(t, "null", s.V.Got)
+	require.Nil(t, s.P)
+
+	a := []nullJSON{{Got: "orig"}}
+	require.NoError(t, jsoncolor.Unmarshal([]byte(`[null]`), &a))
+	require.Equal(t, []nullJSON{{Got: "null"}}, a)
+}
+
+// TestUnmarshal_ShortArrayZeroesRest checks that a JSON array shorter than
+// a Go array leaves the rest of it zero.
+func TestUnmarshal_ShortArrayZeroesRest(t *testing.T) {
+	a := [3]int{7, 8, 9}
+	require.NoError(t, jsoncolor.Unmarshal([]byte(`[1]`), &a))
+	require.Equal(t, [3]int{1, 0, 0}, a)
+
+	require.NoError(t, jsoncolor.Unmarshal([]byte(`[ ]`), &a))
+	require.Equal(t, [3]int{}, a)
+
+	type pair struct{ A, B int }
+	p := [2]pair{{1, 2}, {3, 4}}
+	require.NoError(t, jsoncolor.Unmarshal([]byte(`[{"A":9}]`), &p))
+	require.Equal(t, [2]pair{{9, 2}, {0, 0}}, p)
+
+	one, two := 1, 2
+	ptrs := [2]*int{&one, &two}
+	require.NoError(t, jsoncolor.Unmarshal([]byte(`[null]`), &ptrs))
+	require.Equal(t, [2]*int{nil, nil}, ptrs)
+}
+
+// TestUnmarshal_EmptyArrayNewSlice checks that an empty JSON array makes a
+// new empty slice, not the old one cut to length 0, and that a shorter
+// non-empty one still reuses the old backing array.
+func TestUnmarshal_EmptyArrayNewSlice(t *testing.T) {
+	s := []int{1, 2, 3}
+	require.NoError(t, jsoncolor.Unmarshal([]byte(`[]`), &s))
+	require.NotNil(t, s)
+	require.Empty(t, s)
+	require.Zero(t, cap(s))
+
+	s = []int{1, 2, 3}
+	require.NoError(t, jsoncolor.Unmarshal([]byte(`[5]`), &s))
+	require.Equal(t, []int{5}, s)
+	require.Equal(t, 3, cap(s))
+}
+
+// TestUnmarshal_AnyHoldingNilPointer checks that an interface holding a nil
+// pointer is decoded into as if it were nil.
+func TestUnmarshal_AnyHoldingNilPointer(t *testing.T) {
+	type pair struct{ A, B int }
+	for in, want := range map[string]any{
+		`{"B":2}`: map[string]any{"B": float64(2)},
+		`[1]`:     []any{float64(1)},
+		`"s"`:     "s",
+		`null`:    nil,
+	} {
+		var v any = (*pair)(nil)
+		require.NoError(t, jsoncolor.Unmarshal([]byte(in), &v), in)
+		require.Equal(t, want, v, in)
+	}
+}
+
+// TestUnmarshal_QuotedNumber checks that a JSON string holding a valid
+// number decodes into a Number, and that any other string is an
+// *UnmarshalTypeError naming the string as it is in the input, wrapping
+// strconv.ErrSyntax.
+func TestUnmarshal_QuotedNumber(t *testing.T) {
+	for in, want := range map[string]jsoncolor.Number{
+		`"1.5"`:  "1.5",
+		`"-2e3"`: "-2e3",
+		`"0"`:    "0",
+	} {
+		var n jsoncolor.Number
+		require.NoError(t, jsoncolor.Unmarshal([]byte(in), &n), in)
+		require.Equal(t, want, n, in)
+	}
+
+	for _, in := range []string{`"abc"`, `""`, `" 1"`, `"01"`, `"1 "`, `"-"`, `"1."`} {
+		var n jsoncolor.Number
+		err := jsoncolor.Unmarshal([]byte(in), &n)
+		var te *jsoncolor.UnmarshalTypeError
+		require.ErrorAs(t, err, &te, in)
+		require.Equal(t, "string "+in, te.Value, in)
+		require.True(t, errors.Is(err, strconv.ErrSyntax), in)
+		require.Empty(t, n, in)
+	}
+}

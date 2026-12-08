@@ -259,9 +259,11 @@ func (d decoder) decodeNumber(b []byte, p unsafe.Pointer) ([]byte, error) {
 	if hasNullPrefix(b) {
 		return b[4:], nil
 	}
-
 	v, r, err := parseNumber(b)
 	if err != nil {
+		if len(b) != 0 && b[0] == '"' {
+			return d.decodeQuotedNumber(b, p)
+		}
 		return inputError(b, numberType)
 	}
 
@@ -271,6 +273,23 @@ func (d decoder) decodeNumber(b []byte, p unsafe.Pointer) ([]byte, error) {
 		*(*Number)(p) = Number(v)
 	}
 
+	return r, nil
+}
+
+// decodeQuotedNumber decodes b, a JSON string, into the Number p points to,
+// as encoding/json does in Go 1.27: a string that holds a valid JSON number
+// is that number, and any other string is an *UnmarshalTypeError that names
+// the string as it is in the input, with an error of invalid syntax (#107).
+func (d decoder) decodeQuotedNumber(b []byte, p unsafe.Pointer) ([]byte, error) {
+	s, r, _, err := parseStringUnquote(b, nil)
+	if err != nil {
+		return r, err
+	}
+	if _, rest, err := parseNumber(s); err != nil || len(rest) != 0 {
+		e := &UnmarshalTypeError{Value: "string " + string(b[:len(b)-len(r)]), Type: numberType}
+		return r, unmarshalTypeErrorWithErr(e, strconv.ErrSyntax)
+	}
+	*(*Number)(p) = Number(s)
 	return r, nil
 }
 
@@ -520,10 +539,14 @@ func (d decoder) decodeArray(b []byte, p unsafe.Pointer, n int, size uintptr, t 
 			case ',':
 				b = skipSpaces(b[1:])
 			case ']':
+				zeroArrayFrom(p, t, i)
 				return b[1:], nil
 			default:
 				return b, syntaxError(b, "expected ',' after array element but found '%c'", b[0])
 			}
+		} else if len(b) != 0 && b[0] == ']' {
+			zeroArrayFrom(p, t, 0)
+			return b[1:], nil
 		}
 
 		b, err = decode(d, b, unsafe.Pointer(uintptr(p)+(uintptr(i)*size)))
@@ -567,6 +590,16 @@ func (d decoder) decodeArray(b []byte, p unsafe.Pointer, n int, size uintptr, t 
 	}
 }
 
+// zeroArrayFrom zeroes the elements from i of the array of type t that p
+// points to: as in encoding/json, a JSON array shorter than a Go array
+// leaves the rest of it zero, not as it was (#107).
+func zeroArrayFrom(p unsafe.Pointer, t reflect.Type, i int) {
+	a := reflect.NewAt(t, p).Elem()
+	for ; i < a.Len(); i++ {
+		a.Index(i).SetZero()
+	}
+}
+
 // This is a placeholder used to construct non-nil empty slices.
 var empty struct{}
 
@@ -601,8 +634,10 @@ func (d decoder) decodeSlice(b []byte, p unsafe.Pointer, size uintptr, t reflect
 		b = skipSpaces(b)
 
 		if len(b) != 0 && b[0] == ']' {
-			if s.data == nil {
-				s.data = unsafe.Pointer(&empty)
+			if s.len == 0 {
+				// As in encoding/json, an empty JSON array is a new empty
+				// slice, not the old one cut to length 0 (#107).
+				s.data, s.cap = unsafe.Pointer(&empty), 0
 			}
 			return b[1:], nil
 		}
@@ -1024,15 +1059,13 @@ func (d decoder) decodeInterface(b []byte, p unsafe.Pointer) ([]byte, error) {
 	val := *(*interface{})(p)
 	*(*interface{})(p) = nil
 
-	if t := reflect.TypeOf(val); t != nil && t.Kind() == reflect.Pointer {
-		if v := reflect.ValueOf(val); v.IsNil() || t.Elem().Kind() != reflect.Pointer {
-			// If the destination is nil the only value that is OK to decode is
-			// `null`, and the encoding/json package always nils the destination
-			// interface value in this case.
-			if hasNullPrefix(b) {
-				*(*interface{})(p) = nil
-				return b[4:], nil
-			}
+	// As in encoding/json, an interface that holds a nil pointer is decoded
+	// into as if it were nil, rather than through the pointer (#107).
+	if t := reflect.TypeOf(val); t != nil && t.Kind() == reflect.Pointer && !reflect.ValueOf(val).IsNil() {
+		if t.Elem().Kind() != reflect.Pointer && hasNullPrefix(b) {
+			// encoding/json nils the interface for null.
+			*(*interface{})(p) = nil
+			return b[4:], nil
 		}
 
 		parsedBytes, err := Parse(b, val, d.flags)
@@ -1149,7 +1182,10 @@ func (d decoder) decodeJSONUnmarshaler(b []byte, p unsafe.Pointer, t reflect.Typ
 		return b, err
 	}
 
-	if len(v) != 0 && v[0] == 'n' { // null
+	// null leaves a pointer as it is, as decodePointer sets it, but is
+	// passed to the method of an addressable value whose pointer has it, as
+	// in encoding/json (#107).
+	if len(v) != 0 && v[0] == 'n' && !pointer {
 		return b, nil
 	}
 

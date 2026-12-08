@@ -115,8 +115,36 @@ func TestUnmarshal_LegacyOptionsMatchStdlib(t *testing.T) {
 		{"merge/any-pointer-number", `7`, func() any { var x any = intp(3); return &x }},
 		{"merge/any-map", `{"b":2}`, func() any { var x any = map[string]any{"a": 1}; return &x }},
 		{"merge/any-pointer-pointer", `5`, func() any { y := intp(3); var x any = &y; return &x }},
-		// UnmarshalArrayFromAnyLength: extra elements are skipped.
+		// UnmarshalArrayFromAnyLength: extra elements are skipped, and the
+		// rest of the array past a shorter one's elements is zeroed (#107).
 		{"array/longer", `[1,2,3,4]`, func() any { var x [2]int; return &x }},
+		{"array/shorter", `[1]`, func() any { x := [3]int{7, 8, 9}; return &x }},
+		{"array/shorter-struct", `[{"A":9}]`, func() any { x := [2]v1cPair{{1, 2}, {3, 4}}; return &x }},
+		{"array/empty", `[]`, func() any { x := [3]int{7, 8, 9}; return &x }},
+		{"array/shorter-pointer", `[null]`, func() any { x := [2]*int{intp(1), intp(2)}; return &x }},
+		{"array/shorter-field", `{"A":[1]}`, func() any { x := struct{ A [2]int }{[2]int{7, 8}}; return &x }},
+		// An empty JSON array makes a new empty slice (#107).
+		{"slice/empty", `[]`, func() any { x := []int{1, 2, 3}; return &x }},
+		// null calls a pointer-receiver UnmarshalJSON on an addressable
+		// value that isn't a pointer (#107).
+		{"null/json-unmarshaler", `null`, func() any { x := v1cJSON{"orig"}; return &x }},
+		{"null/json-unmarshaler-field", `{"U":null}`, func() any { x := struct{ U v1cJSON }{v1cJSON{"orig"}}; return &x }},
+		{"null/json-unmarshaler-elem", `[null]`, func() any { x := []v1cJSON{{"orig"}}; return &x }},
+		{"null/json-unmarshaler-array-elem", `[null]`, func() any { x := [1]v1cJSON{{"orig"}}; return &x }},
+		{"null/json-unmarshaler-map-value", `{"a":null}`, func() any { x := map[string]v1cJSON{"a": {"orig"}}; return &x }},
+		{"null/json-unmarshaler-pointer-field", `{"U":null}`, func() any { x := struct{ U *v1cJSON }{&v1cJSON{"orig"}}; return &x }},
+		// An interface holding a nil pointer decodes as if it were nil
+		// (#107).
+		{"any/nil-pointer-object", `{"B":2}`, func() any { var x any = (*v1cPair)(nil); return &x }},
+		{"any/nil-pointer-array", `[1]`, func() any { var x any = (*[]int)(nil); return &x }},
+		{"any/nil-pointer-number", `1`, func() any { var x any = (*int)(nil); return &x }},
+		{"any/nil-pointer-null", `null`, func() any { var x any = (*int)(nil); return &x }},
+		// A JSON string holding a number decodes into a Number (#107).
+		{"number/quoted", `"1.5"`, func() any { var x stdjson.Number; return &x }},
+		{"number/quoted-field", `{"N":"-2e3"}`, func() any { var x struct{ N stdjson.Number }; return &x }},
+		{"number/quoted-invalid", `"abc"`, func() any { var x stdjson.Number; return &x }},
+		{"number/quoted-empty", `""`, func() any { var x stdjson.Number; return &x }},
+		{"number/quoted-spaces", `" 1"`, func() any { var x stdjson.Number; return &x }},
 		// FormatBytesWithLegacySemantics, FormatByteArrayAsArray and
 		// ParseBytesWithLooseRFC4648.
 		{"bytes/base64", `"AQI="`, func() any { var x []byte; return &x }},
