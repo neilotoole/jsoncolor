@@ -79,7 +79,7 @@ func constructStringOptionPointerDecodeFunc(t reflect.Type, decode decodeFunc) d
 //     "string", wrapping the *SyntaxError for the inner value.
 func (d decoder) decodeStringOption(b []byte, p unsafe.Pointer, t reflect.Type) ([]byte, error) {
 	if len(b) == 0 || b[0] != '"' {
-		v, r, err := parseValue(b)
+		v, r, err := d.parseValue(b)
 		switch {
 		case err != nil:
 			return r, err

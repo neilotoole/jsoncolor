@@ -542,7 +542,9 @@ func appendCoerceInvalidUTF8(b, s []byte) []byte {
 	return b
 }
 
-func parseObject(b []byte) ([]byte, []byte, error) {
+// parseObject parses the JSON object at the start of b, whose members are
+// depth objects and arrays deep (see parseValueAt).
+func parseObject(b []byte, depth int) ([]byte, []byte, error) {
 	if len(b) < 2 {
 		return nil, b[len(b):], unexpectedEOF(b)
 	}
@@ -599,7 +601,7 @@ func parseObject(b []byte) ([]byte, []byte, error) {
 		}
 		b = skipSpaces(b[1:])
 
-		_, b, err = parseValue(b)
+		_, b, err = parseValueAt(b, depth)
 		if err != nil {
 			return nil, b, err
 		}
@@ -608,7 +610,9 @@ func parseObject(b []byte) ([]byte, []byte, error) {
 	}
 }
 
-func parseArray(b []byte) ([]byte, []byte, error) {
+// parseArray parses the JSON array at the start of b, whose elements are
+// depth objects and arrays deep (see parseValueAt).
+func parseArray(b []byte, depth int) ([]byte, []byte, error) {
 	if len(b) < 2 {
 		return nil, b[len(b):], unexpectedEOF(b)
 	}
@@ -651,7 +655,7 @@ func parseArray(b []byte) ([]byte, []byte, error) {
 			}
 		}
 
-		_, b, err = parseValue(b)
+		_, b, err = parseValueAt(b, depth)
 		if err != nil {
 			return nil, b, err
 		}
@@ -660,13 +664,29 @@ func parseArray(b []byte) ([]byte, []byte, error) {
 	}
 }
 
+// parseValue parses the JSON value at the start of b, a value at the top
+// level: see parseValueAt.
 func parseValue(b []byte) ([]byte, []byte, error) {
+	return parseValueAt(b, 0)
+}
+
+// parseValueAt parses the JSON value at the start of b, returning it and
+// the rest of b. The value is within depth objects and arrays: one that
+// opens more than maxDepth fails with a *decodeDepthError, as encoding/json
+// fails, and so the recursion here is bounded.
+func parseValueAt(b []byte, depth int) ([]byte, []byte, error) {
 	if len(b) != 0 {
 		switch b[0] {
 		case '{':
-			return parseObject(b)
+			if depth >= maxDepth {
+				return nil, b, &decodeDepthError{rest: b[1:]}
+			}
+			return parseObject(b, depth+1)
 		case '[':
-			return parseArray(b)
+			if depth >= maxDepth {
+				return nil, b, &decodeDepthError{rest: b[1:]}
+			}
+			return parseArray(b, depth+1)
 		case '"':
 			return parseString(b)
 		case 'n':
