@@ -1201,32 +1201,24 @@ func (d decoder) decodeRawMessage(b []byte, p unsafe.Pointer) ([]byte, error) {
 	return r, err
 }
 
-func (d decoder) decodeJSONUnmarshaler(b []byte, p unsafe.Pointer, t reflect.Type, pointer bool) ([]byte, error) {
+// decodeJSONUnmarshaler decodes b with the UnmarshalJSON method of *T,
+// where T is t and p points to a T. The method is called for null too, as
+// in encoding/json: a pointer is set to nil by decodePointer before this
+// is reached (#107).
+func (d decoder) decodeJSONUnmarshaler(b []byte, p unsafe.Pointer, t reflect.Type) ([]byte, error) {
 	v, b, err := parseValue(b)
 	if err != nil {
 		return b, err
 	}
 
-	// null leaves a pointer as it is, as decodePointer sets it, but is
-	// passed to the method of an addressable value whose pointer has it, as
-	// in encoding/json (#107).
-	if len(v) != 0 && v[0] == 'n' && !pointer {
-		return b, nil
-	}
-
-	u := reflect.NewAt(t, p)
-	if !pointer {
-		u = u.Elem()
-		t = t.Elem()
-	}
-	if u.IsNil() {
-		u.Set(reflect.New(t))
-	}
-	um, _ := u.Interface().(Unmarshaler)
+	um, _ := reflect.NewAt(t, p).Interface().(Unmarshaler)
 	return b, um.UnmarshalJSON(v)
 }
 
-func (d decoder) decodeTextUnmarshaler(b []byte, p unsafe.Pointer, t reflect.Type, pointer bool) ([]byte, error) {
+// decodeTextUnmarshaler decodes b, a JSON string, with the UnmarshalText
+// method of *T, where T is t and p points to a T. null leaves the T as it
+// is.
+func (d decoder) decodeTextUnmarshaler(b []byte, p unsafe.Pointer, t reflect.Type) ([]byte, error) {
 	var value string
 
 	v, b, err := parseValue(b)
@@ -1246,15 +1238,7 @@ func (d decoder) decodeTextUnmarshaler(b []byte, p unsafe.Pointer, t reflect.Typ
 		if err != nil {
 			return b, err
 		}
-		u := reflect.NewAt(t, p)
-		if !pointer {
-			u = u.Elem()
-			t = t.Elem()
-		}
-		if u.IsNil() {
-			u.Set(reflect.New(t))
-		}
-		tu, _ := u.Interface().(encoding.TextUnmarshaler)
+		tu, _ := reflect.NewAt(t, p).Interface().(encoding.TextUnmarshaler)
 		return b, tu.UnmarshalText(s)
 	case '{':
 		value = valueObject
