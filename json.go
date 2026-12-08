@@ -74,6 +74,10 @@ const (
 	// TrustRawMessage is a performance optimization flag to skip value
 	// checking of raw messages. It should only be used if the values are
 	// known to be valid json (e.g., they were created by json.Unmarshal).
+	// A trusted message that turns out not to be valid JSON is written
+	// without colors, but U+2028 and U+2029 are still escaped wherever
+	// they are, and with EscapeHTML, <, > and & in what look like its
+	// strings.
 	TrustRawMessage
 )
 
@@ -126,6 +130,12 @@ const (
 
 // Append acts like Marshal but appends the json representation to b instead of
 // always reallocating a new slice.
+//
+// The output is written to b's spare capacity, b[len(b):cap(b)]. A
+// RawMessage, or the output of a MarshalJSON method, that lies there is
+// copied before it is written, so a RawMessage passed as x itself can share
+// b's memory. Other memory x refers to should not: earlier output can
+// overwrite it before it is read.
 //
 // The indentr argument controls indentation. Pass nil for compact output, or
 // construct an [Indenter] via [NewIndenter] to indent the output. The clrs
@@ -954,7 +964,9 @@ func (enc *Encoder) SetSortMapKeys(on bool) {
 
 // SetTrustRawMessage skips value checking when encoding a raw json message. It should only
 // be used if the values are known to be valid json, e.g. because they were originally created
-// by json.Unmarshal.
+// by json.Unmarshal. A trusted message that turns out not to be valid JSON is written without
+// colors, but U+2028 and U+2029 are still escaped wherever they are, and with HTML escaping,
+// <, > and & in what look like its strings.
 func (enc *Encoder) SetTrustRawMessage(on bool) {
 	if on {
 		enc.flags |= TrustRawMessage

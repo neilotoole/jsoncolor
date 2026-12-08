@@ -1566,29 +1566,39 @@ func (e encoder) encodeRawMessage(b []byte, p unsafe.Pointer) ([]byte, error) {
 		}
 	}
 
+	if spareOverlaps(b, s) {
+		// The message is in b's spare capacity, as when the caller appends
+		// to the buffer that holds it: writing would overwrite what is
+		// still to be read, as soon as the output grows past the input.
+		s = bytes.Clone(s)
+	}
+
 	b, err := e.appendRawMessageTokens(b, s)
 	if err != nil && trusted {
 		// The message was trusted but is not well-formed JSON. Per the
-		// TrustRawMessage contract, emit the bytes verbatim without validation
-		// or colorization.
+		// TrustRawMessage contract, emit the bytes without validation or
+		// colorization, escaped as appendRawMessageVerbatim describes.
 		return e.appendRawMessageVerbatim(b, s)
 	}
 	return b, err
 }
 
 // appendRawMessageVerbatim appends a (possibly malformed) trusted RawMessage to
-// b without colorization. It applies HTML escaping when EscapeHTML is set, and
-// best-effort indentation when an indenter is configured.
+// b without colorization. With EscapeHTML, it is compacted and <, > and & in
+// what look like its strings are escaped, as before. U+2028 and U+2029 are
+// then escaped wherever they are, since s can't be parsed to find its
+// strings. With an indenter, it is indented as well as it can be.
 func (e encoder) appendRawMessageVerbatim(b, s []byte) ([]byte, error) {
-	if !e.indentr.enabled() {
-		if (e.flags & EscapeHTML) != 0 {
-			return appendCompactEscapeHTML(b, s), nil
-		}
-		return append(b, s...), nil
-	}
-
 	if (e.flags & EscapeHTML) != 0 {
 		s = appendCompactEscapeHTML(nil, s)
+	}
+
+	if !e.indentr.enabled() {
+		return appendEscapeLineTerminators(b, s), nil
+	}
+
+	if bytes.IndexByte(s, 0xE2) >= 0 {
+		s = appendEscapeLineTerminators(nil, s)
 	}
 
 	// Indent reproduces the standard library's indentation. The "prefix" arg is
@@ -1634,6 +1644,10 @@ func (e encoder) appendRawMessageTokens(b, s []byte) ([]byte, error) {
 
 	stack := make([]rawFrame, 0, 8)
 
+	// U+2028 and U+2029 start with 0xE2, which most messages don't hold:
+	// one scan of the message spares checking each string for them.
+	lineTerms := bytes.IndexByte(s, 0xE2) >= 0
+
 	tok := NewTokenizer(s)
 	for tok.Next() {
 		d := tok.Delim
@@ -1677,7 +1691,7 @@ func (e encoder) appendRawMessageTokens(b, s []byte) ([]byte, error) {
 			e.indentr.push()
 			stack = append(stack, rawFrame{isObject: d == '{'})
 		default:
-			b = e.appendRawMessageScalar(b, tok.Value, isKey)
+			b = e.appendRawMessageScalar(b, tok.Value, isKey, lineTerms)
 		}
 	}
 
@@ -1731,7 +1745,9 @@ func (e encoder) appendRawMessageItemPrefix(b []byte, stack []rawFrame, isKey bo
 // token bytes v are the raw JSON representation (e.g. a quoted string,
 // number, true/false, or null). isKey reports whether the token is an object
 // key, which is colorized using the Key color rather than the value colors.
-func (e encoder) appendRawMessageScalar(b []byte, v RawValue, isKey bool) []byte {
+// lineTerms reports that the message may hold U+2028 or U+2029, which a
+// string is then checked for.
+func (e encoder) appendRawMessageScalar(b []byte, v RawValue, isKey, lineTerms bool) []byte {
 	escapeHTML := (e.flags & EscapeHTML) != 0
 
 	var clr Color
@@ -1751,19 +1767,64 @@ func (e encoder) appendRawMessageScalar(b []byte, v RawValue, isKey bool) []byte
 	}
 
 	if len(clr) == 0 {
-		if escapeHTML && v.String() {
-			return appendCompactEscapeHTML(b, v)
+		if v.String() && (escapeHTML || lineTerms) {
+			return appendStringToken(b, v, escapeHTML)
 		}
 		return append(b, v...)
 	}
 
 	b = append(b, clr...)
-	if escapeHTML && v.String() {
-		b = appendCompactEscapeHTML(b, v)
+	if v.String() && (escapeHTML || lineTerms) {
+		b = appendStringToken(b, v, escapeHTML)
 	} else {
 		b = append(b, v...)
 	}
 	return append(b, ansiReset...)
+}
+
+// spareOverlaps reports whether s lies, at least in part, in the spare
+// capacity of b, b[len(b):cap(b)], which appending to b writes to.
+func spareOverlaps(b, s []byte) bool {
+	n := cap(b) - len(b)
+	if n == 0 || len(s) == 0 {
+		return false
+	}
+	spare := uintptr(unsafe.Pointer(unsafe.SliceData(b))) + uintptr(len(b))
+	start := uintptr(unsafe.Pointer(unsafe.SliceData(s)))
+	return start < spare+uintptr(n) && spare < start+uintptr(len(s))
+}
+
+// appendStringToken appends s, a valid JSON string, quotes included, from
+// a RawMessage or a MarshalJSON method's output. As in Go 1.27's
+// encoding/json, U+2028 and U+2029 are always escaped, and <, > and & are
+// escaped if html is set; the rest is kept as it is, escapes included.
+func appendStringToken(b, s []byte, html bool) []byte {
+	if html {
+		return appendCompactEscapeHTML(b, s)
+	}
+	return appendEscapeLineTerminators(b, s)
+}
+
+// appendEscapeLineTerminators appends src to dst with each U+2028 and
+// U+2029 written as \u2028 and \u2029. They are valid in a JSON string, but
+// end a line in JavaScript before ES2019, so encoding/json escapes them.
+func appendEscapeLineTerminators(dst, src []byte) []byte {
+	for {
+		i := bytes.IndexByte(src, 0xE2)
+		if i < 0 {
+			return append(dst, src...)
+		}
+		// U+2028 and U+2029 are E2 80 A8 and E2 80 A9.
+		if i+2 < len(src) && src[i+1] == 0x80 && src[i+2]&^1 == 0xA8 {
+			dst = append(dst, src[:i]...)
+			dst = append(dst, `\u202`...)
+			dst = append(dst, hex[src[i+2]&0xF])
+			src = src[i+3:]
+			continue
+		}
+		dst = append(dst, src[:i+1]...)
+		src = src[i+1:]
+	}
 }
 
 // encodeJSONMarshaler suffers from the same defect as encodeRawMessage; it
@@ -1797,6 +1858,10 @@ func (e encoder) encodeJSONMarshaler(b []byte, p unsafe.Pointer, t reflect.Type,
 	s, err := e.parseMarshaled(b, j, v)
 	if err != nil {
 		return b, err
+	}
+	if spareOverlaps(b, s) {
+		// As in encodeRawMessage: writing would overwrite s.
+		s = bytes.Clone(s)
 	}
 	return e.appendRawMessageTokens(b, s)
 }
