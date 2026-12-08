@@ -217,15 +217,13 @@ func (e encoder) appendRawFallbackMembers(b, r []byte, n int, ind bool) ([]byte,
 			b = append(b, '\n')
 			b = e.indentr.appendIndentFast(b)
 		}
-		if e.flags&EscapeHTML != 0 {
-			name = appendCompactEscapeHTML(nil, name)
-		}
+		html := e.flags&EscapeHTML != 0
 		if e.clrs != nil && len(e.clrs.Key) != 0 {
 			b = append(b, e.clrs.Key...)
-			b = append(b, name...)
+			b = appendStringToken(b, name, html)
 			b = append(b, ansiReset...)
 		} else {
-			b = append(b, name...)
+			b = appendStringToken(b, name, html)
 		}
 		b = e.clrs.appendPunc(b, ':')
 		if ind {

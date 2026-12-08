@@ -74,6 +74,9 @@ const (
 	// TrustRawMessage is a performance optimization flag to skip value
 	// checking of raw messages. It should only be used if the values are
 	// known to be valid json (e.g., they were created by json.Unmarshal).
+	// A trusted message that turns out not to be valid JSON is written
+	// without colors, but U+2028 and U+2029 are still escaped wherever
+	// they are, and so are <, > and & with EscapeHTML.
 	TrustRawMessage
 )
 
@@ -954,7 +957,9 @@ func (enc *Encoder) SetSortMapKeys(on bool) {
 
 // SetTrustRawMessage skips value checking when encoding a raw json message. It should only
 // be used if the values are known to be valid json, e.g. because they were originally created
-// by json.Unmarshal.
+// by json.Unmarshal. A trusted message that turns out not to be valid JSON is written without
+// colors, but U+2028 and U+2029 are still escaped wherever they are, and so are <, > and &
+// with HTML escaping.
 func (enc *Encoder) SetTrustRawMessage(on bool) {
 	if on {
 		enc.flags |= TrustRawMessage

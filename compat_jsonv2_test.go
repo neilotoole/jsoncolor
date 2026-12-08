@@ -81,10 +81,20 @@ type (
 		T time.Time `json:",string"`
 	}
 
+	// v1cRawJSON has a MarshalJSON that returns it as it is.
+	v1cRawJSON string
+
+	// v1cRawEmbed has a RawMessage catch-all field.
+	v1cRawEmbed struct {
+		A int
+		R stdjson.RawMessage `json:",embed"`
+	}
+
 	// v1cTimePtr is a defined pointer to a time.Time, which has no methods.
 	v1cTimePtr *time.Time
 )
 
+func (r v1cRawJSON) MarshalJSON() ([]byte, error)    { return []byte(r), nil }
 func (b v1cMethodByte) MarshalJSON() ([]byte, error) { return fmt.Appendf(nil, `"m%d"`, b), nil }
 func (u *v1cText) UnmarshalText(b []byte) error      { u.S = "text:" + string(b); return nil }
 func (u *v1cJSON) UnmarshalJSON(b []byte) error      { u.S = "json:" + string(b); return nil }
@@ -460,6 +470,15 @@ func TestMarshal_LegacyOptionsMatchStdlib(t *testing.T) {
 			R stdjson.RawMessage `json:",omitempty"`
 		}{stdjson.RawMessage{}}},
 		{"raw-nil-pointer", (*stdjson.RawMessage)(nil)},
+		// U+2028 and U+2029 are escaped in a RawMessage and MarshalJSON's
+		// output too, without HTML escaping; U+2027 and U+202A aren't.
+		{"raw-line-terminators", stdjson.RawMessage("{\"k\u2029\": [\"a\u2028b\", 1, \"\u2028\"]}")},
+		{"raw-line-terminators-html", stdjson.RawMessage("\"<\u2028&\u2029>\"")},
+		{"raw-line-terminators-escaped", stdjson.RawMessage("\"\\u2028\"")},
+		{"raw-line-terminator-neighbors", stdjson.RawMessage("\"\u2027\u202a\u20ac\"")},
+		{"raw-line-terminators-field", struct{ R stdjson.RawMessage }{stdjson.RawMessage("\"\u2028\"")}},
+		{"marshaler-line-terminators", v1cRawJSON("{\"k\u2028\":\"v\u2029\"}")},
+		{"raw-embed-line-terminators", v1cRawEmbed{1, stdjson.RawMessage("{\"k\u2028\":\"v\u2029\"}")}},
 		{"float32", float32(1e20)},
 		{"float32-small", float32(1e-7)},
 		{"float-large", 1e21},
