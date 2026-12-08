@@ -52,8 +52,10 @@ func constructStringOptionDecodeFunc(t reflect.Type, ptr bool) decodeFunc {
 }
 
 // decodeStringOption decodes b, a JSON value, into the value of type t at
-// p, for a field with the string option. A JSON string holds the value as
-// Go 1.27's encoding/json reads it:
+// p, for a field with the string option. It also decodes a map key of an
+// integer or float type t from its name (see constructMapKeyDecodeFunc),
+// which encoding/json reads as it reads such a field. A JSON string holds
+// the value as Go 1.27's encoding/json reads it:
 //
 //   - An integer or a float is parsed by strconv in Go's syntax, so "+1"
 //     and "012" are accepted, and so are "NaN" and "Inf" for a float. If

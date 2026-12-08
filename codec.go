@@ -251,14 +251,10 @@ func constructCodec(t reflect.Type, seen structTypeCache, canAddr bool) (c codec
 	return c
 }
 
-// constructIntKeyCodec returns the codec of a map key of integer kind t
-// without text methods: its decimal form, quoted, colored as a key.
-func constructIntKeyCodec(t reflect.Type, seen structTypeCache) codec {
-	c := constructCodec(t, seen, false)
-	return codec{
-		encode: constructStringEncodeFunc(c.encode, keyColor, false),
-		decode: constructStringDecodeFunc(c.decode),
-	}
+// constructIntKeyEncodeFunc returns the encoder of a map key of integer
+// kind t without text methods: its decimal form, quoted, colored as a key.
+func constructIntKeyEncodeFunc(t reflect.Type, seen structTypeCache) encodeFunc {
+	return constructStringEncodeFunc(constructCodec(t, seen, false).encode, keyColor, false)
 }
 
 // constructStringEncodeFunc returns an encoder that writes the encoding of
@@ -283,12 +279,6 @@ func keyColor(c *Colors) []byte    { return c.Key }
 func numberColor(c *Colors) []byte { return c.Number }
 func boolColor(c *Colors) []byte   { return c.Bool }
 func stringColor(c *Colors) []byte { return c.String }
-
-func constructStringDecodeFunc(decode decodeFunc) decodeFunc {
-	return func(d decoder, b []byte, p unsafe.Pointer) ([]byte, error) {
-		return d.decodeFromString(b, p, decode)
-	}
-}
 
 func constructArrayCodec(t reflect.Type, seen structTypeCache, canAddr bool) codec {
 	e := t.Elem()
@@ -445,7 +435,7 @@ func constructMapCodec(t reflect.Type, seen structTypeCache) codec {
 	case (isIntKind(kind) || isUintKind(kind)) && !k.Implements(textAppenderType) && !k.Implements(textMarshalerType):
 		// The decimal form only: MarshalJSON is never used for a key, so
 		// the key is encoded as its kind's plain type.
-		kc.encode = constructIntKeyCodec(basicTypeOf(kind), seen).encode
+		kc.encode = constructIntKeyEncodeFunc(basicTypeOf(kind), seen)
 		if isIntKind(kind) {
 			sortKeys = func(keys []reflect.Value) {
 				sort.Slice(keys, func(i, j int) bool { return intStringsAreSorted(keys[i].Int(), keys[j].Int()) })
@@ -464,27 +454,7 @@ func constructMapCodec(t reflect.Type, seen structTypeCache) codec {
 		keyName = constructKeyNameFunc(k)
 	}
 
-	// A key is decoded through UnmarshalText when its type has one, even a
-	// string-kind key, or when it is a pointer to such a type, which is
-	// allocated; MarshalText alone does not make a key decodable. An integer
-	// key is decoded from its decimal form, without its type's
-	// UnmarshalJSON, which encoding/json never uses for keys. Full
-	// key-decoding parity with Go 1.27 is tracked in
-	// https://github.com/neilotoole/jsoncolor/issues/90.
-	switch kind := k.Kind(); {
-	case reflect.PointerTo(k).Implements(textUnmarshalerType):
-		kc.decode = constructTextUnmarshalerDecodeFunc(k)
-	case kind == reflect.Pointer && k.Implements(textUnmarshalerType):
-		kc.decode = constructPointerDecodeFunc(k.Elem(), constructTextUnmarshalerDecodeFunc(k.Elem()))
-	case kind == reflect.String:
-		kc.decode = decoder.decodeString
-	case isIntKind(kind), isUintKind(kind):
-		kc.decode = constructIntKeyCodec(basicTypeOf(kind), seen).decode
-	}
-
-	// Every key type can be encoded (a key that cannot be named fails when
-	// written); a key type that cannot be decoded makes decoding fail.
-	unsupported := constructUnsupportedTypeCodec(t)
+	kc.decode = constructMapKeyDecodeFunc(k, nil)
 
 	if inlined(v) {
 		vc.encode = constructInlineValueEncodeFunc(vc.encode)
@@ -494,14 +464,49 @@ func constructMapCodec(t reflect.Type, seen structTypeCache) codec {
 		encode = constructMapEncodeFunc(t, mapKeyEncoding{encode: kc.encode, sort: sortKeys, name: keyName}, vc.encode)
 	}
 
-	decode := unsupported.decode
-	if kc.decode != nil {
-		decode = constructMapDecodeFunc(t, kc.decode, vc.decode)
-	}
-
 	return codec{
 		encode: encode,
-		decode: decode,
+		decode: constructMapDecodeFunc(t, kc.decode, vc.decode),
+	}
+}
+
+// constructMapKeyDecodeFunc returns the decoder of a map key of type t, as
+// Go 1.27's encoding/json decodes one (#107). It decodes the key from the
+// member name, a JSON string, by the first that applies:
+//
+//   - A type whose pointer has UnmarshalText decodes the name with it.
+//     UnmarshalJSON is never used for a key.
+//   - A string is the name, and so is the value of an interface without
+//     methods.
+//   - An integer or a float is parsed from the name as the string option
+//     parses a quoted number (see decodeStringOption): in Go's syntax, so
+//     that "+1" and "01" are 1, with "null" its zero value.
+//   - A pointer is allocated, and what it points to is decoded as a key.
+//   - Any other type, and a pointer that points to itself, is an
+//     *UnmarshalTypeError for a JSON string.
+//
+// seen holds the pointer types already followed, which is nil at first.
+func constructMapKeyDecodeFunc(t reflect.Type, seen map[reflect.Type]bool) decodeFunc {
+	switch kind := t.Kind(); {
+	case reflect.PointerTo(t).Implements(textUnmarshalerType):
+		return constructTextUnmarshalerDecodeFunc(t)
+	case kind == reflect.String:
+		return decoder.decodeString
+	case kind == reflect.Interface && t.NumMethod() == 0:
+		return decoder.decodeInterfaceKey
+	case isIntKind(kind), isUintKind(kind), kind == reflect.Float32, kind == reflect.Float64:
+		return func(d decoder, b []byte, p unsafe.Pointer) ([]byte, error) {
+			return d.decodeStringOption(b, p, t)
+		}
+	case kind == reflect.Pointer && !seen[t]:
+		if seen == nil {
+			seen = make(map[reflect.Type]bool)
+		}
+		seen[t] = true
+		return constructPointerDecodeFunc(t.Elem(), constructMapKeyDecodeFunc(t.Elem(), seen))
+	}
+	return func(d decoder, b []byte, _ unsafe.Pointer) ([]byte, error) {
+		return d.decodeUnsupportedMapKey(b, t)
 	}
 }
 
