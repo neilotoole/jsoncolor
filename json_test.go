@@ -849,26 +849,6 @@ func TestMarshalFuzzBugs(t *testing.T) {
 	}
 }
 
-// fuzzBugsJSONv2Divergent lists TestUnmarshalFuzzBugs inputs for which
-// Unmarshal does not yet return the same error type as encoding/json in Go
-// 1.27, whose json/v2 backend changed error reporting: it reports ",string"
-// failures as *UnmarshalTypeError, and parses quoted numbers with strconv,
-// so "+0" is accepted. Remove entries as the decoder is brought into line;
-// see https://github.com/neilotoole/jsoncolor/issues/90.
-var fuzzBugsJSONv2Divergent = map[string]bool{
-	// ",string" tag: *UnmarshalTypeError, not a plain error.
-	"{\"S\":\"\"}":     true,
-	"{\"S\":0}":        true,
-	"{\"S\":0.0}":      true,
-	"{\"s\":{}}":       true,
-	"{\"S\":\"{}\"}":   true,
-	"{\"s\":\"+\"}":    true,
-	"{\"ſ\":\"\xbf\"}": true,
-	// ",string" tag: accepted by strconv.ParseInt.
-	"{\"S\":\"+0\"}":  true,
-	"{\"S\":\"+00\"}": true,
-}
-
 // fuzzBugsNoJSONv2NilTarget and fuzzBugsNoJSONv2 list TestUnmarshalFuzzBugs
 // inputs for which jsoncolor returns Go 1.27's error type, and so differs
 // from encoding/json built with GOEXPERIMENT=nojsonv2 (#98): Go 1.27
@@ -885,6 +865,18 @@ var (
 	}
 	fuzzBugsNoJSONv2 = map[string]bool{
 		"{\"F\":\"0\"}": true,
+		// The string option: Go 1.27 reports a bad value as an
+		// *UnmarshalTypeError, not a plain error, and parses a quoted
+		// integer with strconv, so "+0" is accepted.
+		"{\"S\":\"\"}":     true,
+		"{\"S\":0}":        true,
+		"{\"S\":0.0}":      true,
+		"{\"s\":{}}":       true,
+		"{\"S\":\"{}\"}":   true,
+		"{\"s\":\"+\"}":    true,
+		"{\"ſ\":\"\xbf\"}": true,
+		"{\"S\":\"+0\"}":   true,
+		"{\"S\":\"+00\"}":  true,
 	}
 )
 
@@ -1219,9 +1211,6 @@ func TestUnmarshalFuzzBugs(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run("", func(t *testing.T) {
-			if fuzzBugsJSONv2Divergent[test.input] {
-				t.Skipf("known divergence from Go 1.27 encoding/json, see #90: %q", test.input)
-			}
 			if !stdlibJSONv2 && (fuzzBugsNoJSONv2[test.input] || test.value == nil && fuzzBugsNoJSONv2NilTarget[test.input]) {
 				t.Skipf("follows Go 1.27, where encoding/json with GOEXPERIMENT=nojsonv2 differs (#98): %q", test.input)
 			}

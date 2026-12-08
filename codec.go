@@ -290,12 +290,6 @@ func constructStringDecodeFunc(decode decodeFunc) decodeFunc {
 	}
 }
 
-func constructStringToIntDecodeFunc(t reflect.Type, decode decodeFunc) decodeFunc {
-	return func(d decoder, b []byte, p unsafe.Pointer) ([]byte, error) {
-		return d.decodeFromStringToInt(b, p, t, decode)
-	}
-}
-
 func constructArrayCodec(t reflect.Type, seen structTypeCache, canAddr bool) codec {
 	e := t.Elem()
 	c := constructCodec(e, seen, canAddr)
@@ -1032,7 +1026,7 @@ func stringify(f *reflect.StructField, c codec, wrapEncode, wrapDecode bool) cod
 			c.encode = constructStringEncodeFunc(c.encode, numberColor, ptr)
 		}
 		if wrapDecode {
-			c.decode = constructStringToIntDecodeFunc(typ, c.decode)
+			c.decode = constructStringOptionDecodeFunc(typ, ptr)
 		}
 	case reflect.Bool,
 		reflect.Float32,
@@ -1065,7 +1059,7 @@ func stringify(f *reflect.StructField, c codec, wrapEncode, wrapDecode bool) cod
 				c.decode = constructPointerDecodeFunc(numberType, c.decode)
 			}
 		case wrapDecode:
-			c.decode = constructStringDecodeFunc(c.decode)
+			c.decode = constructStringOptionDecodeFunc(typ, ptr)
 		}
 	}
 

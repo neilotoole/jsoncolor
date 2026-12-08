@@ -1,7 +1,6 @@
 package jsoncolor
 
 import (
-	"bytes"
 	"encoding"
 	"encoding/base64"
 	"encoding/json"
@@ -350,91 +349,6 @@ func (d decoder) decodeFromString(b []byte, p unsafe.Pointer, decode decodeFunc)
 
 	if v = skipSpaces(v); len(v) != 0 {
 		return b, syntaxError(v, "unexpected trailing tokens after string value")
-	}
-
-	return b, nil
-}
-
-func (d decoder) decodeFromStringToInt(b []byte, p unsafe.Pointer, t reflect.Type, decode decodeFunc) ([]byte, error) {
-	if hasPrefix(b, "null") {
-		return decode(d, b, p)
-	}
-
-	if len(b) > 0 && b[0] != '"' {
-		v, r, err := parseNumber(b)
-		if err == nil {
-			// The encoding/json package will return a *json.UnmarshalTypeError if
-			// the input was a floating point number representation, even tho a
-			// string is expected here.
-			isFloat := true
-			switch {
-			case bytes.IndexByte(v, '.') >= 0:
-			case bytes.IndexByte(v, 'e') >= 0:
-			case bytes.IndexByte(v, 'E') >= 0:
-			default:
-				isFloat = false
-			}
-			if isFloat {
-				_, err := strconv.ParseFloat(*(*string)(unsafe.Pointer(&v)), 64)
-				if err != nil {
-					return r, unmarshalTypeError(v, t)
-				}
-			}
-		}
-		return r, fmt.Errorf("json: invalid use of ,string struct tag, trying to unmarshal unquoted value into int")
-	}
-
-	if len(b) > 1 && b[0] == '"' && b[1] == '"' {
-		return b, fmt.Errorf("json: invalid use of ,string struct tag, trying to unmarshal \"\" into int")
-	}
-
-	v, b, _, err := parseStringUnquote(b, nil)
-	if err != nil {
-		return inputError(v, t)
-	}
-
-	if hasLeadingZeroes(v) {
-		// In this context the encoding/json package accepts leading zeroes because
-		// it is not constrained by the JSON syntax, remove them so the parsing
-		// functions don't return syntax errors.
-		u := make([]byte, 0, len(v))
-		i := 0
-
-		if i < len(v) && v[i] == '-' || v[i] == '+' {
-			u = append(u, v[i])
-			i++
-		}
-
-		for (i+1) < len(v) && v[i] == '0' && '0' <= v[i+1] && v[i+1] <= '9' {
-			i++
-		}
-
-		v = append(u, v[i:]...)
-	}
-
-	var r []byte
-	if r, err = decode(d, v, p); err != nil {
-		var e *SyntaxError
-		if errors.As(err, &e) {
-			if hasPrefix(v, "-") {
-				// The standard library interprets sequences of '-' characters
-				// as numbers but still returns type errors in this case...
-				return b, unmarshalTypeError(v, t)
-			}
-			return b, fmt.Errorf("json: invalid use of ,string struct tag, trying to unmarshal %q into int", prefix(v))
-		}
-		// When the input value was a valid number representation we retain the
-		// error returned by the decoder.
-		if _, _, err2 := parseNumber(v); err2 != nil {
-			// When the input value valid JSON we mirror the behavior of the
-			// encoding/json package and return a generic error.
-			if _, _, err2 = parseValue(v); err2 == nil {
-				return b, fmt.Errorf("json: invalid use of ,string struct tag, trying to unmarshal %q into int", prefix(v))
-			}
-		}
-		return b, err
-	} else if len(r) != 0 {
-		return r, unmarshalTypeError(v, t)
 	}
 
 	return b, nil
