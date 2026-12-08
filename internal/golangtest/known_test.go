@@ -3,6 +3,7 @@
 package json
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"maps"
@@ -33,17 +34,31 @@ import (
 // does.
 var knownDiffs = map[string]string{
 	"TestUnmarshal/#03":                  "#128: Value, Offset",
-	"TestUnmarshal/#14":                  "#128: Value, Offset, Struct, Field",
+	"TestUnmarshal/#14":                  "#128: Value, Offset, Struct, Field; #129: decoding stops at the error",
 	"TestUnmarshal/#15":                  "#128: Value, Offset, Struct, Field",
 	"TestUnmarshal/#20":                  "#128: Value, Offset, Struct, Field",
+	"TestUnmarshal/#37":                  "#116: SyntaxError message and Offset",
+	"TestUnmarshal/#38":                  "#116: SyntaxError message and Offset",
+	"TestUnmarshal/#39":                  "#116: SyntaxError message and Offset",
+	"TestUnmarshal/#40":                  "#116: SyntaxError message and Offset",
+	"TestUnmarshal/#41":                  "#116: SyntaxError message and Offset",
+	"TestUnmarshal/#42":                  "#116: SyntaxError message and Offset",
 	"TestUnmarshal/#43":                  "#116: SyntaxError message and Offset",
+	"TestUnmarshal/#44":                  "#116: SyntaxError message and Offset",
+	"TestUnmarshal/#45":                  "#116: SyntaxError message and Offset",
+	"TestUnmarshal/#46":                  "#116: SyntaxError message and Offset",
+	"TestUnmarshal/#47":                  "#116: SyntaxError message and Offset",
+	"TestUnmarshal/#48":                  "#116: SyntaxError message and Offset",
+	"TestUnmarshal/#49":                  "#116: SyntaxError message and Offset",
+	"TestUnmarshal/#50":                  "#116: SyntaxError message and Offset",
+	"TestUnmarshal/#51":                  "#116: SyntaxError message and Offset",
 	"TestUnmarshal/#84":                  "#129: the map is left nil, not allocated, when its key fails",
-	"TestUnmarshal/#85":                  "#128: Offset, Field",
-	"TestUnmarshal/#86":                  "#128: Offset, Field",
-	"TestUnmarshal/#87":                  "#128: Offset, Field",
-	"TestUnmarshal/#88":                  "#128: Offset, Field",
-	"TestUnmarshal/#89":                  "#128: Offset, Struct, Field",
-	"TestUnmarshal/#90":                  "#128: Offset, Struct, Field",
+	"TestUnmarshal/#85":                  "#128: Offset, Field; #129: decoding stops at the error",
+	"TestUnmarshal/#86":                  "#128: Offset, Field; #129: decoding stops at the error",
+	"TestUnmarshal/#87":                  "#128: Offset, Field; #129: decoding stops at the error",
+	"TestUnmarshal/#88":                  "#128: Offset, Field; #129: decoding stops at the error",
+	"TestUnmarshal/#89":                  "#128: Offset, Struct, Field; #129: decoding stops at the error",
+	"TestUnmarshal/#90":                  "#128: Offset, Struct, Field; #129: decoding stops at the error",
 	"TestUnmarshal/#96":                  "#129: decoding stops at the unknown field",
 	"TestUnmarshal/#98":                  "#129: decoding stops at the unknown field",
 	"TestUnmarshal/#108":                 "#128: Offset, Field; #129: the map is left nil",
@@ -57,26 +72,26 @@ var knownDiffs = map[string]string{
 	"TestUnmarshal/#142":                 "#128: Offset, Struct, Field",
 	"TestUnmarshal/#143":                 "#128: Offset, Struct, Field",
 	"TestUnmarshal/#145":                 "#129: decoding stops at the unknown field",
-	"TestUnmarshal/#146":                 "#128: Value, Offset, Struct, Field",
-	"TestUnmarshal/#147":                 "#128: Value, Offset, Struct, Field",
+	"TestUnmarshal/#146":                 "#128: Value, Offset, Struct, Field; #129: decoding stops at the error",
+	"TestUnmarshal/#147":                 "#128: Value, Offset, Struct, Field; #129: decoding stops at the error",
 	"TestUnmarshal/#148":                 "#128: Type, Offset, Err",
 	"TestUnmarshal/#149":                 "#128: Type, Offset, Err",
 	"TestUnmarshal/#150":                 "#128: Value, Offset, Struct, Field",
-	"TestUnmarshal/#151":                 "#128: Value, Offset, Struct, Field",
+	"TestUnmarshal/#151":                 "#128: Value, Offset, Struct, Field; #129: decoding stops at the error",
 	"TestUnmarshal/#152":                 "#116: SyntaxError message and Offset",
 	"TestUnmarshal/#154":                 "#128: Struct, Field",
 	"TestUnmarshal/#155":                 "#128: Struct, Field",
-	"TestUnmarshal/#156":                 "#128: Struct, Field",
+	"TestUnmarshal/#156":                 "#128: Struct, Field; #129: decoding stops at the error",
 	"TestUnmarshal/#161":                 "#128: Struct, Field",
 	"TestUnmarshal/#163":                 "#116: SyntaxError message and Offset",
-	"TestUnmarshal/#164":                 "#128: Value, Offset, Struct, Field",
+	"TestUnmarshal/#164":                 "#128: Value, Offset, Struct, Field; #129: decoding stops at the error",
 	"TestUnmarshal/ErrorForNestedUnamed": "#128: Value, Offset, Struct, Field",
 	"TestUnmarshal/ErrorInterface":       "#128: Value",
 	"TestUnmarshal/ErrorChan":            "#128: Value, Offset",
 	"TestUnmarshal/QuotedInt/Invalid":    "#128: Offset, Struct, Field",
 	"TestUnmarshal/QuotedUint/Invalid":   "#128: Offset, Struct, Field",
 	"TestUnmarshal/QuotedFloat/Invalid":  "#128: Offset, Struct, Field",
-	"TestUnmarshal/UnsupportedTypes":     "#128: Value, Offset, Struct, Field",
+	"TestUnmarshal/UnsupportedTypes":     "#128: Value, Offset, Struct, Field; #129: decoding stops at the error",
 
 	"TestErrorMessageFromMisusedString/#00": "#128: Struct, Field",
 	"TestErrorMessageFromMisusedString/#01": "#128: Struct, Field",
@@ -156,8 +171,8 @@ func knownReason(known map[string]string, name string) string {
 
 // TestKnownDiffsStillFail runs the tests knownDiffs lists, in a child
 // process of this test binary with JSONCOLOR_KNOWN_DIFFS=run, and fails
-// for each one that passes: the difference is gone, and its entry is to
-// be removed.
+// for each one that doesn't fail there: the difference is gone, and its
+// entry is to be removed.
 func TestKnownDiffsStillFail(t *testing.T) {
 	if os.Getenv(knownDiffsEnv) == "run" {
 		t.Skip("running the known differences")
@@ -170,12 +185,20 @@ func TestKnownDiffsStillFail(t *testing.T) {
 		tops[strings.SplitN(pattern, "/", 2)[0]] = true
 	}
 	names := slices.Sorted(maps.Keys(tops))
-	cmd := exec.Command(os.Args[0], "-test.v", "-test.count=1", "-test.run=^("+strings.Join(names, "|")+")$")
+	cmd := exec.Command(os.Args[0], "-test.v", "-test.count=1", "-test.timeout=10m",
+		"-test.run=^("+strings.Join(names, "|")+")$")
 	cmd.Env = append(os.Environ(), knownDiffsEnv+"=run")
-	out, _ := cmd.CombinedOutput() // It fails, as the known differences do.
+	out, err := cmd.CombinedOutput()
+	// The known differences fail, so the child exits 1, as a test binary
+	// does when tests fail. Anything else, such as a panic, a timeout, or
+	// no failure at all, means the run didn't go as expected.
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
+		t.Fatalf("running the known differences: %v\n%s", err, out)
+	}
 
 	results := map[string]string{}
-	for _, m := range regexp.MustCompile(`--- (PASS|FAIL|SKIP): (\S+)`).FindAllSubmatch(out, -1) {
+	for _, m := range regexp.MustCompile(`(?m)^\s*--- (PASS|FAIL|SKIP): (\S+) \(`).FindAllSubmatch(out, -1) {
 		results[string(m[2])] = string(m[1])
 	}
 	for pattern := range knownDiffs {
@@ -185,8 +208,8 @@ func TestKnownDiffsStillFail(t *testing.T) {
 				continue
 			}
 			matched = true
-			if result == "PASS" {
-				t.Errorf("%s passes, so knownDiffs[%q] is out of date", name, pattern)
+			if result != "FAIL" {
+				t.Errorf("%s: %s, so knownDiffs[%q] is out of date", name, result, pattern)
 			}
 		}
 		if !matched {
@@ -199,7 +222,7 @@ func TestMain(m *testing.M) {
 	code := m.Run()
 	// With every test run, each name in knownDiffs and knownCrashes must
 	// have been seen.
-	if f := flag.Lookup("test.run"); code == 0 && f != nil && f.Value.String() == "" && !testing.Short() {
+	if code == 0 && !testing.Short() && !flagSet("test.run") && !flagSet("test.skip") && !flagSet("test.list") {
 		var stale []string
 		for _, known := range []map[string]string{knownDiffs, knownCrashes} {
 			for name := range known {
@@ -215,4 +238,11 @@ func TestMain(m *testing.M) {
 		}
 	}
 	os.Exit(code)
+}
+
+// flagSet reports whether the test flag named name is set to other than
+// the empty string.
+func flagSet(name string) bool {
+	f := flag.Lookup(name)
+	return f != nil && f.Value.String() != ""
 }

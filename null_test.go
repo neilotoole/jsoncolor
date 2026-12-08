@@ -9,9 +9,9 @@ import (
 )
 
 // TestUnmarshal_NullPointerToPointer checks that null sets a pointer to
-// nil, even a non-nil one to another pointer, as in Go 1.27's
-// encoding/json, in both experiment modes. Go's v1 decoder set the
-// innermost pointer to nil instead.
+// nil, even a non-nil one to another pointer, as encoding/json does in
+// both experiment modes. jsoncolor once set the innermost pointer to nil
+// instead.
 func TestUnmarshal_NullPointerToPointer(t *testing.T) {
 	newPP := func() **int {
 		i := 1

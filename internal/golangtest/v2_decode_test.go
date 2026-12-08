@@ -1479,6 +1479,11 @@ func TestUnmarshal(t *testing.T) {
 				}
 			}
 			if tt.ptr == nil {
+				// jsoncolor: such a case tests only checkValid, so its
+				// error must be the case's, also when it's nil.
+				if err := checkValid(in); !equalError(err, tt.err) {
+					t.Fatalf("%s: checkValid error:\n\tgot  %#v\n\twant %#v", tt.Where, err, tt.err)
+				}
 				return
 			}
 

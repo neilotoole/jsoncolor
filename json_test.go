@@ -927,7 +927,7 @@ func TestUnmarshalFuzzBugs(t *testing.T) {
 			input: "{\"İ\":\"\"}",
 			value: struct{ I map[string]string }{I: nil},
 		},
-		{ // null sets a pointer-to-pointer field to nil, as in Go 1.27 (Go's v1 decoder cleared the inner pointer only)
+		{ // null sets a pointer-to-pointer field to nil, as in encoding/json
 			input: "{\"o\":0,\"o\":null}",
 			value: struct{ O **int }{},
 		},

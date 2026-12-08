@@ -57,10 +57,15 @@ type (
 // errUnexpectedEnd is encoding/json's error for input that ends early.
 var errUnexpectedEnd = errors.New("unexpected end of JSON input")
 
-// checkValid is the validation encoding/json does before decoding, with
-// its own scanner. The tests compare its error with the one decoding
-// returns, which is jsoncolor's to get right, so it reports nothing.
-func checkValid([]byte) error { return nil }
+// checkValid reports whether data is valid JSON, as encoding/json checks
+// it with its scanner: with jsoncolor, the error is the *SyntaxError that
+// decoding data reports. Some of the tests check only this.
+func checkValid(data []byte) error {
+	if Valid(data) {
+		return nil
+	}
+	return Unmarshal(data, new(RawMessage))
+}
 
 // CaseName is a case name annotated with a file and line.
 type CaseName struct {
