@@ -311,6 +311,16 @@ func validTarget(x interface{}) bool {
 // Parse behaves like Unmarshal but the caller can pass a set of flags to
 // configure the parsing behavior.
 func Parse(b []byte, x interface{}, flags ParseFlags) ([]byte, error) {
+	r, err := parse(b, x, flags)
+	if e, ok := err.(*methodError); ok { //nolint:errorlint // never wrapped
+		err = e.err
+	}
+	return r, err
+}
+
+// parse is Parse, but returns an error from a value's decoding method in a
+// *methodError, for a decoder to return as it is.
+func parse(b []byte, x interface{}, flags ParseFlags) ([]byte, error) {
 	t := reflect.TypeOf(x)
 	p := (*iface)(unsafe.Pointer(&x)).ptr
 
