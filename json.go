@@ -270,6 +270,16 @@ func Unmarshal(b []byte, x interface{}) error {
 	}
 	var e *SyntaxError
 	if errors.As(err, &e) {
+		// A syntax error from decoding stands, unless the input is valid
+		// but for what follows the value: then the error came from
+		// something other than the input, such as an UnmarshalJSONFrom
+		// method that returned io.EOF, and encoding/json reports what
+		// follows instead, as below.
+		if _, rest, perr := parseValue(skipSpaces(b)); perr == nil {
+			if rest = skipSpaces(rest); len(rest) != 0 {
+				return syntaxError(rest, "invalid character '%c' after top-level value", rest[0])
+			}
+		}
 		return err
 	}
 	if err == nil {

@@ -3,9 +3,16 @@
 package jsoncolor
 
 import (
+	"bytes"
+	stdjson "encoding/json"
+	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
 	"errors"
+	"io"
 	"reflect"
+	"strings"
+	"sync"
+	"unsafe"
 )
 
 // The MarshalJSONTo and UnmarshalJSONFrom methods of json/v2, which back
@@ -28,4 +35,176 @@ func unmarshalTypeErrorWithReason(e *UnmarshalTypeError, reason string) error {
 func unmarshalTypeErrorWithErr(e *UnmarshalTypeError, err error) error {
 	e.Err = err
 	return e
+}
+
+// constructJSONUnmarshalerFromDecodeFunc returns the decoder of a value of
+// type t whose pointer has json/v2's UnmarshalJSONFrom method. next decodes
+// the value as it would be without the method, and stringTag is set for a
+// struct field with the string option.
+func constructJSONUnmarshalerFromDecodeFunc(t reflect.Type, next decodeFunc, stringTag bool) decodeFunc {
+	return func(d decoder, b []byte, p unsafe.Pointer) ([]byte, error) {
+		return d.decodeJSONUnmarshalerFrom(b, p, t, next, stringTag)
+	}
+}
+
+// The errors json/v2 reports for an UnmarshalJSONFrom method that doesn't
+// read exactly one value, or that declines after reading. They are
+// unexported there, so these copy their messages, which a later Go could
+// change; TestUnmarshal_UnmarshalJSONFromMatchesStdlib compares them.
+var (
+	errNonSingularValue    = errors.New("must read or write exactly one value")
+	errUnsupportedMutation = errors.New("unsupported calls must not read or write any tokens")
+)
+
+// decodeJSONUnmarshalerFrom decodes b, a JSON value, into the value of
+// type t at p with the UnmarshalJSONFrom method of *T, where T is t, as
+// encoding/json in Go 1.27 calls it:
+//
+//   - The method reads from a jsontext.Decoder with the options
+//     encoding/json passes it (see unmarshalerFromOptions), including the
+//     decoder's UseNumber and DisallowUnknownFields, and the string option
+//     if stringTag is set.
+//   - If it declines with errors.ErrUnsupported, having read nothing, the
+//     value is decoded by next, as it would be without the method, with
+//     this decoder's flags.
+//   - If it doesn't read exactly one value, or declines after reading, it
+//     fails with json/v2's error for that.
+//   - Its own error is returned as encoding/json returns it: as it is,
+//     but for json/v2's errors, which are converted to encoding/json's,
+//     and io.EOF, which means the value ended early. (As for an error
+//     from UnmarshalJSON, an *UnmarshalTypeError then has the struct
+//     field's path added to it, in place, which encoding/json doesn't do:
+//     #125.)
+//
+// The method reads a decoder of the value alone, not of the enclosing
+// document, so jsontext.Decoder state that depends on position, such as
+// StackPointer and InputOffset, is that of a top-level value, as for
+// MarshalJSONTo (see encodeJSONMarshalerTo), and a method that reads past
+// the value finds the end of the input.
+func (d decoder) decodeJSONUnmarshalerFrom(b []byte, p unsafe.Pointer, t reflect.Type, next decodeFunc, stringTag bool) ([]byte, error) {
+	v, r, err := parseValue(b)
+	if err != nil {
+		return r, err
+	}
+	opts := unmarshalerFromOptions(d.flags, stringTag)
+	dec := jsontext.NewDecoder(bytes.NewReader(v), opts)
+	x := reflect.NewAt(t, p).Interface()
+	u, _ := x.(jsonv2.UnmarshalerFrom)
+	err = u.UnmarshalJSONFrom(dec)
+	depth, offset := dec.StackDepth(), dec.InputOffset()
+	switch {
+	case err == nil:
+		if depth != 0 || offset != int64(len(v)) {
+			return r, errNonSingularValue
+		}
+	case errors.Is(err, errors.ErrUnsupported):
+		if depth == 0 && offset == 0 {
+			return next(d, b, p)
+		}
+		return r, errUnsupportedMutation
+	}
+	switch err.(type) { //nolint:errorlint // encoding/json converts only these, unwrapped
+	case *jsonv2.SemanticError, *jsontext.SyntacticError:
+		err = legacyUnmarshalError(x, err, opts)
+	}
+	if err == io.EOF { //nolint:errorlint // encoding/json converts only io.EOF itself
+		// encoding/json reserves io.EOF for the end of a stream: from a
+		// method, it means the value ended early. Its offset there is the
+		// end of the input, which isn't known here, as for jsoncolor's
+		// other syntax errors from decoding (#90).
+		err = newSyntaxError("unexpected end of JSON input", 0)
+	}
+	return r, err
+}
+
+// legacyUnmarshalError returns err, a json/v2 error from the
+// UnmarshalJSONFrom method of the value x points to, as encoding/json
+// reports it, which converts such an error to one of its own as it
+// returns from Unmarshal.
+//
+// The conversion isn't exported, so err is returned through an unmarshal
+// function, with opts, by json/v2's UnmarshalDecode, which applies it.
+// That relies on behavior Go 1.27 has but doesn't document: that with
+// encoding/json's options the function's error comes back unwrapped, and
+// that UnmarshalDecode then converts it, to an *UnmarshalTypeError, a
+// *SyntaxError, an *InvalidUnmarshalError, or the error for an unknown
+// field. If the call ever returns no error, err is returned as it is, so
+// that it isn't lost. TestLegacyUnmarshalError checks the conversions.
+func legacyUnmarshalError(x any, err error, opts jsonv2.Options) error {
+	fn := jsonv2.UnmarshalFromFunc(func(dec *jsontext.Decoder, _ any) error {
+		if serr := dec.SkipValue(); serr != nil {
+			return serr
+		}
+		return err
+	})
+	dec := jsontext.NewDecoder(strings.NewReader("0"), opts)
+	if got := jsonv2.UnmarshalDecode(dec, x, jsonv2.WithUnmarshalers(fn)); got != nil {
+		return got
+	}
+	return err
+}
+
+// unmarshalerFromOptions returns the options encoding/json passes an
+// UnmarshalJSONFrom method: its own, with UseNumber and
+// DisallowUnknownFields if flags has them, and those of the string option
+// if stringTag is set.
+//
+// They aren't all exported, UseNumber's among them, so they are recorded,
+// once for each combination, from the options a method that encoding/json
+// calls is given, with its exported API. What they are is Go's to change,
+// which the recording follows; TestUnmarshalerFromOptions checks that they
+// still have what is expected of them. If the recording fails,
+// encoding/json's exported defaults are used, with DisallowUnknownFields
+// but without UseNumber or the string option.
+func unmarshalerFromOptions(flags ParseFlags, stringTag bool) jsonv2.Options {
+	var i int
+	if flags&UseNumber != 0 {
+		i |= 1
+	}
+	if flags&DisallowUnknownFields != 0 {
+		i |= 2
+	}
+	if stringTag {
+		i |= 4
+	}
+	o := &unmarshalerFromOpts[i]
+	o.once.Do(func() {
+		var v struct {
+			P optionsProbe
+			S optionsProbe `json:",string"` //nolint:staticcheck // to record what the option adds
+		}
+		dec := stdjson.NewDecoder(strings.NewReader(`{"P":0,"S":0}`))
+		if i&1 != 0 {
+			dec.UseNumber()
+		}
+		if i&2 != 0 {
+			dec.DisallowUnknownFields()
+		}
+		if err := dec.Decode(&v); err == nil {
+			o.opts = v.P.opts
+			if stringTag {
+				o.opts = v.S.opts
+			}
+		}
+		if o.opts == nil {
+			o.opts = jsonv2.JoinOptions(stdjson.DefaultOptionsV1(), jsonv2.RejectUnknownMembers(i&2 != 0))
+		}
+	})
+	return o.opts
+}
+
+// unmarshalerFromOpts holds the options unmarshalerFromOptions records.
+var unmarshalerFromOpts [8]struct {
+	once sync.Once
+	opts jsonv2.Options
+}
+
+// optionsProbe records the options its UnmarshalJSONFrom method is called
+// with.
+type optionsProbe struct{ opts jsonv2.Options }
+
+func (o *optionsProbe) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+	// A copy: the decoder's options change once the method returns.
+	o.opts = jsonv2.JoinOptions(dec.Options())
+	return dec.SkipValue()
 }

@@ -308,7 +308,13 @@ func (d decoder) decodeStringTaggedNumber(b []byte, p unsafe.Pointer) ([]byte, e
 	if len(b) != 0 && b[0] == '"' {
 		return d.decodeQuotedNumber(b, p)
 	}
-	return inputError(b, numberType)
+	// Any other value is an *UnmarshalTypeError naming its kind, as for
+	// another type with the option (see decodeStringOption).
+	v, r, err := parseValue(b)
+	if err != nil {
+		return r, err
+	}
+	return r, &UnmarshalTypeError{Value: jsonKindName(v[0]), Type: numberType}
 }
 
 func (d decoder) decodeString(b []byte, p unsafe.Pointer) ([]byte, error) {

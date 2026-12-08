@@ -48,3 +48,10 @@ type causeError struct {
 func (e *causeError) Error() string { return e.err.Error() + ": " + e.cause.Error() }
 
 func (e *causeError) Unwrap() []error { return []error{e.err, e.cause} }
+
+// constructJSONUnmarshalerFromDecodeFunc is never called without the
+// jsonv2 experiment, where no type has UnmarshalJSONFrom; it returns next,
+// the decoder of a value without the method.
+func constructJSONUnmarshalerFromDecodeFunc(_ reflect.Type, next decodeFunc, _ bool) decodeFunc {
+	return next
+}

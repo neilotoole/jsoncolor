@@ -67,8 +67,8 @@ func (k *mToNil) MarshalJSONTo(e *jsontext.Encoder) error {
 	return e.WriteToken(jsontext.String("non-nil"))
 }
 
-// uFromInt has only json/v2's UnmarshalJSONFrom, which the decoder does not
-// call yet (#90); it parses a JSON string holding an integer.
+// uFromInt has only json/v2's UnmarshalJSONFrom, which parses a JSON
+// string holding an integer.
 type uFromInt int
 
 func (u *uFromInt) UnmarshalJSONFrom(d *jsontext.Decoder) error {
@@ -200,8 +200,8 @@ func TestMarshal_MarshalJSONToDepthMatchesStdlib(t *testing.T) {
 }
 
 // TestUnmarshal_UnmarshalJSONFromStringOption verifies that a ",string" field
-// whose type has only UnmarshalJSONFrom, which the decoder does not call yet
-// (#90), is still decoded through the string option rather than rejected.
+// whose type has only UnmarshalJSONFrom is decoded with the method, which
+// takes precedence over the option, as in encoding/json (#90).
 func TestUnmarshal_UnmarshalJSONFromStringOption(t *testing.T) {
 	var want, got struct {
 		A uFromInt `json:"a,string"`
