@@ -1059,7 +1059,13 @@ func stringify(f *reflect.StructField, c codec, wrapEncode, wrapDecode bool) cod
 			}
 			c.encode = constructStringEncodeFunc(encode, color, ptr)
 		}
-		if wrapDecode {
+		switch {
+		case wrapDecode && typ == numberType:
+			c.decode = decoder.decodeStringTaggedNumber
+			if ptr {
+				c.decode = constructPointerDecodeFunc(numberType, c.decode)
+			}
+		case wrapDecode:
 			c.decode = constructStringDecodeFunc(c.decode)
 		}
 	}

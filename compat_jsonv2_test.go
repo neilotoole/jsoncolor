@@ -44,6 +44,17 @@ type (
 	// v1cJSON has a pointer-receiver UnmarshalJSON.
 	v1cJSON struct{ S string }
 
+	// v1cAny is a named empty interface.
+	v1cAny any
+
+	// v1cNumTag and v1cNumPtrTag have a Number with the string option.
+	v1cNumTag struct {
+		N stdjson.Number `json:",string"`
+	}
+	v1cNumPtrTag struct {
+		N *stdjson.Number `json:",string"`
+	}
+
 	v1cString struct {
 		S  string         `json:",string"`
 		I  int            `json:",string"`
@@ -139,12 +150,26 @@ func TestUnmarshal_LegacyOptionsMatchStdlib(t *testing.T) {
 		{"any/nil-pointer-array", `[1]`, func() any { var x any = (*[]int)(nil); return &x }},
 		{"any/nil-pointer-number", `1`, func() any { var x any = (*int)(nil); return &x }},
 		{"any/nil-pointer-null", `null`, func() any { var x any = (*int)(nil); return &x }},
+		// So does a named empty interface, and one holding a value that
+		// isn't a pointer is replaced (#107).
+		{"any/named-nil-pointer-object", `{"B":2}`, func() any { var x v1cAny = (*v1cPair)(nil); return &x }},
+		{"any/named-nil-pointer-field", `{"P":[1]}`, func() any { x := struct{ P v1cAny }{(*v1cPair)(nil)}; return &x }},
+		{"any/named-value-object", `{"B":2}`, func() any { var x v1cAny = 5; return &x }},
+		{"any/named-pointer-object", `{"B":2}`, func() any { var x v1cAny = &v1cPair{1, 1}; return &x }},
+		{"any/named-pointer-null", `null`, func() any { var x v1cAny = &v1cPair{1, 1}; return &x }},
+		{"any/named-pointer-pointer-null", `null`, func() any { p := &v1cPair{1, 1}; var x v1cAny = &p; return &x }},
 		// A JSON string holding a number decodes into a Number (#107).
 		{"number/quoted", `"1.5"`, func() any { var x stdjson.Number; return &x }},
 		{"number/quoted-field", `{"N":"-2e3"}`, func() any { var x struct{ N stdjson.Number }; return &x }},
 		{"number/quoted-invalid", `"abc"`, func() any { var x stdjson.Number; return &x }},
 		{"number/quoted-empty", `""`, func() any { var x stdjson.Number; return &x }},
 		{"number/quoted-spaces", `" 1"`, func() any { var x stdjson.Number; return &x }},
+		// With the string option, a Number is still one JSON string
+		// holding a number, not quoted again (#107).
+		{"number/string-tag", `{"N":"12"}`, func() any { var x v1cNumTag; return &x }},
+		{"number/string-tag-null", `{"N":null}`, func() any { x := v1cNumTag{"9"}; return &x }},
+		{"number/string-tag-pointer", `{"N":"12"}`, func() any { var x v1cNumPtrTag; return &x }},
+		{"number/string-tag-pointer-null", `{"N":null}`, func() any { n := stdjson.Number("9"); x := v1cNumPtrTag{&n}; return &x }},
 		// FormatBytesWithLegacySemantics, FormatByteArrayAsArray and
 		// ParseBytesWithLooseRFC4648.
 		{"bytes/base64", `"AQI="`, func() any { var x []byte; return &x }},

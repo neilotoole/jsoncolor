@@ -1,9 +1,11 @@
 package jsoncolor_test
 
 import (
+	"encoding/json"
 	"errors"
 	"strconv"
 	"testing"
+	"unsafe"
 
 	"github.com/stretchr/testify/require"
 
@@ -93,8 +95,29 @@ func TestUnmarshal_AnyHoldingNilPointer(t *testing.T) {
 		var v any = (*pair)(nil)
 		require.NoError(t, jsoncolor.Unmarshal([]byte(in), &v), in)
 		require.Equal(t, want, v, in)
+
+		// A named empty interface is decoded as any is.
+		var named payloadAny = (*pair)(nil)
+		require.NoError(t, jsoncolor.Unmarshal([]byte(in), &named), in)
+		require.Equal(t, payloadAny(want), named, in)
 	}
+
+	// An interface with methods can't hold what it would decode to, so a
+	// nil pointer in it is an *UnmarshalTypeError, not an
+	// *InvalidUnmarshalError.
+	var m methodIface = (*methodPair)(nil)
+	var te *jsoncolor.UnmarshalTypeError
+	require.ErrorAs(t, jsoncolor.Unmarshal([]byte(`{"A":2}`), &m), &te)
 }
+
+// payloadAny is a named empty interface.
+type payloadAny any
+
+type methodIface interface{ M() }
+
+type methodPair struct{ A int }
+
+func (*methodPair) M() {}
 
 // TestUnmarshal_QuotedNumber checks that a JSON string holding a valid
 // number decodes into a Number, and that any other string is an
@@ -119,5 +142,53 @@ func TestUnmarshal_QuotedNumber(t *testing.T) {
 		require.Equal(t, "string "+in, te.Value, in)
 		require.True(t, errors.Is(err, strconv.ErrSyntax), in)
 		require.Empty(t, n, in)
+	}
+}
+
+// TestUnmarshal_StringTaggedNumber checks that a Number field with the
+// string option takes null or one JSON string holding a number, as
+// encoding/json does in Go 1.27, and not a number quoted twice or a bare
+// number.
+func TestUnmarshal_StringTaggedNumber(t *testing.T) {
+	type tagged struct {
+		N jsoncolor.Number `json:",string"`
+	}
+	type taggedPtr struct {
+		N *jsoncolor.Number `json:",string"`
+	}
+
+	var v tagged
+	require.NoError(t, jsoncolor.Unmarshal([]byte(`{"N":"12"}`), &v))
+	require.Equal(t, jsoncolor.Number("12"), v.N)
+	var vp taggedPtr
+	require.NoError(t, jsoncolor.Unmarshal([]byte(`{"N":"12"}`), &vp))
+	require.Equal(t, jsoncolor.Number("12"), *vp.N)
+
+	for _, in := range []string{`{"N":"\"12\""}`, `{"N":12}`, `{"N":"abc"}`, `{"N":"null"}`} {
+		v := tagged{N: "9"}
+		var te *jsoncolor.UnmarshalTypeError
+		require.ErrorAs(t, jsoncolor.Unmarshal([]byte(in), &v), &te, in)
+		require.Equal(t, jsoncolor.Number("9"), v.N, in)
+
+		n := jsoncolor.Number("9")
+		vp := taggedPtr{N: &n}
+		require.ErrorAs(t, jsoncolor.Unmarshal([]byte(in), &vp), &te, in)
+		require.Equal(t, jsoncolor.Number("9"), *vp.N, in)
+	}
+}
+
+// TestParse_DontCopyQuotedNumber checks that with DontCopyNumber, a Number
+// decoded from a JSON string without escapes shares the input's memory,
+// as one decoded from a JSON number does.
+func TestParse_DontCopyQuotedNumber(t *testing.T) {
+	for _, in := range []string{`12.5`, `"12.5"`} {
+		b := []byte(in)
+		var n json.Number
+		_, err := jsoncolor.Parse(b, &n, jsoncolor.DontCopyNumber)
+		require.NoError(t, err, in)
+		require.Equal(t, json.Number("12.5"), n, in)
+		start := uintptr(unsafe.Pointer(&b[0]))
+		data := uintptr(unsafe.Pointer(unsafe.StringData(string(n))))
+		require.True(t, data >= start && data < start+uintptr(len(b)), "%s: Number not in the input", in)
 	}
 }
