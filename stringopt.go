@@ -223,9 +223,9 @@ func jsonKindName(c byte) string {
 // unquoteStrict returns the content of src, which must be exactly one JSON
 // string with nothing around it, unescaped, or the error
 // jsonwire.AppendUnquote reports for it. Unlike parseStringUnquote, it
-// rejects an escaped surrogate half that isn't part of a pair. src has no
-// invalid UTF-8: it is the content of a JSON string, which
-// parseStringUnquote has already replaced it in.
+// rejects an escaped surrogate half that isn't part of a pair. src is the
+// content of a JSON string; if it starts with '"', that string has
+// escapes, so parseStringUnquote has replaced any invalid UTF-8 in src.
 //
 // It follows jsonwire.AppendUnquote closely, in one function, so that the
 // two can be compared.
@@ -336,7 +336,7 @@ func unquoteStrict(src []byte) ([]byte, *scanError) {
 			if !utf8.FullRune(src[n:]) {
 				return dst, scanEOF(n)
 			}
-			dst = append(dst, "�"...)
+			dst = append(dst, "\uFFFD"...)
 			n += rn
 			i = n
 		default: // r < ' '
@@ -348,7 +348,7 @@ func unquoteStrict(src []byte) ([]byte, *scanError) {
 }
 
 // hasEscapedUTF16Prefix reports whether b is possibly the truncated prefix
-// of a ￿ escape sequence, and, if lowerSurrogateHalf, of one for the
+// of a \uFFFF escape sequence, and, if lowerSurrogateHalf, of one for the
 // lower half of a surrogate pair, \uDC00 to \uDFFF.
 func hasEscapedUTF16Prefix(b []byte, lowerSurrogateHalf bool) bool {
 	for i := range len(b) {

@@ -41,6 +41,20 @@ var stringOptionInputs = []string{
 	"\"300\"",
 	"\"-1\"",
 	"\"9223372036854775808\"",
+	"\"127\"",
+	"\"-128\"",
+	"\"128\"",
+	"\"256\"",
+	"\"65536\"",
+	"\"2147483648\"",
+	"\"-2147483649\"",
+	"\"4294967296\"",
+	"\"-9223372036854775809\"",
+	"\"18446744073709551615\"",
+	"\"18446744073709551616\"",
+	"\"999999999999999999\"",
+	"\"1000000000000000000\"",
+	"\"-0001\"",
 	"\"1.5e400\"",
 	"\"1e400\"",
 	"\"NaN\"",
@@ -110,9 +124,39 @@ func TestUnmarshal_StringOptionMatchesStdlib(t *testing.T) {
 				X int16 `json:",string"`
 			}{7}
 		}},
+		{"int32", func() any {
+			return &struct {
+				X int32 `json:",string"`
+			}{7}
+		}},
+		{"int64", func() any {
+			return &struct {
+				X int64 `json:",string"`
+			}{7}
+		}},
 		{"uint", func() any {
 			return &struct {
 				X uint `json:",string"`
+			}{7}
+		}},
+		{"uint8", func() any {
+			return &struct {
+				X uint8 `json:",string"`
+			}{7}
+		}},
+		{"uint16", func() any {
+			return &struct {
+				X uint16 `json:",string"`
+			}{7}
+		}},
+		{"uint32", func() any {
+			return &struct {
+				X uint32 `json:",string"`
+			}{7}
+		}},
+		{"uint64", func() any {
+			return &struct {
+				X uint64 `json:",string"`
 			}{7}
 		}},
 		{"uintptr", func() any {
