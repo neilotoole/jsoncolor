@@ -148,10 +148,14 @@ func TestUnmarshal_MaxDepthFirst(t *testing.T) {
 	// Input after the value.
 	requireMaxDepthError(t, jsoncolor.Unmarshal([]byte(deep+"x"), new(any)), maxDecodeDepth+1)
 
-	// The target is checked first.
+	// The target is checked first, but by a Decoder, which, as in
+	// encoding/json, reads the value before it checks the target.
 	var ie *jsoncolor.InvalidUnmarshalError
 	require.ErrorAs(t, jsoncolor.Unmarshal([]byte(deep), nil), &ie)
 	require.ErrorAs(t, jsoncolor.Unmarshal([]byte(deep), 0), &ie)
+	_, err := jsoncolor.Parse([]byte(deep), nil, 0)
+	require.ErrorAs(t, err, &ie)
+	requireMaxDepthError(t, jsoncolor.NewDecoder(strings.NewReader(deep)).Decode(nil), maxDecodeDepth+1)
 }
 
 // TestDecoder_MaxDepth checks that a Decoder reports a value nested too

@@ -297,7 +297,9 @@ func Unmarshal(b []byte, x interface{}) error {
 	// the input as a whole is valid.
 	_, rest, perr := parseValue(skipSpaces(b))
 	if perr != nil {
-		return perr
+		// Parse has reported a value nested too deeply already, but the
+		// error is converted here too, so that it can't escape as it is.
+		return depthSyntaxError(b, 0, perr)
 	}
 	if rest = skipSpaces(rest); len(rest) != 0 {
 		return syntaxError(rest, "invalid character '%c' after top-level value", rest[0])
