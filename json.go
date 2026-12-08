@@ -83,6 +83,9 @@ const (
 
 // ParseFlags is a type used to represent configuration options that can be
 // applied when parsing json input.
+//
+// Bits 16 to 30 hold the decoder's own state (see decodeInternalFlags),
+// which Parse ignores in the flags it's given, so new flags go below them.
 type ParseFlags int
 
 const (
@@ -316,9 +319,11 @@ func Parse(b []byte, x interface{}, flags ParseFlags) ([]byte, error) {
 		return r, nil
 	}
 	// As in encoding/json, which checks the input before decoding it, a
-	// value nested too deeply is reported before any other error, even one
-	// that stopped the decoding before it got that deep, but for a target
-	// that isn't a non-nil pointer, which is checked first.
+	// value nested too deeply is reported before an error from decoding,
+	// even one that stopped the decoding before it got that deep. A syntax
+	// error earlier in the input, which the check finds first, and a target
+	// that isn't a non-nil pointer, which is checked before the input, are
+	// reported instead.
 	if _, invalid := err.(*InvalidUnmarshalError); invalid && !validTarget(x) { //nolint:errorlint // only Parse's own, never wrapped, matters
 		return r, err
 	}

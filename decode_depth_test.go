@@ -316,6 +316,16 @@ func TestUnmarshal_MapKeyNotFormatted(t *testing.T) {
 	requireMaxDepthError(t, jsoncolor.Unmarshal([]byte(in), new(map[mapKey]any)), int64(len(`{"k":`)+maxDecodeDepth))
 	require.Zero(t, keyCalls)
 
+	// A value too deep only within the document, in a map in a struct,
+	// decoded as a value of a type it doesn't fit, or as a RawMessage.
+	prefix := `{"M":{"k":`
+	in = prefix + deepArrays(maxDecodeDepth-1) + `}}`
+	offset := int64(len(prefix) + maxDecodeDepth - 1)
+	requireMaxDepthError(t, jsoncolor.Unmarshal([]byte(in), new(struct{ M map[mapKey]int })), offset)
+	requireMaxDepthError(t, jsoncolor.Unmarshal([]byte(in), new(struct{ M map[mapKey]string })), offset)
+	requireMaxDepthError(t, jsoncolor.Unmarshal([]byte(in), new(struct{ M map[mapKey]jsoncolor.RawMessage })), offset)
+	require.Zero(t, keyCalls)
+
 	var ute *jsoncolor.UnmarshalTypeError
 	require.ErrorAs(t, jsoncolor.Unmarshal([]byte(`{"k":"x"}`), new(map[mapKey]int)), &ute)
 	require.Equal(t, "k.", ute.Field)

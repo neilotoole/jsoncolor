@@ -41,7 +41,10 @@ func skipSpacesN(b []byte) ([]byte, int) {
 //
 // Because it only works with base 10 the function is also significantly faster
 // than strconv.ParseInt.
-func parseInt(b []byte, t reflect.Type) (int64, []byte, error) {
+//
+// depth is that of the value, within objects and arrays, which a value that
+// isn't a number is parsed at for its error (see inputErrorAt).
+func parseInt(b []byte, t reflect.Type, depth int) (int64, []byte, error) {
 	var value int64
 	var count int
 
@@ -64,7 +67,7 @@ func parseInt(b []byte, t reflect.Type) (int64, []byte, error) {
 		for _, d := range b[1:] {
 			if d < '0' || d > '9' {
 				if count == 0 {
-					bs, err := inputError(b, t)
+					bs, err := inputErrorAt(b, t, depth)
 					return 0, bs, err
 				}
 				break
@@ -97,7 +100,7 @@ func parseInt(b []byte, t reflect.Type) (int64, []byte, error) {
 		for _, d := range b {
 			if d < '0' || d > '9' {
 				if count == 0 {
-					bs, err := inputError(b, t)
+					bs, err := inputErrorAt(b, t, depth)
 					return 0, bs, err
 				}
 				break
@@ -131,8 +134,8 @@ func parseInt(b []byte, t reflect.Type) (int64, []byte, error) {
 	return value, b[count:], nil
 }
 
-// parseUint is like parseInt but for unsigned integers.
-func parseUint(b []byte, t reflect.Type) (uint64, []byte, error) {
+// parseUint is like parseInt but for unsigned integers, and depth too.
+func parseUint(b []byte, t reflect.Type, depth int) (uint64, []byte, error) {
 	const maxVal = math.MaxUint64
 	const lim = maxVal / 10
 
@@ -150,7 +153,7 @@ func parseUint(b []byte, t reflect.Type) (uint64, []byte, error) {
 	for _, d := range b {
 		if d < '0' || d > '9' {
 			if count == 0 {
-				bs, err := inputError(b, t)
+				bs, err := inputErrorAt(b, t, depth)
 				return 0, bs, err
 			}
 			break

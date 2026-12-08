@@ -2015,11 +2015,18 @@ func (u *unsupportedFormat) unmarshalError() error {
 	return unmarshalTypeErrorWithReason(&UnmarshalTypeError{Value: valueObject, Type: u.typ}, u.msg())
 }
 
-func inputError(b []byte, t reflect.Type) ([]byte, error) {
+// inputError returns the error for b, a JSON value that can't be decoded
+// into a t, with the input after it. The value is parsed at d's depth.
+func (d decoder) inputError(b []byte, t reflect.Type) ([]byte, error) {
+	return inputErrorAt(b, t, d.depth())
+}
+
+// inputErrorAt is inputError for a value depth objects and arrays deep.
+func inputErrorAt(b []byte, t reflect.Type, depth int) ([]byte, error) {
 	if len(b) == 0 {
 		return nil, unexpectedEOF(b)
 	}
-	_, r, err := parseValue(b)
+	_, r, err := parseValueAt(b, depth)
 	if err != nil {
 		return r, err
 	}
