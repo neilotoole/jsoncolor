@@ -22,6 +22,8 @@ type (
 	meText    struct{}
 	meWrapped struct{}
 	MeInner   struct{ X meJSON }
+	// meAny is a named empty interface, decoded as interface{} is.
+	meAny interface{}
 )
 
 func (*meJSON) UnmarshalJSON([]byte) error    { return errMethod }
@@ -53,6 +55,22 @@ func methodErrorCases() []methodErrorCase {
 		{
 			name: "interface-field", in: `{"X":1}`,
 			dst: func() any { return &struct{ X json.Unmarshaler }{X: &meJSON{}} },
+		},
+		{
+			name: "any-field", in: `{"X":1}`,
+			dst: func() any { return &struct{ X any }{X: &meJSON{}} },
+		},
+		{
+			name: "named-any-field", in: `{"X":1}`,
+			dst: func() any { return &struct{ X meAny }{X: &meJSON{}} },
+		},
+		{
+			name: "any-text-field", in: `{"X":"a"}`,
+			dst: func() any { return &struct{ X any }{X: &meText{}} },
+		},
+		{
+			name: "any-wrapped-field", in: `{"X":1}`, dst: func() any { return &struct{ X any }{X: &meWrapped{}} },
+			want: "meWrapped: " + errMethod.Error(),
 		},
 		{name: "text-field", in: `{"X":"a"}`, dst: func() any { return &struct{ X meText }{} }},
 		{name: "text-slice", in: `["a"]`, dst: func() any { return &[]meText{} }},
@@ -112,13 +130,18 @@ func TestUnmarshal_MethodErrorUntouched(t *testing.T) {
 // values whose method returns the same error. With -race, that reports a
 // data race if the error is changed (#125).
 func TestUnmarshal_MethodErrorConcurrent(t *testing.T) {
+	dsts := []func() any{
+		func() any { return &struct{ A struct{ X []meJSON } }{} },
+		// Through an interface holding a pointer.
+		func() any { return &struct{ A struct{ X []any } }{A: struct{ X []any }{X: []any{&meJSON{}}}} },
+	}
 	var wg sync.WaitGroup
 	errs := make([]error, 8)
 	for i := range errs {
 		wg.Go(func() {
-			for range 100 {
-				var v struct{ A struct{ X []meJSON } }
-				if err := jsoncolor.Unmarshal([]byte(`{"A":{"X":[1]}}`), &v); err != error(errMethod) { //nolint:errorlint // the same error
+			for j := range 100 {
+				err := jsoncolor.Unmarshal([]byte(`{"A":{"X":[1]}}`), dsts[j%len(dsts)]())
+				if err != error(errMethod) { //nolint:errorlint // the same error
 					errs[i] = err
 					return
 				}

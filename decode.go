@@ -1019,7 +1019,7 @@ func (d decoder) decodeInterface(b []byte, p unsafe.Pointer) ([]byte, error) {
 			return b[4:], nil
 		}
 
-		parsedBytes, err := Parse(b, val, d.flags)
+		parsedBytes, err := parse(b, val, d.flags)
 		// As in encoding/json, the interface keeps a non-nil pointer even
 		// when decoding into it fails.
 		if err == nil || !reflect.ValueOf(val).IsNil() {
