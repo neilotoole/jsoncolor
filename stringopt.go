@@ -77,11 +77,11 @@ func (d decoder) decodeStringOption(b []byte, p unsafe.Pointer, t reflect.Type) 
 		return r, &UnmarshalTypeError{Value: jsonKindName(v[0]), Type: t}
 	}
 
-	s, r, _, err := parseStringUnquote(b, nil)
+	s, r, isNew, err := parseStringUnquote(b, nil)
 	if err != nil {
 		return r, err
 	}
-	// s is only read here, and not kept, so it needn't be copied.
+	// str is only read, and not kept, so it needn't be copied.
 	str := *(*string)(unsafe.Pointer(&s))
 
 	switch k := t.Kind(); k { //nolint:exhaustive // the kinds stringify passes
@@ -107,7 +107,14 @@ func (d decoder) decodeStringOption(b []byte, p unsafe.Pointer, t reflect.Type) 
 			e := &UnmarshalTypeError{Value: valueString, Type: t}
 			return r, unmarshalTypeErrorWithErr(e, newSyntaxError(serr.message(), 0))
 		}
-		*(*string)(p) = string(u)
+		// u is new, or part of s. s starts with '"', so the JSON string it
+		// is the content of has escapes, and parseStringUnquote made s
+		// new: either way u needn't be copied.
+		if isNew {
+			*(*string)(p) = *(*string)(unsafe.Pointer(&u))
+		} else {
+			*(*string)(p) = string(u)
+		}
 
 	case reflect.Float32, reflect.Float64:
 		f, ferr := strconv.ParseFloat(str, t.Bits())

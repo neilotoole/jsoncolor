@@ -81,3 +81,32 @@ func TestUnmarshal_StringOption(t *testing.T) {
 		require.Equal(t, T{I: 1, U: 2, F: 3, B: true, S: "s"}, v, tc.in)
 	}
 }
+
+// TestUnmarshal_StringOptionStringAllocs checks that a string field with
+// the string option doesn't copy what it decodes: it allocates no more
+// than a field without the option decoding the same JSON string, plus the
+// buffer for unescaping its content, if that has escapes.
+func TestUnmarshal_StringOptionStringAllocs(t *testing.T) {
+	type (
+		withOption struct {
+			X string `json:",string"`
+		}
+		without struct {
+			X string
+		}
+	)
+	for _, tc := range []struct {
+		in    string
+		extra float64
+	}{
+		{`{"X":"\"hello, this is a decoded string\""}`, 0},
+		{`{"X":"\"hello, this is a decoded string\\n\""}`, 1},
+	} {
+		doc := []byte(tc.in)
+		var w withOption
+		var wo without
+		got := testing.AllocsPerRun(100, func() { _ = jsoncolor.Unmarshal(doc, &w) })
+		want := testing.AllocsPerRun(100, func() { _ = jsoncolor.Unmarshal(doc, &wo) })
+		require.LessOrEqual(t, got, want+tc.extra, tc.in)
+	}
+}
