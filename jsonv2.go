@@ -73,7 +73,8 @@ var (
 //     but for json/v2's errors, which are converted to encoding/json's,
 //     and io.EOF, which means the value ended early. (As for an error
 //     from UnmarshalJSON, an *UnmarshalTypeError then has the struct
-//     field's path added to it, in place, which encoding/json doesn't do.)
+//     field's path added to it, in place, which encoding/json doesn't do:
+//     #125.)
 //
 // The method reads a decoder of the value alone, not of the enclosing
 // document, so jsontext.Decoder state that depends on position, such as
@@ -118,8 +119,8 @@ func (d decoder) decodeJSONUnmarshalerFrom(b []byte, p unsafe.Pointer, t reflect
 
 // legacyUnmarshalError returns err, a json/v2 error from the
 // UnmarshalJSONFrom method of the value x points to, as encoding/json
-// reports it: it converts such an error to an *UnmarshalTypeError or a
-// *SyntaxError, as it returns from Unmarshal.
+// reports it, which converts such an error to one of its own as it
+// returns from Unmarshal.
 //
 // The conversion isn't exported, so err is returned through an unmarshal
 // function, with opts, by json/v2's UnmarshalDecode, which applies it.
