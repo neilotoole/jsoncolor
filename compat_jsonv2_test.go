@@ -34,6 +34,15 @@ type (
 	// JSON array whose elements call the method, not base64.
 	v1cMethodByte byte
 
+	// v1cValueJSONByte and v1cValueTextByte are byte types with a
+	// value-receiver UnmarshalJSON or UnmarshalText (#119).
+	v1cValueJSONByte byte
+	v1cValueTextByte byte
+
+	// v1cBothByte has a value-receiver UnmarshalText and a
+	// pointer-receiver UnmarshalJSON, which takes precedence (#119).
+	v1cBothByte byte
+
 	// v1cUnmarshalByte is a byte type with UnmarshalJSON: a slice of it
 	// still decodes from base64.
 	v1cUnmarshalByte byte
@@ -79,6 +88,11 @@ type (
 func (b v1cMethodByte) MarshalJSON() ([]byte, error) { return fmt.Appendf(nil, `"m%d"`, b), nil }
 func (u *v1cText) UnmarshalText(b []byte) error      { u.S = "text:" + string(b); return nil }
 func (u *v1cJSON) UnmarshalJSON(b []byte) error      { u.S = "json:" + string(b); return nil }
+func (v1cValueJSONByte) UnmarshalJSON([]byte) error  { return nil }
+func (v1cValueTextByte) UnmarshalText([]byte) error  { return nil }
+func (v1cBothByte) UnmarshalText([]byte) error       { return errors.New("UnmarshalText called") }
+func (u *v1cBothByte) UnmarshalJSON(b []byte) error  { *u = v1cBothByte(len(b)); return nil }
+
 func (u *v1cUnmarshalByte) UnmarshalJSON(b []byte) error {
 	*u = v1cUnmarshalByte(len(b))
 	return nil
@@ -187,6 +201,16 @@ func TestUnmarshal_LegacyOptionsMatchStdlib(t *testing.T) {
 		{"bytes/bad-base64-named", `"0"`, func() any { var x []v1cByte; return &x }},
 		{"bytes/bad-base64-elem-unmarshaler", `"0"`, func() any { var x []v1cUnmarshalByte; return &x }},
 		{"bytes/elem-unmarshaler-base64", `"AQI="`, func() any { var x []v1cUnmarshalByte; return &x }},
+		{"bytes/elem-unmarshaler-array", `[1,null,"ab"]`, func() any { var x []v1cUnmarshalByte; return &x }},
+		// A byte element type's value-receiver method is called for each
+		// element, as is a pointer-receiver one, and UnmarshalJSON takes
+		// precedence over UnmarshalText (#119).
+		{"bytes/elem-value-json", `[1,null,"x"]`, func() any { var x []v1cValueJSONByte; return &x }},
+		{"bytes/elem-value-json-base64", `"AQI="`, func() any { var x []v1cValueJSONByte; return &x }},
+		{"bytes/elem-value-text", `["a","b"]`, func() any { var x []v1cValueTextByte; return &x }},
+		{"bytes/elem-value-text-null", `["a",null]`, func() any { var x []v1cValueTextByte; return &x }},
+		{"bytes/elem-value-json-array", `[1,2]`, func() any { var x [2]v1cValueJSONByte; return &x }},
+		{"bytes/elem-both", `["a",1]`, func() any { var x []v1cBothByte; return &x }},
 		// ParseTimeWithLooseRFC3339 and FormatDurationAsNano.
 		{"time/rfc3339", `"2020-01-02T03:04:05Z"`, func() any { var x time.Time; return &x }},
 		{"time/fraction", `"2020-01-02T03:04:05.000Z"`, func() any { var x time.Time; return &x }},

@@ -243,9 +243,9 @@ func constructCodec(t reflect.Type, seen structTypeCache, canAddr bool) (c codec
 
 	switch {
 	case p.Implements(jsonUnmarshalerType):
-		c.decode = constructJSONUnmarshalerDecodeFunc(t, true)
+		c.decode = constructJSONUnmarshalerDecodeFunc(t)
 	case p.Implements(textUnmarshalerType):
-		c.decode = constructTextUnmarshalerDecodeFunc(t, true)
+		c.decode = constructTextUnmarshalerDecodeFunc(t)
 	}
 
 	return c
@@ -334,15 +334,14 @@ func constructSliceCodec(t reflect.Type, seen structTypeCache) codec {
 		// Slice elements are addressable, so pointer-receiver methods apply.
 		c.encode = constructMethodEncodeFunc(e, true)
 
+		// The pointer's method set includes the value methods, and
+		// UnmarshalJSON takes precedence over UnmarshalText, as in
+		// encoding/json (#119).
 		switch {
-		case e.Implements(jsonUnmarshalerType):
-			c.decode = constructJSONUnmarshalerDecodeFunc(e, false)
-		case e.Implements(textUnmarshalerType):
-			c.decode = constructTextUnmarshalerDecodeFunc(e, false)
 		case p.Implements(jsonUnmarshalerType):
-			c.decode = constructJSONUnmarshalerDecodeFunc(e, true)
+			c.decode = constructJSONUnmarshalerDecodeFunc(e)
 		case p.Implements(textUnmarshalerType):
-			c.decode = constructTextUnmarshalerDecodeFunc(e, true)
+			c.decode = constructTextUnmarshalerDecodeFunc(e)
 		}
 
 		if c.encode != nil {
@@ -480,9 +479,9 @@ func constructMapCodec(t reflect.Type, seen structTypeCache) codec {
 	// https://github.com/neilotoole/jsoncolor/issues/90.
 	switch kind := k.Kind(); {
 	case reflect.PointerTo(k).Implements(textUnmarshalerType):
-		kc.decode = constructTextUnmarshalerDecodeFunc(k, true)
+		kc.decode = constructTextUnmarshalerDecodeFunc(k)
 	case kind == reflect.Pointer && k.Implements(textUnmarshalerType):
-		kc.decode = constructPointerDecodeFunc(k.Elem(), constructTextUnmarshalerDecodeFunc(k.Elem(), true))
+		kc.decode = constructPointerDecodeFunc(k.Elem(), constructTextUnmarshalerDecodeFunc(k.Elem()))
 	case kind == reflect.String:
 		kc.decode = decoder.decodeString
 	case isIntKind(kind), isUintKind(kind):
@@ -1145,9 +1144,9 @@ func constructJSONMarshalerEncodeFunc(t reflect.Type, pointer bool) encodeFunc {
 	}
 }
 
-func constructJSONUnmarshalerDecodeFunc(t reflect.Type, pointer bool) decodeFunc {
+func constructJSONUnmarshalerDecodeFunc(t reflect.Type) decodeFunc {
 	return func(d decoder, b []byte, p unsafe.Pointer) ([]byte, error) {
-		return d.decodeJSONUnmarshaler(b, p, t, pointer)
+		return d.decodeJSONUnmarshaler(b, p, t)
 	}
 }
 
@@ -1404,9 +1403,9 @@ func isUintKind(k reflect.Kind) bool {
 	return false
 }
 
-func constructTextUnmarshalerDecodeFunc(t reflect.Type, pointer bool) decodeFunc {
+func constructTextUnmarshalerDecodeFunc(t reflect.Type) decodeFunc {
 	return func(d decoder, b []byte, p unsafe.Pointer) ([]byte, error) {
-		return d.decodeTextUnmarshaler(b, p, t, pointer)
+		return d.decodeTextUnmarshaler(b, p, t)
 	}
 }
 

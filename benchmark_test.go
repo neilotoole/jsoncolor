@@ -5,6 +5,8 @@ import (
 	stdj "encoding/json"
 	"io"
 	"io/ioutil"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -292,4 +294,50 @@ func BenchmarkMarshalIndent(b *testing.B) {
 			}
 		})
 	}
+}
+
+// ubmJSON, ubmText, ubmKey and ubmByte decode through their unmarshaling
+// methods, which do only enough to keep the call.
+type (
+	ubmJSON struct{ N int }
+	ubmText struct{ N int }
+	ubmKey  string
+	ubmByte byte
+)
+
+func (u *ubmJSON) UnmarshalJSON(b []byte) error { u.N = len(b); return nil }
+func (u *ubmText) UnmarshalText(b []byte) error { u.N = len(b); return nil }
+func (k *ubmKey) UnmarshalText(b []byte) error  { *k = ubmKey(b); return nil }
+func (ubmByte) UnmarshalJSON([]byte) error      { return nil }
+
+// BenchmarkUnmarshalMethods measures values decoded through UnmarshalJSON
+// and UnmarshalText: 100 slice elements or map keys each.
+func BenchmarkUnmarshalMethods(b *testing.B) {
+	var nums, strs, members []string
+	for i := range 100 {
+		nums = append(nums, strconv.Itoa(i))
+		strs = append(strs, `"s`+strconv.Itoa(i)+`"`)
+		members = append(members, `"k`+strconv.Itoa(i)+`":`+strconv.Itoa(i))
+	}
+	numArray := []byte("[" + strings.Join(nums, ",") + "]")
+	strArray := []byte("[" + strings.Join(strs, ",") + "]")
+	object := []byte("{" + strings.Join(members, ",") + "}")
+
+	run := func(name string, in []byte, newV func() any) {
+		b.Run(name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				if err := jsoncolor.Unmarshal(in, newV()); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+	var j []ubmJSON
+	run("json-elems", numArray, func() any { return &j })
+	var t []ubmText
+	run("text-elems", strArray, func() any { return &t })
+	var by []ubmByte
+	run("byte-value-json-elems", numArray, func() any { return &by })
+	run("text-keys", object, func() any { m := map[ubmKey]int{}; return &m })
 }

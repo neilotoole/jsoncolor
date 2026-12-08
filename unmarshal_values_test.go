@@ -192,3 +192,40 @@ func TestParse_DontCopyQuotedNumber(t *testing.T) {
 		require.True(t, data >= start && data < start+uintptr(len(b)), "%s: Number not in the input", in)
 	}
 }
+
+// valueJSONByte and valueTextByte are byte types whose value-receiver
+// methods record what they're called with.
+type (
+	valueJSONByte byte
+	valueTextByte byte
+)
+
+var byteElemCalls []string
+
+func (valueJSONByte) UnmarshalJSON(b []byte) error {
+	byteElemCalls = append(byteElemCalls, "json:"+string(b))
+	return nil
+}
+
+func (valueTextByte) UnmarshalText(b []byte) error {
+	byteElemCalls = append(byteElemCalls, "text:"+string(b))
+	return nil
+}
+
+// TestUnmarshal_ByteElemValueMethods checks that decoding a JSON array into
+// a slice of a byte type calls the type's value-receiver UnmarshalJSON or
+// UnmarshalText for each element, as encoding/json does, instead of
+// panicking (#119).
+func TestUnmarshal_ByteElemValueMethods(t *testing.T) {
+	byteElemCalls = nil
+	var j []valueJSONByte
+	require.NoError(t, jsoncolor.Unmarshal([]byte(`[1,null,"x"]`), &j))
+	require.Len(t, j, 3)
+	require.Equal(t, []string{"json:1", "json:null", `json:"x"`}, byteElemCalls)
+
+	byteElemCalls = nil
+	var x []valueTextByte
+	require.NoError(t, jsoncolor.Unmarshal([]byte(`["a","b\n"]`), &x))
+	require.Len(t, x, 2)
+	require.Equal(t, []string{"text:a", "text:b\n"}, byteElemCalls)
+}
