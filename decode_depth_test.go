@@ -2,6 +2,7 @@ package jsoncolor_test
 
 import (
 	"bytes"
+	"errors"
 	"strings"
 	"testing"
 
@@ -229,4 +230,113 @@ func TestUnmarshal_DeepTypeErrorPath(t *testing.T) {
 	require.ErrorAs(t, jsoncolor.Unmarshal([]byte(in), new(depthSlice)), &ute)
 	require.Equal(t, strings.Repeat("0.", n), ute.Field)
 	require.Equal(t, strings.Repeat("jsoncolor_test.depthSlice", n), ute.Struct)
+}
+
+// stopReader delivers data in pieces of n bytes, and records a read after
+// all of it, which on a stream would wait for input that may never come.
+type stopReader struct {
+	data     []byte
+	n        int
+	readMore bool
+}
+
+func (r *stopReader) Read(p []byte) (int, error) {
+	if len(r.data) == 0 {
+		r.readMore = true
+		return 0, errors.New("read past the data")
+	}
+	n := copy(p[:min(len(p), r.n)], r.data)
+	r.data = r.data[n:]
+	return n, nil
+}
+
+// TestDecoder_MaxDepthWithoutMoreInput checks that a Decoder reports a
+// value nested too deeply once it has read the '{' or '[' that is one too
+// many, as encoding/json does, without reading on.
+func TestDecoder_MaxDepthWithoutMoreInput(t *testing.T) {
+	for _, in := range []string{
+		strings.Repeat("[", maxDecodeDepth+1),
+		strings.Repeat(`{"A":`, maxDecodeDepth) + "[",
+	} {
+		r := &stopReader{data: []byte(in), n: 1000}
+		var v any
+		requireMaxDepthError(t, jsoncolor.NewDecoder(r).Decode(&v), int64(len(in)))
+		require.False(t, r.readMore)
+	}
+}
+
+// TestUnmarshal_ArrayExtraElements checks that the elements of a JSON
+// array past the length of a Go array, which are skipped, are separated by
+// commas, as in encoding/json, so that a missing comma is reported before
+// what follows it, such as input nested too deeply.
+func TestUnmarshal_ArrayExtraElements(t *testing.T) {
+	var se *jsoncolor.SyntaxError
+	for _, in := range []string{`[0 1]`, `[0,1 2]`, `[0 ` + deepArrays(maxDecodeDepth+1) + `]`} {
+		require.ErrorAs(t, jsoncolor.Unmarshal([]byte(in), new([1]int)), &se, in)
+		require.NotEqual(t, maxDepthMsg, se.Error())
+	}
+	require.ErrorAs(t, jsoncolor.Unmarshal([]byte(`[1 2]`), new([0]int)), &se)
+	require.NoError(t, jsoncolor.Unmarshal([]byte(`[1]`), new([0]int)))
+	require.NoError(t, jsoncolor.Unmarshal([]byte(`[1,2]`), new([0]int)))
+	require.NoError(t, jsoncolor.Unmarshal([]byte(`[0,1,2]`), new([1]int)))
+}
+
+// TestUnmarshal_InterfaceNumberError checks that a number that doesn't fit
+// a float64, nested in an interface{}, is reported alone, not with the
+// rest of the array it's in.
+func TestUnmarshal_InterfaceNumberError(t *testing.T) {
+	var ute *jsoncolor.UnmarshalTypeError
+	require.ErrorAs(t, jsoncolor.Unmarshal([]byte(`[1e1000,2]`), new(any)), &ute)
+	require.Contains(t, ute.Value, "1e1000")
+	require.NotContains(t, ute.Value, "2]")
+	require.Equal(t, "0.", ute.Field)
+}
+
+// keyCalls counts the calls of mapKey's String method.
+var keyCalls int
+
+type (
+	mapKey     string
+	mapSentErr struct{}
+)
+
+var errMapValue = errors.New("value refused")
+
+func (k mapKey) String() string                  { keyCalls++; return string(k) }
+func (*mapSentErr) UnmarshalJSON(b []byte) error { return errMapValue }
+
+// TestUnmarshal_MapKeyNotFormatted checks that a map key is formatted,
+// which may call its String method, only to add it to the path of an
+// *UnmarshalTypeError: not for an error without one, as before.
+func TestUnmarshal_MapKeyNotFormatted(t *testing.T) {
+	keyCalls = 0
+	err := jsoncolor.Unmarshal([]byte(`{"k":1}`), new(map[mapKey]mapSentErr))
+	require.ErrorIs(t, err, errMapValue)
+	in := `{"k":` + deepArrays(maxDecodeDepth) + `}`
+	requireMaxDepthError(t, jsoncolor.Unmarshal([]byte(in), new(map[mapKey]any)), int64(len(`{"k":`)+maxDecodeDepth))
+	require.Zero(t, keyCalls)
+
+	var ute *jsoncolor.UnmarshalTypeError
+	require.ErrorAs(t, jsoncolor.Unmarshal([]byte(`{"k":"x"}`), new(map[mapKey]int)), &ute)
+	require.Equal(t, "k.", ute.Field)
+}
+
+type depthBytes struct {
+	A *depthBytes
+	B []byte
+}
+
+// TestUnmarshal_WrappedTypeErrorPath checks the path in an
+// *UnmarshalTypeError that another error wraps, as the error for bad
+// base64 is without the jsonv2 experiment, and that the wrapper is what's
+// returned.
+func TestUnmarshal_WrappedTypeErrorPath(t *testing.T) {
+	const n = 1000
+	in := strings.Repeat(`{"A":`, n) + `{"B":"!"}` + strings.Repeat("}", n)
+	err := jsoncolor.Unmarshal([]byte(in), new(depthBytes))
+	var ute *jsoncolor.UnmarshalTypeError
+	require.ErrorAs(t, err, &ute)
+	require.Equal(t, strings.Repeat("A.", n)+"B.", ute.Field)
+	require.Equal(t, strings.Repeat("jsoncolor_test.depthBytes", n+1), ute.Struct)
+	require.Contains(t, err.Error(), "illegal base64 data")
 }

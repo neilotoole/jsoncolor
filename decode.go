@@ -503,19 +503,22 @@ func (d decoder) decodeArray(b []byte, p unsafe.Pointer, n int, size uintptr, t 
 	}
 
 	// The encoding/json package ignores extra elements found when decoding into
-	// array types (which have a fixed size).
-	for {
+	// array types (which have a fixed size). Each is after a comma, but for
+	// the first of an array of length zero, which is after the bracket.
+	for first := n == 0; ; first = false {
 		b = skipSpaces(b)
 
 		if len(b) == 0 {
 			return b, syntaxError(b, "missing closing ']' in array value")
 		}
 
-		switch b[0] {
-		case ',':
-			b = skipSpaces(b[1:])
-		case ']':
+		switch {
+		case b[0] == ']':
 			return b[1:], nil
+		case b[0] == ',' && !first:
+			b = skipSpaces(b[1:])
+		case !first:
+			return b, syntaxError(b, "expected ',' after array element but found '%c'", b[0])
 		}
 
 		_, b, err = inner.parseValue(b)
@@ -700,7 +703,11 @@ func (d decoder) decodeMap(b []byte, p unsafe.Pointer, t, kt, vt reflect.Type, d
 			if b, serr = d.afterError(input, b, err); serr != nil {
 				return b, serr
 			}
-			return b, withTypeErrorPath(err, "map["+kt.String()+"]"+vt.String()+"{", "}", fmt.Sprint(k.Interface()))
+			if hasTypeErrorPath(err) {
+				// Only then: formatting the key may call its String method.
+				err = withTypeErrorPath(err, "map["+kt.String()+"]"+vt.String()+"{", "}", fmt.Sprint(k.Interface()))
+			}
+			return b, err
 		}
 
 		m.SetMapIndex(k, v)
@@ -1010,12 +1017,14 @@ func (d decoder) decodeInterface(b []byte, p unsafe.Pointer) ([]byte, error) {
 		return parsedBytes, err
 	}
 
-	// The value is parsed first, which checks it, unless an enclosing value
-	// decoded here was: parsing each nested value again took time quadratic
-	// in the depth.
+	// The value is parsed first, which checks it, unless it's an object or
+	// array within one decoded here: parsing each nested value again took
+	// time quadratic in the depth.
+	// Only an object or array is decoded unparsed: a scalar, which nests
+	// nothing, is parsed, so that its decoder gets the value alone.
 	var v []byte
 	var err error
-	checked := d.flags&decodeChecked != 0
+	checked := d.flags&decodeChecked != 0 && len(b) != 0 && (b[0] == '{' || b[0] == '[')
 	if checked {
 		v = b
 	} else {

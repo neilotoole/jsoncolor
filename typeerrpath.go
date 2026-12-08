@@ -14,6 +14,10 @@ import (
 type pathTypeError struct {
 	err   *UnmarshalTypeError
 	parts []typeErrorPart
+
+	// outer, if set, is the error to return, which wraps err, such as the
+	// *causeError for a base64 error without the jsonv2 experiment.
+	outer error
 }
 
 // typeErrorPart is the part of an *UnmarshalTypeError's path that one
@@ -25,34 +29,52 @@ type typeErrorPart struct {
 
 func (p *pathTypeError) Error() string { return p.finish().Error() }
 
-// withTypeErrorPath returns err, an error from decoding a member of a JSON
-// object or array, with the part of the path that the object or array adds
-// to an *UnmarshalTypeError (see typeErrorPart). The path is added only to
-// an error of jsoncolor's own, not to one a value's decoding method
-// returned, which is a *methodError.
-func withTypeErrorPath(err error, structPrefix, structSuffix, field string) error {
-	part := typeErrorPart{structPrefix: structPrefix, structSuffix: structSuffix, field: field}
-	switch e := err.(type) { //nolint:errorlint // jsoncolor's own errors, never wrapped
-	case *pathTypeError:
-		e.parts = append(e.parts, part)
-		return e
-	case *UnmarshalTypeError:
-		return &pathTypeError{err: e, parts: []typeErrorPart{part}}
+// hasTypeErrorPath reports whether withTypeErrorPath adds a path to err:
+// whether it is or holds an *UnmarshalTypeError of jsoncolor's own, not
+// one a value's decoding method returned, which is in a *methodError.
+func hasTypeErrorPath(err error) bool {
+	if _, ok := err.(*pathTypeError); ok { //nolint:errorlint // internal type, never wrapped
+		return true
 	}
-	// An *UnmarshalTypeError within another error gets the part in place.
 	var e *UnmarshalTypeError
-	if errors.As(err, &e) {
-		e.Struct = structPrefix + e.Struct + structSuffix
-		e.Field = field + "." + e.Field
-	}
-	return err
+	return errors.As(err, &e)
 }
 
-// finish writes the path into the error, and returns it.
-func (p *pathTypeError) finish() *UnmarshalTypeError {
-	if len(p.parts) == 0 {
-		return p.err
+// withTypeErrorPath returns err, an error from decoding a member of a JSON
+// object or array, with the part of the path that the object or array adds
+// to an *UnmarshalTypeError (see typeErrorPart), if err has one (see
+// hasTypeErrorPath).
+func withTypeErrorPath(err error, structPrefix, structSuffix, field string) error {
+	part := typeErrorPart{structPrefix: structPrefix, structSuffix: structSuffix, field: field}
+	if p, ok := err.(*pathTypeError); ok { //nolint:errorlint // internal type, never wrapped
+		p.parts = append(p.parts, part)
+		return p
 	}
+	var e *UnmarshalTypeError
+	if !errors.As(err, &e) {
+		return err
+	}
+	p := &pathTypeError{err: e, parts: []typeErrorPart{part}}
+	if e != err { //nolint:errorlint // whether err is e itself or wraps it
+		p.outer = err
+	}
+	return p
+}
+
+// finish writes the path into the error, and returns the error to return:
+// the *UnmarshalTypeError, or the error that wraps it.
+func (p *pathTypeError) finish() error {
+	if len(p.parts) != 0 {
+		p.write()
+	}
+	if p.outer != nil {
+		return p.outer
+	}
+	return p.err
+}
+
+// write writes the path into the *UnmarshalTypeError.
+func (p *pathTypeError) write() {
 	var s, f strings.Builder
 	for i := len(p.parts) - 1; i >= 0; i-- {
 		s.WriteString(p.parts[i].structPrefix)
@@ -68,11 +90,10 @@ func (p *pathTypeError) finish() *UnmarshalTypeError {
 	f.WriteString(p.err.Field)
 	p.err.Struct, p.err.Field = s.String(), f.String()
 	p.parts = nil
-	return p.err
 }
 
 // finishTypeErrorPath returns err, or, if it is a *pathTypeError, the
-// *UnmarshalTypeError it holds, with the path written into it.
+// error it holds, with the path written into it (see finish).
 func finishTypeErrorPath(err error) error {
 	if p, ok := err.(*pathTypeError); ok { //nolint:errorlint // internal type, never wrapped
 		return p.finish()

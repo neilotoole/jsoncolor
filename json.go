@@ -714,6 +714,13 @@ scan:
 				break scan
 			}
 			s.stack = append(s.stack, c)
+			if len(s.stack) > maxDepth {
+				// The parser fails here, without the rest of the value, as
+				// encoding/json does: on a stream that stops here, waiting
+				// for more input would wait for nothing.
+				found = s.invalid()
+				break scan
+			}
 			if c == '{' {
 				s.state = stKeyOrClose
 			} else {
