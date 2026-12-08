@@ -481,6 +481,8 @@ func constructMapCodec(t reflect.Type, seen structTypeCache) codec {
 //   - An integer or a float is parsed from the name as the string option
 //     parses a quoted number (see decodeStringOption): in Go's syntax, so
 //     that "+1" and "01" are 1, with "null" its zero value.
+//   - A slice of bytes, which a key can only point to, is decoded from
+//     base64, whatever methods its element type has.
 //   - A pointer is allocated, and what it points to is decoded as a key.
 //   - Any other type, and a pointer that points to itself, is an
 //     *UnmarshalTypeError for a JSON string.
@@ -497,6 +499,10 @@ func constructMapKeyDecodeFunc(t reflect.Type, seen map[reflect.Type]bool) decod
 	case isIntKind(kind), isUintKind(kind), kind == reflect.Float32, kind == reflect.Float64:
 		return func(d decoder, b []byte, p unsafe.Pointer) ([]byte, error) {
 			return d.decodeStringOption(b, p, t)
+		}
+	case kind == reflect.Slice && t.Elem().Kind() == reflect.Uint8:
+		return func(d decoder, b []byte, p unsafe.Pointer) ([]byte, error) {
+			return d.decodeBytesOf(b, p, t)
 		}
 	case kind == reflect.Pointer && !seen[t]:
 		if seen == nil {

@@ -130,11 +130,18 @@ func (d decoder) decodeStringOption(b []byte, p unsafe.Pointer, t reflect.Type) 
 		}
 
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
-		n, ok := parseDecimal(str)
-		if bits := t.Bits(); !ok || bits < 64 && (n < -1<<(bits-1) || n >= 1<<(bits-1)) {
-			if n, err = strconv.ParseInt(str, 10, bits); err != nil {
-				return r, stringOptionNumberError(s, t)
+		bits := t.Bits()
+		var n int64
+		m, neg, ok := parseDecimal(str)
+		// m is in t's range if it is below 1<<(bits-1), or equal to it and
+		// negative.
+		if lim := uint64(1) << (bits - 1); ok && (m < lim || neg && m == lim) {
+			n = int64(m) //nolint:gosec // m <= 1<<63; 1<<63 becomes, and stays when negated, math.MinInt64
+			if neg {
+				n = -n
 			}
+		} else if n, err = strconv.ParseInt(str, 10, bits); err != nil {
+			return r, stringOptionNumberError(s, t)
 		}
 		//nolint:exhaustive,gosec // the signed integers; n is in t's range
 		switch k {
@@ -151,9 +158,8 @@ func (d decoder) decodeStringOption(b []byte, p unsafe.Pointer, t reflect.Type) 
 		}
 
 	default: // the unsigned integers
-		d, ok := parseDecimal(str)
-		n := uint64(d) //nolint:gosec // used only if d >= 0
-		if bits := t.Bits(); !ok || d < 0 || str[0] == '-' || bits < 64 && n >= 1<<bits {
+		n, neg, ok := parseDecimal(str)
+		if bits := t.Bits(); !ok || neg || bits < 64 && n >= 1<<bits {
 			if n, err = strconv.ParseUint(str, 10, bits); err != nil {
 				return r, stringOptionNumberError(s, t)
 			}
@@ -177,30 +183,25 @@ func (d decoder) decodeStringOption(b []byte, p unsafe.Pointer, t reflect.Type) 
 	return r, nil
 }
 
-// parseDecimal returns the value of s, and true, if s is an optional '-'
-// and then 1 to 18 decimal digits, which strconv.ParseInt(s, 10, 64)
-// parses to the same value without error. For anything else it returns
-// false, and is left to strconv, which is slower.
-func parseDecimal(s string) (int64, bool) {
-	neg := len(s) != 0 && s[0] == '-'
-	if neg {
-		s = s[1:]
+// parseDecimal returns the magnitude of s, whether s is negative, and
+// true, if s is an optional '-' and then 1 to 19 decimal digits, which
+// always fit in a uint64. For anything else it returns false, and s is
+// left to strconv, which is slower.
+func parseDecimal(s string) (n uint64, neg, ok bool) {
+	if len(s) != 0 && s[0] == '-' {
+		neg, s = true, s[1:]
 	}
-	if len(s) == 0 || len(s) > 18 {
-		return 0, false
+	if len(s) == 0 || len(s) > 19 {
+		return 0, false, false
 	}
-	var n int64
 	for i := 0; i < len(s); i++ {
 		c := s[i] - '0'
 		if c > 9 {
-			return 0, false
+			return 0, false, false
 		}
-		n = n*10 + int64(c)
+		n = n*10 + uint64(c)
 	}
-	if neg {
-		n = -n
-	}
-	return n, true
+	return n, neg, true
 }
 
 // stringOptionNumberError returns nil if s, the content of a JSON string

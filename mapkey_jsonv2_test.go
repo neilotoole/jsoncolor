@@ -27,7 +27,21 @@ type (
 	mkTextValue struct{ S string }
 	mkStruct    struct{ A int }
 	mkPtrText   struct{ S string } // UnmarshalText on the pointer
+	mkBytes     []byte
+	mkByte      byte
+	mkTextByte  byte // with UnmarshalText
+	mkJSONByte  byte // with UnmarshalJSON
 )
+
+func (b *mkTextByte) UnmarshalText([]byte) error {
+	*b = 't'
+	return nil
+}
+
+func (b *mkJSONByte) UnmarshalJSON([]byte) error {
+	*b = 'j'
+	return nil
+}
 
 func (k *mkTextStr) UnmarshalText(b []byte) error {
 	*k = mkTextStr("T:" + string(b))
@@ -63,7 +77,9 @@ var mapKeyInputs = []string{
 	`1`, `+1`, `01`, `-1`, `-0`, `0`, `300`, `-129`, `256`, `1e2`, `1.5`, `-1.5e-3`,
 	`9223372036854775807`, `9223372036854775808`, `18446744073709551616`, `1e400`,
 	`NaN`, `Inf`, `0x10`, `1_0`, ` 1`, `1 `, `null`, `true`, `false`, `a`, ``,
-	`bad`, `1`, `null`, `\ud800`, "\xff",
+	`bad`, `\u0031`, `\u006eull`, `\ud800`, "\xff",
+	`-9223372036854775808`, `-9223372036854775809`, `9999999999999999999`, `18446744073709551615`,
+	`YWJj`, `YWJ`, `YW Jj`, `YW\nJj`, `!!!!`,
 }
 
 // TestUnmarshal_MapKeyMatchesStdlib decodes an object with one member,
@@ -106,6 +122,15 @@ func TestUnmarshal_MapKeyMatchesStdlib(t *testing.T) {
 		{"text-struct", func() any { return &map[mkTextValue]int{} }},
 		{"text-struct-pointer", func() any { return &map[*mkPtrText]int{} }},
 		{"struct", func() any { return &map[mkStruct]int{} }},
+		{"bytes-pointer", func() any { return &map[*[]byte]int{} }},
+		{"bytes-pointer-pointer", func() any { return &map[**[]byte]int{} }},
+		{"named-bytes-pointer", func() any { return &map[*mkBytes]int{} }},
+		{"named-byte-slice-pointer", func() any { return &map[*[]mkByte]int{} }},
+		{"text-byte-slice-pointer", func() any { return &map[*[]mkTextByte]int{} }},
+		{"json-byte-slice-pointer", func() any { return &map[*[]mkJSONByte]int{} }},
+		{"raw-message-pointer", func() any { return &map[*stdjson.RawMessage]int{} }},
+		{"byte-array", func() any { return &map[[3]byte]int{} }},
+		{"byte-array-pointer", func() any { return &map[*[3]byte]int{} }},
 		{"array", func() any { return &map[[2]int]int{} }},
 	}
 	docs := []string{`{}`, `null`, `{"1":1,"2":2}`, `{"1":1,"01":2}`, `{"a":1,"b":2}`}
