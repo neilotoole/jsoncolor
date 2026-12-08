@@ -274,3 +274,101 @@ func (e encoder) marshalerToDepthOffset(err error, x any) error {
 func newMaxDepthError(offset int64) *SyntaxError {
 	return newSyntaxError(maxDepthMessage, offset)
 }
+
+// The decoder's depth, the number of JSON objects and arrays open around
+// the value being decoded, is kept in bits of its flags that ParseFlags
+// doesn't use, as the encoder keeps its own, so that the decoder, which is
+// passed by value to every decodeFunc, stays one word. The 14 bits hold
+// depths up to 16383, past maxDepth+1, the most enter allows.
+const (
+	decodeDepthShift            = 16
+	decodeDepthUnit  ParseFlags = 1 << decodeDepthShift
+	decodeDepthMask  ParseFlags = (1<<14 - 1) << decodeDepthShift
+)
+
+// decodeChecked is set in a decoder's flags, which ParseFlags doesn't use,
+// while decodeInterface decodes a value it has parsed, and so checked: the
+// objects and arrays nested in it aren't parsed again. (Scalars are, which
+// costs little, so that the decoder of each gets the value alone.)
+const decodeChecked ParseFlags = 1 << 30
+
+// decodeInternalFlags are the bits of a decoder's flags that are its own
+// state, which callers of Parse cannot set.
+const decodeInternalFlags = decodeDepthMask | decodeChecked
+
+// depth returns the number of JSON objects and arrays open around the value
+// being decoded.
+func (d decoder) depth() int { return int(d.flags&decodeDepthMask) >> decodeDepthShift }
+
+// enter returns the decoder for the members of the JSON object or array
+// that b starts, one level deeper than d, failing with a *decodeDepthError
+// if that is past maxDepth, as encoding/json fails.
+func (d decoder) enter(b []byte) (decoder, error) {
+	if d.flags += decodeDepthUnit; d.flags&decodeDepthMask > maxDepth<<decodeDepthShift {
+		return d, &decodeDepthError{rest: b[1:]}
+	}
+	return d, nil
+}
+
+// parseValue parses the JSON value at the start of b, which is at d's
+// depth.
+func (d decoder) parseValue(b []byte) ([]byte, []byte, error) {
+	return parseValueAt(b, d.depth())
+}
+
+// decodeDepthError reports JSON input nested more than maxDepth objects and
+// arrays deep, at rest, the input just past the '{' or '[' that is one too
+// many. As of Go 1.27, encoding/json fails on such input with a
+// *SyntaxError whose Offset is that of rest: the outermost decoder, which
+// knows where the input began, returns it (see depthSyntaxError).
+//
+// Without the limit, the recursion of parsing and decoding would follow
+// the nesting, and input deep enough would overflow the stack, which ends
+// the process.
+type decodeDepthError struct{ rest []byte }
+
+func (e *decodeDepthError) Error() string { return maxDepthMessage }
+
+// afterError returns the input to return with err, an error from decoding
+// a member of the JSON object or array at the start of input, where b is
+// the input where decoding stopped, or a syntax error to return instead.
+//
+// The outermost object or array, at depth 0, parses itself to return the
+// input after it. If that finds a syntax error, the error is returned
+// instead, as encoding/json reports a syntax error first. A nested object
+// or array returns b: its callers, and in the end the outermost, do that
+// once. Parsing at every level, as each once did, took time quadratic in
+// the depth. A *decodeDepthError is returned at once, at any depth (see
+// isDecodeDepthError).
+func (d decoder) afterError(input, b []byte, err error) ([]byte, error) {
+	if d.depth() != 0 || isDecodeDepthError(err) {
+		return b, nil
+	}
+	_, r, serr := d.parseValue(input)
+	return r, serr
+}
+
+// isDecodeDepthError reports whether err is a *decodeDepthError. The
+// decoders of objects and arrays, which on an error find the end of the
+// value to return the input after it, return one at once instead: the
+// input after a value too deep isn't needed, and finding it at every level
+// of the nesting would take time quadratic in the depth.
+func isDecodeDepthError(err error) bool {
+	_, ok := err.(*decodeDepthError) //nolint:errorlint // internal type, never wrapped
+	return ok
+}
+
+// depthSyntaxError returns err, or, if it is a *decodeDepthError about
+// input, the *SyntaxError that encoding/json returns for it, whose Offset
+// is base plus the offset of the error in input.
+func depthSyntaxError(input []byte, base int64, err error) error {
+	de, ok := err.(*decodeDepthError) //nolint:errorlint // internal type, never wrapped
+	if !ok {
+		return err
+	}
+	off := len(input) - len(de.rest)
+	if off < 0 || off > len(input) {
+		off = 0
+	}
+	return newMaxDepthError(base + int64(off))
+}

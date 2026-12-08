@@ -249,7 +249,7 @@ func (d decoder) decodeFallbackMember(b []byte, p unsafe.Pointer, fb *structFall
 	}
 
 	if fb.raw {
-		val, rest, perr := parseValue(b)
+		val, rest, perr := d.parseValue(b)
 		if perr != nil {
 			return b, perr
 		}

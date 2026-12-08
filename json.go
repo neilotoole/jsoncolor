@@ -83,6 +83,9 @@ const (
 
 // ParseFlags is a type used to represent configuration options that can be
 // applied when parsing json input.
+//
+// Bits 16 to 30 hold the decoder's own state (see decodeInternalFlags),
+// which Parse ignores in the flags it's given, so new flags go below them.
 type ParseFlags int
 
 const (
@@ -294,7 +297,9 @@ func Unmarshal(b []byte, x interface{}) error {
 	// the input as a whole is valid.
 	_, rest, perr := parseValue(skipSpaces(b))
 	if perr != nil {
-		return perr
+		// Parse has reported a value nested too deeply already, but the
+		// error is converted here too, so that it can't escape as it is.
+		return depthSyntaxError(b, 0, perr)
 	}
 	if rest = skipSpaces(rest); len(rest) != 0 {
 		return syntaxError(rest, "invalid character '%c' after top-level value", rest[0])
@@ -311,11 +316,28 @@ func validTarget(x interface{}) bool {
 // Parse behaves like Unmarshal but the caller can pass a set of flags to
 // configure the parsing behavior.
 func Parse(b []byte, x interface{}, flags ParseFlags) ([]byte, error) {
-	r, err := parse(b, x, flags)
+	r, err := parse(b, x, flags&^decodeInternalFlags)
+	if err == nil {
+		return r, nil
+	}
+	// As in encoding/json, which checks the input before decoding it, a
+	// value nested too deeply is reported before an error from decoding,
+	// even one that stopped the decoding before it got that deep. A syntax
+	// error earlier in the input, which the check finds first, and a target
+	// that isn't a non-nil pointer, which is checked before the input, are
+	// reported instead.
+	if _, invalid := err.(*InvalidUnmarshalError); invalid && !validTarget(x) { //nolint:errorlint // only Parse's own, never wrapped, matters
+		return r, err
+	}
+	if _, _, perr := parseValue(skipSpaces(b)); perr != nil {
+		if _, ok := perr.(*decodeDepthError); ok { //nolint:errorlint // internal type, never wrapped
+			err = perr
+		}
+	}
 	if e, ok := err.(*methodError); ok { //nolint:errorlint // never wrapped
 		err = e.err
 	}
-	return r, err
+	return r, depthSyntaxError(b, 0, finishTypeErrorPath(err))
 }
 
 // parse is Parse, but returns an error from a value's decoding method in a
@@ -433,8 +455,10 @@ func (dec *Decoder) readValue() (v []byte, err error) {
 			if len(r) != 0 {
 				// Parsing of the next JSON value stopped at a position other
 				// than the end of the input buffer, which indicaates that a
-				// syntax error was encountered.
-				return v, err
+				// syntax error was encountered. A value nested too deeply
+				// is reported at its offset in the stream, as in
+				// encoding/json.
+				return v, depthSyntaxError(rest, dec.valueEnd+dec.dropped+int64(n), err)
 			}
 		}
 
@@ -697,6 +721,13 @@ scan:
 				break scan
 			}
 			s.stack = append(s.stack, c)
+			if len(s.stack) > maxDepth {
+				// The parser fails here, without the rest of the value, as
+				// encoding/json does: on a stream that stops here, waiting
+				// for more input would wait for nothing.
+				found = s.invalid()
+				break scan
+			}
 			if c == '{' {
 				s.state = stKeyOrClose
 			} else {

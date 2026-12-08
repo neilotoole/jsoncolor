@@ -81,7 +81,7 @@ var (
 // within the value, where encoding/json's is within the document (#128). A
 // method that reads past the value finds the end of the input.
 func (d decoder) decodeJSONUnmarshalerFrom(b []byte, p unsafe.Pointer, t reflect.Type, next decodeFunc, stringTag bool) ([]byte, error) {
-	v, r, err := parseValue(b)
+	v, r, err := d.parseValue(b)
 	if err != nil {
 		return r, err
 	}
