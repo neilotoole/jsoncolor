@@ -121,32 +121,19 @@ var knownDiffs = map[string]string{
 	"TestUnmarshalErrorAfterMultipleJSON/#02": "#116: SyntaxError message and Offset",
 	"TestUnmarshalErrorAfterMultipleJSON/#03": "#116: SyntaxError message and Offset",
 	"TestUnmarshalErrorAfterMultipleJSON/#04": "#116: SyntaxError message and Offset",
-
-	// The depth limit on decoding is on hold.
-	"TestUnmarshalMaxDepth/*-*OverMaxNestingDepth": "no depth limit",
-}
-
-// knownCrashes is as knownDiffs, for cases that end the process, which are
-// skipped even with JSONCOLOR_KNOWN_DIFFS=run.
-var knownCrashes = map[string]string{
-	// Input this deep overflows the stack.
-	"TestUnmarshalMaxDepth/*-*OverStackDepth": "no depth limit: the stack overflows",
 }
 
 var (
-	// knownSeen holds the patterns in knownDiffs and knownCrashes that
-	// matched a test that ran.
+	// knownSeen holds the patterns in knownDiffs that matched a test that
+	// ran.
 	knownMu   sync.Mutex
 	knownSeen = map[string]bool{}
 )
 
-// skipKnown skips t if knownDiffs or knownCrashes lists it.
+// skipKnown skips t if knownDiffs lists it.
 func skipKnown(t *testing.T) {
 	t.Helper()
-	if reason := knownReason(knownCrashes, t.Name()); reason != "" {
-		t.Skip("known difference: " + reason)
-	}
-	if reason := knownReason(knownDiffs, t.Name()); reason != "" && os.Getenv(knownDiffsEnv) != "run" {
+	if reason := knownReason(t.Name()); reason != "" && os.Getenv(knownDiffsEnv) != "run" {
 		t.Skip("known difference: " + reason)
 	}
 }
@@ -154,13 +141,13 @@ func skipKnown(t *testing.T) {
 // knownDiffsEnv runs the tests knownDiffs lists when set to "run".
 const knownDiffsEnv = "JSONCOLOR_KNOWN_DIFFS"
 
-// knownReason returns the reason in known for the test named name, if a
-// pattern there matches it, and notes the pattern as seen.
-func knownReason(known map[string]string, name string) string {
+// knownReason returns the reason in knownDiffs for the test named name, if
+// a pattern there matches it, and notes the pattern as seen.
+func knownReason(name string) string {
 	knownMu.Lock()
 	defer knownMu.Unlock()
 	var reason string
-	for pattern, r := range known {
+	for pattern, r := range knownDiffs {
 		if ok, _ := path.Match(pattern, name); ok {
 			knownSeen[pattern] = true
 			reason = r
@@ -220,15 +207,12 @@ func TestKnownDiffsStillFail(t *testing.T) {
 
 func TestMain(m *testing.M) {
 	code := m.Run()
-	// With every test run, each name in knownDiffs and knownCrashes must
-	// have been seen.
+	// With every test run, each name in knownDiffs must have been seen.
 	if code == 0 && !testing.Short() && !flagSet("test.run") && !flagSet("test.skip") && !flagSet("test.list") {
 		var stale []string
-		for _, known := range []map[string]string{knownDiffs, knownCrashes} {
-			for name := range known {
-				if !knownSeen[name] {
-					stale = append(stale, name)
-				}
+		for name := range knownDiffs {
+			if !knownSeen[name] {
+				stale = append(stale, name)
 			}
 		}
 		if len(stale) != 0 {
