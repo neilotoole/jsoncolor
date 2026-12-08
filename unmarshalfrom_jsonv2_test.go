@@ -480,3 +480,22 @@ func TestDecoder_UnmarshalJSONFromEOF(t *testing.T) {
 	require.ErrorIs(t, std.Decode(&wantN), io.EOF)
 	require.ErrorIs(t, jc.Decode(&gotN), io.EOF)
 }
+
+// TestUnmarshal_UnmarshalJSONFromEOFTrailing checks that input after the
+// value is reported in preference to io.EOF from UnmarshalJSONFrom, as in
+// encoding/json, with the error jsoncolor gives for input after any value.
+func TestUnmarshal_UnmarshalJSONFromEOFTrailing(t *testing.T) {
+	for _, doc := range []string{`{} xyz`, `{"X":{}} xyz`} {
+		var plain map[string]any
+		want := jsoncolor.Unmarshal([]byte(doc), &plain)
+		require.ErrorContains(t, want, "invalid character 'x' after top-level value", doc)
+
+		var top ufEOF
+		var field struct{ X ufEOF }
+		for _, dst := range []any{&top, &field} {
+			got := jsoncolor.Unmarshal([]byte(doc), dst)
+			require.IsType(t, want, got, doc)
+			require.Equal(t, want.Error(), got.Error(), doc)
+		}
+	}
+}
