@@ -241,7 +241,11 @@ func constructCodec(t reflect.Type, seen structTypeCache, canAddr bool) (c codec
 		c.encode = encode
 	}
 
+	// As in encoding/json (Go 1.27), the methods rank UnmarshalJSONFrom,
+	// then UnmarshalJSON, then UnmarshalText.
 	switch {
+	case implementsPointer(t, jsonUnmarshalerFromType):
+		c.decode = constructJSONUnmarshalerFromDecodeFunc(t)
 	case p.Implements(jsonUnmarshalerType):
 		c.decode = constructJSONUnmarshalerDecodeFunc(t)
 	case p.Implements(textUnmarshalerType):
@@ -322,6 +326,8 @@ func constructSliceCodec(t reflect.Type, seen structTypeCache) codec {
 		// UnmarshalJSON takes precedence over UnmarshalText, as in
 		// encoding/json (#119).
 		switch {
+		case implementsPointer(e, jsonUnmarshalerFromType):
+			c.decode = constructJSONUnmarshalerFromDecodeFunc(e)
 		case p.Implements(jsonUnmarshalerType):
 			c.decode = constructJSONUnmarshalerDecodeFunc(e)
 		case p.Implements(textUnmarshalerType):
@@ -960,12 +966,13 @@ func (c *fieldCandidate) structField(seen structTypeCache) structField {
 
 	if c.stringify {
 		// A marshaling method takes precedence over the string option,
-		// in each direction, as in encoding/json. Number has one (in
-		// Go 1.27, MarshalJSONTo), which quotes it under the option, but
-		// is encoded here without it, so it is quoted here too.
-		wrapEncode := constructMethodEncodeFunc(f.Type, c.canAddr) == nil ||
-			f.Type == numberType || f.Type == numberPtrType
-		wrapDecode := !hasUnmarshalingMethods(f.Type)
+		// in each direction, as in encoding/json. Number has two (in
+		// Go 1.27, MarshalJSONTo and UnmarshalJSONFrom), which apply the
+		// option themselves, but it is encoded and decoded here without
+		// them, so the option is applied here too.
+		isNumber := f.Type == numberType || f.Type == numberPtrType
+		wrapEncode := constructMethodEncodeFunc(f.Type, c.canAddr) == nil || isNumber
+		wrapDecode := !hasUnmarshalingMethods(f.Type) || isNumber
 		co = stringify(&f, co, wrapEncode, wrapDecode)
 	}
 
@@ -1155,6 +1162,14 @@ func constructJSONUnmarshalerDecodeFunc(t reflect.Type) decodeFunc {
 	}
 }
 
+// constructJSONUnmarshalerFromDecodeFunc returns the decoder of a value of
+// type t whose pointer has json/v2's UnmarshalJSONFrom method.
+func constructJSONUnmarshalerFromDecodeFunc(t reflect.Type) decodeFunc {
+	return func(d decoder, b []byte, p unsafe.Pointer) ([]byte, error) {
+		return d.decodeJSONUnmarshalerFrom(b, p, t)
+	}
+}
+
 func constructTextMarshalerEncodeFunc(t reflect.Type, pointer bool) encodeFunc {
 	return func(e encoder, b []byte, p unsafe.Pointer) ([]byte, error) {
 		return e.encodeTextMarshaler(b, p, t, pointer)
@@ -1275,11 +1290,15 @@ func hasMarshalingMethods(t reflect.Type) bool {
 }
 
 // hasUnmarshalingMethods reports whether t, or a pointer to t, implements
-// an unmarshaling interface that the decoder calls. json/v2's
-// UnmarshalJSONFrom is not among them yet (#90), so a type with only that
-// method is still decoded as before.
+// an unmarshaling interface that the decoder calls.
 func hasUnmarshalingMethods(t reflect.Type) bool {
-	return implementsAny(t, jsonUnmarshalerType, textUnmarshalerType)
+	return implementsAny(t, jsonUnmarshalerFromType, jsonUnmarshalerType, textUnmarshalerType)
+}
+
+// implementsPointer reports whether *t implements iface, which is false
+// for a nil iface, an interface absent from this build.
+func implementsPointer(t, iface reflect.Type) bool {
+	return iface != nil && reflect.PointerTo(t).Implements(iface)
 }
 
 // implementsAny reports whether t or *t implements any of ifaces. A nil
