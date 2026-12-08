@@ -83,15 +83,26 @@ var syntaxErrorReplacer = strings.NewReplacer(
 func (e *scanError) syntaxError() *SyntaxError {
 	switch {
 	case e.eof:
-		return newSyntaxError("unexpected end of JSON input", int64(e.pos))
+		return newSyntaxError(e.message(), int64(e.pos))
 	case e.depth:
-		return newSyntaxError(maxDepthMessage, int64(e.pos)+1)
+		return newSyntaxError(e.message(), int64(e.pos)+1)
+	}
+	return newSyntaxError(e.message(), int64(e.pos+len(e.what)))
+}
+
+// message is e's message as encoding/json reports it.
+func (e *scanError) message() string {
+	switch {
+	case e.eof:
+		return "unexpected end of JSON input"
+	case e.depth:
+		return maxDepthMessage
 	}
 	msg := invalidTextMessage(e.label, e.what, e.where)
 	if i := strings.Index(msg, " (expecting"); i >= 0 && !strings.Contains(msg, " in literal") {
 		msg = msg[:i]
 	}
-	return newSyntaxError(syntaxErrorReplacer.Replace(msg), int64(e.pos+len(e.what)))
+	return syntaxErrorReplacer.Replace(msg)
 }
 
 // invalidTextMessage is jsonwire.InvalidTextError's message.
