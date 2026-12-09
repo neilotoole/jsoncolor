@@ -77,7 +77,7 @@ var (
 // StackPointer and InputOffset, is that of a top-level value, as for
 // MarshalJSONTo (see encodeJSONMarshalerTo). So is the path in an
 // *UnmarshalTypeError the method gets from decoding with json/v2: it's
-// within the value, where encoding/json's is within the document (#128). A
+// within the value, where encoding/json's is within the document (#139). A
 // method that reads past the value finds the end of the input.
 func (d decoder) decodeJSONUnmarshalerFrom(b []byte, p unsafe.Pointer, t reflect.Type, next decodeFunc, stringTag bool) ([]byte, error) {
 	v, r, err := d.parseValue(b)
