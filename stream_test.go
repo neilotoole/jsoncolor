@@ -332,6 +332,31 @@ func TestDecoder_BufferedDropsShortRunBeforeDelim(t *testing.T) {
 	}
 }
 
+// A comma and the run after it that fill the buffer exactly are dropped
+// together, so Buffered starts with the comma, then the rest.
+func TestDecoder_BufferedDropsDelimWhenRunAfterFillsBuffer(t *testing.T) {
+	dec := jsoncolor.NewDecoder(io.MultiReader(
+		strings.NewReader(`[1`+strings.Repeat(" ", 100)+`,`+strings.Repeat(" ", 32665)),
+		strings.NewReader(strings.Repeat(" ", 102)),
+		strings.NewReader(`2]`),
+	))
+	for range 2 {
+		_, err := dec.Token()
+		require.NoError(t, err)
+	}
+	require.True(t, dec.More())
+	require.Equal(t, int64(102), dec.InputOffset())
+	r := dec.Buffered()
+	_, isBytesReader := r.(*bytes.Reader)
+	require.False(t, isBytesReader, "the dropped comma comes first")
+	buffered, err := io.ReadAll(r)
+	require.NoError(t, err)
+	require.Equal(t, `,2]`, string(buffered))
+	tok, err := dec.Token()
+	require.NoError(t, err)
+	require.Equal(t, 2.0, tok)
+}
+
 // noRefillReader models an open stream whose next bytes have not arrived.
 // Fail instead of blocking if Decode asks for them unnecessarily.
 type noRefillReader struct {
