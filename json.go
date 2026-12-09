@@ -408,8 +408,8 @@ type Decoder struct {
 
 	// delim is a comma or colon before the next token, at offset delimAt,
 	// that has been dropped with the whitespace after it, which filled the
-	// buffer, or 0: next checks it, and InputOffset counts it, as if it
-	// were still in remain.
+	// buffer, or 0: next checks it, and InputOffset and Buffered count it,
+	// as if it were still in remain.
 	delim   byte
 	delimAt int64
 
@@ -493,10 +493,12 @@ func (dec *Decoder) advance(i int) {
 // skipSpace returns the offset in remain of the first byte from i that
 // isn't whitespace, reading more input as needed, and false if the input
 // ends first. remain[:i] is whitespace too, but for a comma or colon at
-// remain[delim], if delim isn't -1. Whitespace that fills the buffer is
-// dropped (see valueEnd), with the comma or colon, which delim then
-// records.
-func (dec *Decoder) skipSpace(i, delim int) (int, bool) {
+// remain[*delim], if delim isn't nil. Whitespace that fills the buffer is
+// dropped (see valueEnd). If what fills it is the whitespace before the
+// comma or colon, that's all that's dropped, and *delim is moved with
+// remain; otherwise the comma or colon is dropped too, which dec.delim
+// then records, and *delim is -1.
+func (dec *Decoder) skipSpace(i int, delim *int) (int, bool) {
 	for {
 		for i < len(dec.remain) && spaceTable[dec.remain[i]] {
 			i++
@@ -509,10 +511,18 @@ func (dec *Decoder) skipSpace(i, delim int) (int, bool) {
 		}
 		// Keep small whitespace prefixes for Buffered even across short
 		// reads.
-		if len(dec.remain) >= minBufferSize {
-			if delim >= 0 {
-				dec.delim, dec.delimAt = dec.remain[delim], dec.offsetAt(delim)
-				delim = -1
+		switch {
+		case len(dec.remain) < minBufferSize:
+		case delim != nil && *delim > 0 && len(dec.remain)-*delim < minBufferSize:
+			d := *delim
+			dec.dropped += int64(d)
+			dec.remain = dec.remain[d:]
+			i -= d
+			*delim = 0
+		default:
+			if delim != nil && *delim >= 0 {
+				dec.delim, dec.delimAt = dec.remain[*delim], dec.offsetAt(*delim)
+				*delim = -1
 			}
 			dec.dropped += int64(len(dec.remain))
 			dec.remain = nil

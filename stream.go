@@ -131,14 +131,14 @@ func (dec *Decoder) valueError(b []byte, depth int) *scanError {
 // and the comma or colon before it, which are checked, and the token's
 // kind (see tokenKind), reading more input as needed.
 func (dec *Decoder) next() (i int, kind byte, err error) {
-	i, ok := dec.skipSpace(0, -1)
+	i, ok := dec.skipSpace(0, nil)
 	// A comma or colon already read past, with the whitespace after it
 	// that filled the buffer, is no longer in remain (see delim).
 	delim, first := dec.delim, i
 	if ok && delim == 0 {
 		if c := dec.remain[i]; c == ',' || c == ':' {
 			delim = c
-			i, ok = dec.skipSpace(i+1, i)
+			i, ok = dec.skipSpace(i+1, &first)
 		}
 	}
 	if !ok {

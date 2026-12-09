@@ -1,6 +1,7 @@
 package jsoncolor_test
 
 import (
+	"bytes"
 	stdjson "encoding/json"
 	"errors"
 	"fmt"
@@ -267,6 +268,29 @@ func TestDecoder_BufferedAfterDroppedDelim(t *testing.T) {
 		rest := in[dec.InputOffset():]
 		require.True(t, strings.HasSuffix(rest, string(buffered[1:])), "Buffered isn't the end of the input")
 		require.Equal(t, tt.want, strings.ReplaceAll(string(buffered), " ", ""))
+		tok, err := dec.Token()
+		require.NoError(t, err)
+		require.Equal(t, 2.0, tok)
+	}
+}
+
+// TestDecoder_BufferedKeepsDelimAfterLongRunBefore checks that when only the
+// whitespace before a comma fills the Decoder's buffer, the comma isn't
+// dropped with it: Buffered starts at it, as a *bytes.Reader.
+func TestDecoder_BufferedKeepsDelimAfterLongRunBefore(t *testing.T) {
+	for _, run := range []int{65535, 131071} {
+		dec := jsoncolor.NewDecoder(strings.NewReader(`[1` + strings.Repeat(" ", run) + `,2]`))
+		for range 2 {
+			_, err := dec.Token()
+			require.NoError(t, err)
+		}
+		require.True(t, dec.More())
+		require.Equal(t, int64(2+run), dec.InputOffset())
+		r := dec.Buffered()
+		require.IsType(t, (*bytes.Reader)(nil), r, "run %d", run)
+		buffered, err := io.ReadAll(r)
+		require.NoError(t, err)
+		require.Equal(t, `,2]`, strings.TrimLeft(string(buffered), " "), "run %d", run)
 		tok, err := dec.Token()
 		require.NoError(t, err)
 		require.Equal(t, 2.0, tok)
