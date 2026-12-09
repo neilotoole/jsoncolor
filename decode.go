@@ -1124,6 +1124,9 @@ func (d decoder) decodeInterface(b []byte, p unsafe.Pointer) ([]byte, error) {
 		v = b
 	} else {
 		if v, b, err = d.parseValue(b); err != nil {
+			// The interface keeps its value, as in encoding/json and in
+			// json/v2's own Unmarshal, which read the whole value first.
+			*(*interface{})(p) = val
 			return b, err
 		}
 		d.flags |= decodeChecked

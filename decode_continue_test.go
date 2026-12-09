@@ -382,3 +382,33 @@ func TestUnmarshal_ContinueThenStop(t *testing.T) {
 		require.Empty(t, v.B)
 	})
 }
+
+// TestUnmarshal_SyntaxErrorPartial checks what a syntax error leaves in
+// the target. jsoncolor decodes in one pass, as json/v2's own Unmarshal
+// does, so what precedes the error is decoded; encoding/json, which checks
+// the whole input first, leaves the target as it was (#129). Neither
+// documents it. An interface{} keeps its value, as in both, since its
+// JSON value is read whole before it's decoded.
+func TestUnmarshal_SyntaxErrorPartial(t *testing.T) {
+	type W struct {
+		B string
+		X any
+	}
+	for _, in := range []string{`{"B":"y","X":[1,`, `{"B":"y","X":{"a":}}`, `{"B":"y","X":tru}`} {
+		t.Run(in, func(t *testing.T) {
+			v := W{X: "keep"}
+			err := jsoncolor.Unmarshal([]byte(in), &v)
+			var se *jsoncolor.SyntaxError
+			require.ErrorAs(t, err, &se)
+			require.Equal(t, W{B: "y", X: "keep"}, v)
+		})
+	}
+
+	t.Run("top", func(t *testing.T) {
+		var v any = "keep"
+		err := jsoncolor.Unmarshal([]byte(`[1,`), &v)
+		var se *jsoncolor.SyntaxError
+		require.ErrorAs(t, err, &se)
+		require.Equal(t, "keep", v)
+	})
+}
