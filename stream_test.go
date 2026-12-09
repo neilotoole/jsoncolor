@@ -332,29 +332,61 @@ func TestDecoder_BufferedDropsShortRunBeforeDelim(t *testing.T) {
 	}
 }
 
-// A comma and the run after it that fill the buffer exactly are dropped
-// together, so Buffered starts with the comma, then the rest.
-func TestDecoder_BufferedDropsDelimWhenRunAfterFillsBuffer(t *testing.T) {
-	dec := jsoncolor.NewDecoder(io.MultiReader(
-		strings.NewReader(`[1`+strings.Repeat(" ", 100)+`,`+strings.Repeat(" ", 32665)),
-		strings.NewReader(strings.Repeat(" ", 102)),
-		strings.NewReader(`2]`),
-	))
-	for range 2 {
-		_, err := dec.Token()
-		require.NoError(t, err)
+// At the 32 KiB boundaries: whitespace, with a comma in it, that fills the
+// buffer exactly is dropped, the comma too if it and the run after it fill
+// it; Buffered then starts with the comma, then the rest. Short of that,
+// only the space before the comma is dropped, and the comma is kept.
+func TestDecoder_BufferedAtBufferBoundary(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		pieces []string
+		offset int64
+		want   string
+		kept   bool
+	}{
+		{
+			name:   "run after comma fills it",
+			pieces: []string{`[1,` + strings.Repeat(" ", 32765), "  ", `2]`},
+			offset: 2,
+			want:   `,2]`,
+		},
+		{
+			name:   "comma and run after it fill it",
+			pieces: []string{`[1` + strings.Repeat(" ", 100) + `,` + strings.Repeat(" ", 32665), strings.Repeat(" ", 102), `2]`},
+			offset: 102,
+			want:   `,2]`,
+		},
+		{
+			name:   "comma and run after it fall one short",
+			pieces: []string{`[1 ,` + strings.Repeat(" ", 32764), "  ", `2]`},
+			offset: 3,
+			want:   `,` + strings.Repeat(" ", 32766) + `2]`,
+			kept:   true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var rs []io.Reader
+			for _, p := range tc.pieces {
+				rs = append(rs, strings.NewReader(p))
+			}
+			dec := jsoncolor.NewDecoder(io.MultiReader(rs...))
+			for range 2 {
+				_, err := dec.Token()
+				require.NoError(t, err)
+			}
+			require.True(t, dec.More())
+			require.Equal(t, tc.offset, dec.InputOffset())
+			r := dec.Buffered()
+			_, isBytesReader := r.(*bytes.Reader)
+			require.Equal(t, tc.kept, isBytesReader, "a dropped comma comes first")
+			buffered, err := io.ReadAll(r)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, string(buffered))
+			tok, err := dec.Token()
+			require.NoError(t, err)
+			require.Equal(t, 2.0, tok)
+		})
 	}
-	require.True(t, dec.More())
-	require.Equal(t, int64(102), dec.InputOffset())
-	r := dec.Buffered()
-	_, isBytesReader := r.(*bytes.Reader)
-	require.False(t, isBytesReader, "the dropped comma comes first")
-	buffered, err := io.ReadAll(r)
-	require.NoError(t, err)
-	require.Equal(t, `,2]`, string(buffered))
-	tok, err := dec.Token()
-	require.NoError(t, err)
-	require.Equal(t, 2.0, tok)
 }
 
 // noRefillReader models an open stream whose next bytes have not arrived.
