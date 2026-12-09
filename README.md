@@ -226,8 +226,11 @@ A few things are worth knowing:
   two values, or after a comma in an array read with
   [`Token`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#Decoder.Token), allocates
   256 MiB there, which matters for a stream that sends whitespace as a keep-alive
-  ([#144](https://github.com/neilotoole/jsoncolor/issues/144)). The only visible difference:
-  after a run that's dropped, if `Decode` or `Token` returns an error, `io.EOF` included,
+  ([#144](https://github.com/neilotoole/jsoncolor/issues/144)). Dropping a run moves where
+  the `Decoder`'s reads end, so, as at any read boundary, a syntax error may name a multi-byte
+  character or an escape sequence only as far as it was read, with the `Offset` to match (see
+  [#116](https://github.com/neilotoole/jsoncolor/issues/116) under CHANGELOG). Otherwise, the
+  only visible difference: after a run that's dropped, if `Decode` or `Token` returns an error, `io.EOF` included,
   without reading a value or token, or `More` is called,
   [`Buffered`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#Decoder.Buffered) starts
   part-way through it, or after it, where `encoding/json`'s starts at its beginning
