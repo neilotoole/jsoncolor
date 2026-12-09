@@ -356,11 +356,11 @@ func constructSliceCodec(t reflect.Type, seen map[reflect.Type]*structType) code
 			c.encode = constructTextMarshalerEncodeFunc(e, true)
 		}
 
+		// The methods are called through a pointer to the element, as in
+		// constructCodec, whose method set includes the value-receiver
+		// methods too. Calling those with pointer false, which means that
+		// the element is itself a pointer, panicked (#119).
 		switch {
-		case e.Implements(jsonUnmarshalerType):
-			c.decode = constructJSONUnmarshalerDecodeFunc(e, false)
-		case e.Implements(textUnmarshalerType):
-			c.decode = constructTextUnmarshalerDecodeFunc(e, false)
 		case p.Implements(jsonUnmarshalerType):
 			c.decode = constructJSONUnmarshalerDecodeFunc(e, true)
 		case p.Implements(textUnmarshalerType):
