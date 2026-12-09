@@ -20,8 +20,8 @@ import (
 
 // knownDiffs maps a test, or a case of one, to why jsoncolor fails it: a
 // known difference from Go 1.27's encoding/json, and the issue that tracks
-// it: #116, a *SyntaxError's message and Offset, or #135, the Decoder's
-// missing Token and More methods. skipKnown skips them.
+// it: #135, the Decoder's missing Token and More methods. skipKnown skips
+// them.
 //
 // A name is a pattern, as for path.Match, so * matches within one level
 // of a test's name. A case's name is its index in its table, which changes
@@ -32,30 +32,6 @@ import (
 // fails for each that passes, so that an entry goes once its difference
 // does.
 var knownDiffs = map[string]string{
-	"TestUnmarshal/#37":  "#116: SyntaxError message and Offset",
-	"TestUnmarshal/#38":  "#116: SyntaxError message and Offset",
-	"TestUnmarshal/#39":  "#116: SyntaxError message and Offset",
-	"TestUnmarshal/#40":  "#116: SyntaxError message and Offset",
-	"TestUnmarshal/#41":  "#116: SyntaxError message and Offset",
-	"TestUnmarshal/#42":  "#116: SyntaxError message and Offset",
-	"TestUnmarshal/#43":  "#116: SyntaxError message and Offset",
-	"TestUnmarshal/#44":  "#116: SyntaxError message and Offset",
-	"TestUnmarshal/#45":  "#116: SyntaxError message and Offset",
-	"TestUnmarshal/#46":  "#116: SyntaxError message and Offset",
-	"TestUnmarshal/#47":  "#116: SyntaxError message and Offset",
-	"TestUnmarshal/#48":  "#116: SyntaxError message and Offset",
-	"TestUnmarshal/#49":  "#116: SyntaxError message and Offset",
-	"TestUnmarshal/#50":  "#116: SyntaxError message and Offset",
-	"TestUnmarshal/#51":  "#116: SyntaxError message and Offset",
-	"TestUnmarshal/#152": "#116: SyntaxError message and Offset",
-	"TestUnmarshal/#163": "#116: SyntaxError message and Offset",
-
-	"TestUnmarshalErrorAfterMultipleJSON/#00": "#116: SyntaxError message and Offset",
-	"TestUnmarshalErrorAfterMultipleJSON/#01": "#116: SyntaxError message and Offset",
-	"TestUnmarshalErrorAfterMultipleJSON/#02": "#116: SyntaxError message and Offset",
-	"TestUnmarshalErrorAfterMultipleJSON/#03": "#116: SyntaxError message and Offset",
-	"TestUnmarshalErrorAfterMultipleJSON/#04": "#116: SyntaxError message and Offset",
-
 	// v2_stream_test.go
 	"TestDecodeInStream":     "#135: Decoder has no Token or More method",
 	"TestTokenError":         "#135: Decoder has no Token method",

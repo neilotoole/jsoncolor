@@ -1302,7 +1302,13 @@ func (d decoder) decodeJSONUnmarshaler(b []byte, p unsafe.Pointer, t reflect.Typ
 // a map key to an *UnmarshalTypeError don't find one inside it, and don't
 // change an error that the method may return again, or return to other
 // goroutines (#125). Parse returns the error it holds.
-type methodError struct{ err error }
+type methodError struct {
+	err error
+
+	// atEnd reports that err is jsoncolor's *SyntaxError for io.EOF from a
+	// method, whose offset is the end of the input, which Parse sets.
+	atEnd bool
+}
 
 func (e *methodError) Error() string { return e.err.Error() }
 
@@ -1322,9 +1328,8 @@ func (d decoder) methodErr(x any, err error) error {
 		return nil
 	case io.EOF: //nolint:errorlint // encoding/json converts only io.EOF itself
 		// Its offset there is the end of the input, which isn't known
-		// here, as for jsoncolor's other syntax errors from decoding
-		// (#90).
-		return &methodError{err: newSyntaxError("unexpected end of JSON input", 0)}
+		// here: Parse sets it (see methodError).
+		return &methodError{err: newSyntaxError("unexpected end of JSON input", 0), atEnd: true}
 	}
 	if serr := d.methodStopError(x, err); serr != nil {
 		return serr

@@ -57,9 +57,19 @@ type scanError struct {
 	pos                int
 	eof, depth         bool
 	label, what, where string
+
+	// number reports that the input ended in a number, which starts at
+	// numberStart: decoding reports that offset (see decodeSyntaxError).
+	number      bool
+	numberStart int
 }
 
 func scanEOF(pos int) *scanError { return &scanError{pos: pos, eof: true} }
+
+// numberEOF reports the end of input at pos, in the number at start.
+func numberEOF(pos, start int) *scanError {
+	return &scanError{pos: pos, eof: true, number: true, numberStart: start}
+}
 
 // invalidCharAt reports the character at s[pos] as invalid, where it was.
 func invalidCharAt(s []byte, pos int, where string) *scanError {
@@ -88,6 +98,57 @@ func (e *scanError) syntaxError() *SyntaxError {
 		return newSyntaxError(e.message(), int64(e.pos)+1)
 	}
 	return newSyntaxError(e.message(), int64(e.pos+len(e.what)))
+}
+
+// decodeSyntaxError returns e as encoding/json reports it from decoding,
+// base bytes into the stream: as from Compact (see syntaxError), but for
+// two things, as Go 1.27 does. Invalid text after an array's element is
+// "after array element", not "after array value", and the end of the input
+// in a number, such as "1e", is at the number, not where it ends.
+func (e *scanError) decodeSyntaxError(base int64) *SyntaxError {
+	se := e.syntaxError()
+	if !e.eof && !e.depth {
+		if msg := decodeSyntaxErrorReplacer.Replace(e.message()); msg != e.message() {
+			se = newSyntaxError(msg, se.Offset)
+		}
+	}
+	if e.number {
+		se.Offset = int64(e.numberStart)
+	}
+	se.Offset += base
+	return se
+}
+
+// decodeSyntaxErrorReplacer rewords a syntax error from Compact's terms to
+// decoding's (see decodeSyntaxError).
+var decodeSyntaxErrorReplacer = strings.NewReplacer("after array value", "after array element")
+
+// unmarshalSyntaxError returns the *SyntaxError that encoding/json's
+// Unmarshal returns for src, which it checks as a whole before decoding,
+// trailing input included, or nil if src is one valid JSON value.
+func unmarshalSyntaxError(src []byte) error {
+	if serr := scanJSON(src, maxDepth); serr != nil {
+		return serr.decodeSyntaxError(0)
+	}
+	return nil
+}
+
+// valueSyntaxError returns the *SyntaxError for the JSON value at the start
+// of src, after any whitespace, as encoding/json reports it from decoding,
+// base bytes into the stream, or nil if the value is valid. What follows
+// the value isn't checked.
+func valueSyntaxError(src []byte, base int64) error {
+	if serr := valueScanError(src); serr != nil {
+		return serr.decodeSyntaxError(base)
+	}
+	return nil
+}
+
+// valueScanError returns the first error in the JSON value at the start of
+// src, after any whitespace, or nil (see valueSyntaxError).
+func valueScanError(src []byte) *scanError {
+	_, serr := scanSyntax(src, skipJSONSpace(src, 0), 1, maxDepth)
+	return serr
 }
 
 // message is e's message as encoding/json reports it.
@@ -281,7 +342,7 @@ func scanNumber(s []byte, i int) (int, *scanError) {
 		n++
 		switch {
 		case n >= len(s):
-			return i, scanEOF(dot)
+			return i, numberEOF(dot, i)
 		case '0' <= s[n] && s[n] <= '9':
 			n = digits(n + 1)
 		default:
@@ -296,7 +357,7 @@ func scanNumber(s []byte, i int) (int, *scanError) {
 		}
 		switch {
 		case n >= len(s):
-			return i, scanEOF(exp)
+			return i, numberEOF(exp, i)
 		case '0' <= s[n] && s[n] <= '9':
 			n = digits(n + 1)
 		default:

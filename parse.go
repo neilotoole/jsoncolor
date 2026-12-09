@@ -61,7 +61,9 @@ func parseInt(b []byte, t reflect.Type, depth int) (int64, []byte, error) {
 		}
 
 		if len(b) > 2 && b[1] == '0' && '0' <= b[2] && b[2] <= '9' {
-			return 0, b, syntaxError(b, "invalid leading character '0' in integer")
+			// The number is -0, as the grammar has it, and the digit
+			// after it is the caller's, as it is for any other value.
+			return 0, b[2:], nil
 		}
 
 		for _, d := range b[1:] {
@@ -96,7 +98,8 @@ func parseInt(b []byte, t reflect.Type, depth int) (int64, []byte, error) {
 		const lim = maxVal / 10
 
 		if len(b) > 1 && b[0] == '0' && '0' <= b[1] && b[1] <= '9' {
-			return 0, b, syntaxError(b, "invalid leading character '0' in integer")
+			// The number is 0, and the digit after it the caller's.
+			return 0, b[1:], nil
 		}
 
 		for _, d := range b {
@@ -165,7 +168,8 @@ func parseUint(b []byte, t reflect.Type, depth int) (uint64, []byte, error) {
 	}
 
 	if len(b) > 1 && b[0] == '0' && '0' <= b[1] && b[1] <= '9' {
-		return 0, b, syntaxError(b, "invalid leading character '0' in integer")
+		// The number is 0, and the digit after it the caller's.
+		return 0, b[1:], nil
 	}
 
 	for _, d := range b {
