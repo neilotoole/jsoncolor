@@ -320,14 +320,15 @@ type methodDecoder struct {
 }
 
 // rawFallbackError returns the error encoding/json reports for r, a
-// RawMessage catch-all field that is invalid JSON or nests too deep,
-// written after b, the output of the struct and its n members so far, or
-// nil if encoding/json reports none. encoding/json reads r with a
-// jsontext.Decoder of its own and reports its error in an
-// *UnsupportedValueError: jsontext's message, with the JSON pointer and
-// offset within r, which can blame a different character than jsoncolor's
-// scan (#141). Members nested too deep only in place, below the struct,
-// fail as any output does, with a *SyntaxError at its offset in the output.
+// RawMessage catch-all field that isn't a JSON object, is invalid JSON, or
+// nests too deep, written after b, the output of the struct and its n
+// members so far, or nil if encoding/json reports none. encoding/json reads
+// r with a jsontext.Decoder of its own and reports its error in an
+// *UnsupportedValueError: for invalid JSON, jsontext's message, with the
+// JSON pointer and offset within r where it gives them, which can blame a
+// different character than jsoncolor's scan (#141). Members nested too
+// deep only in place, below the struct, fail as any output does, with a
+// *SyntaxError at its offset in the output.
 //
 // Rather than copy jsontext's decoder for an error, r is encoded once more
 // through encoding/json, in a struct nested in as many arrays as the
