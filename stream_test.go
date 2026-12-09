@@ -274,6 +274,57 @@ func TestDecoder_BufferedAfterDroppedDelim(t *testing.T) {
 	}
 }
 
+// TestDecoder_BufferedAfterErrorAtDroppedDelim checks that Buffered holds a
+// dropped comma still to be read after an error, io.EOF included, and at
+// the top level, as encoding/json's does.
+func TestDecoder_BufferedAfterErrorAtDroppedDelim(t *testing.T) {
+	sp := strings.Repeat(" ", 70000)
+	tokens := func(n int) func(*testing.T, *jsoncolor.Decoder) error {
+		return func(t *testing.T, dec *jsoncolor.Decoder) error {
+			for range n - 1 {
+				_, err := dec.Token()
+				require.NoError(t, err)
+			}
+			_, err := dec.Token()
+			return err
+		}
+	}
+	for _, tc := range []struct {
+		name  string
+		in    string
+		calls func(*testing.T, *jsoncolor.Decoder) error
+		want  error
+		rest  string
+	}{
+		{name: "token error", in: `[1,` + sp + `]`, calls: tokens(3), rest: `,]`},
+		{name: "token io.EOF", in: `[1,` + sp, calls: tokens(3), want: io.EOF, rest: `,`},
+		{
+			name: "top-level decode",
+			in:   `1,` + sp + `2`,
+			calls: func(t *testing.T, dec *jsoncolor.Decoder) error {
+				var v any
+				require.NoError(t, dec.Decode(&v))
+				return dec.Decode(&v)
+			},
+			rest: `,2`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dec := jsoncolor.NewDecoder(strings.NewReader(tc.in))
+			err := tc.calls(t, dec)
+			if tc.want != nil {
+				require.Equal(t, tc.want, err)
+			} else {
+				var serr *jsoncolor.SyntaxError
+				require.ErrorAs(t, err, &serr)
+			}
+			buffered, err := io.ReadAll(dec.Buffered())
+			require.NoError(t, err)
+			require.Equal(t, tc.rest, strings.ReplaceAll(string(buffered), " ", ""))
+		})
+	}
+}
+
 // TestDecoder_BufferedKeepsDelimAfterLongRunBefore checks that when only the
 // whitespace before a comma fills the Decoder's buffer, the comma isn't
 // dropped with it: Buffered starts at it, as a *bytes.Reader.
@@ -345,19 +396,19 @@ func TestDecoder_BufferedAtBufferBoundary(t *testing.T) {
 		kept   bool
 	}{
 		{
-			name:   "run after comma fills it",
+			name:   "comma first, it and the run after it fill it",
 			pieces: []string{`[1,` + strings.Repeat(" ", 32765), "  ", `2]`},
 			offset: 2,
 			want:   `,2]`,
 		},
 		{
-			name:   "comma and run after it fill it",
+			name:   "space first, comma and the run after it fill it",
 			pieces: []string{`[1` + strings.Repeat(" ", 100) + `,` + strings.Repeat(" ", 32665), strings.Repeat(" ", 102), `2]`},
 			offset: 102,
 			want:   `,2]`,
 		},
 		{
-			name:   "comma and run after it fall one short",
+			name:   "space first, comma and the run after it one short",
 			pieces: []string{`[1 ,` + strings.Repeat(" ", 32764), "  ", `2]`},
 			offset: 3,
 			want:   `,` + strings.Repeat(" ", 32766) + `2]`,
