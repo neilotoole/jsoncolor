@@ -123,6 +123,14 @@ const (
 // construct an [Indenter] via [NewIndenter] to indent the output. The clrs
 // argument may be nil to disable colorization.
 func Append(b []byte, x interface{}, flags AppendFlags, clrs *Colors, indentr *Indenter) ([]byte, error) {
+	return encoder{flags: flags &^ appendInternalFlags, clrs: clrs, indentr: indentr}.appendValue(b, x)
+}
+
+// appendValue is Append, for a value that e encodes within another, such as
+// one in an interface: it keeps e's own state (see appendInternalFlags and
+// cycleSet).
+func (e encoder) appendValue(b []byte, x interface{}) ([]byte, error) {
+	clrs, indentr := e.clrs, e.indentr
 	if x == nil {
 		// Special case for nil values because it makes the rest of the code
 		// simpler to assume that it won't be seeing nil pointers.
@@ -139,7 +147,7 @@ func Append(b []byte, x interface{}, flags AppendFlags, clrs *Colors, indentr *I
 		c = constructCachedCodec(t, cache)
 	}
 
-	b, err := c.encode(encoder{flags: flags, clrs: clrs, indentr: indentr}, b, p)
+	b, err := c.encode(e, b, p)
 	if err != nil && indentr != nil {
 		// A failed encode can return from inside a push/pop pair, leaving
 		// the Indenter at a stale depth that would poison later calls, since

@@ -557,14 +557,42 @@ func (e encoder) encodeSlice(b []byte, p unsafe.Pointer, size uintptr, t reflect
 		return e.clrs.appendNull(b), nil
 	}
 
+	if e.detectingCycles() {
+		return e.encodeSliceVisiting(b, p, size, t, encode)
+	}
+	e.flags += cycleLevelUnit
 	return e.encodeArray(b, s.data, s.len, size, t, encode)
 }
 
 func (e encoder) encodeMap(b []byte, p unsafe.Pointer, t reflect.Type, encodeKey, encodeValue encodeFunc, sortKeys sortFunc) ([]byte, error) {
+	if e.detectingCycles() {
+		return e.encodeMapVisiting(b, p, t, encodeKey, encodeValue, sortKeys)
+	}
+	e.flags += cycleLevelUnit
 	if e.clrs == nil {
 		return e.encodeMapFast(b, p, t, encodeKey, encodeValue, sortKeys)
 	}
+	return e.encodeMapColored(b, p, t, encodeKey, encodeValue, sortKeys)
+}
 
+// encodeMapVisiting is encodeMap, past startDetectingCyclesAfter.
+func (e encoder) encodeMapVisiting(b []byte, p unsafe.Pointer, t reflect.Type, encodeKey, encodeValue encodeFunc, sortKeys sortFunc) ([]byte, error) {
+	key := cycleKey{kind: reflect.Map, ptr: *(*unsafe.Pointer)(p)}
+	if err := e.visit(key, t, p); err != nil {
+		return b, err
+	}
+	var err error
+	if e.clrs == nil {
+		b, err = e.encodeMapFast(b, p, t, encodeKey, encodeValue, sortKeys)
+	} else {
+		b, err = e.encodeMapColored(b, p, t, encodeKey, encodeValue, sortKeys)
+	}
+	e.leave(key)
+	return b, err
+}
+
+// encodeMapColored is the colored path for encodeMap.
+func (e encoder) encodeMapColored(b []byte, p unsafe.Pointer, t reflect.Type, encodeKey, encodeValue encodeFunc, sortKeys sortFunc) ([]byte, error) {
 	m := reflect.NewAt(t, p).Elem()
 	if m.IsNil() {
 		return e.clrs.appendNull(b), nil
@@ -619,11 +647,27 @@ type mapMember struct{ key, val reflect.Value }
 // encodeMapUnequal is encodeMap for a map whose keys have MarshalText and
 // may not be equal to themselves, as a NaN float isn't (see mayBeUnequal):
 // such a key can't be used to look its value up, which finds nothing for a
-// NaN, so the members are read through a MapIter, and sorted by their keys'
-// names (textKeyLess) if e sorts map keys. Other maps keep encodeMap's
-// faster lookup by key. It writes the map as encodeMap does with colors,
-// which writes it as encodeMapFast does without them.
+// NaN, so the members are read through a MapIter (see encodeMapEntries).
+// Other maps keep encodeMap's faster lookup by key.
 func (e encoder) encodeMapUnequal(b []byte, p unsafe.Pointer, t reflect.Type, encodeKey, encodeValue encodeFunc) ([]byte, error) {
+	if !e.detectingCycles() {
+		e.flags += cycleLevelUnit
+		return e.encodeMapEntries(b, p, t, encodeKey, encodeValue)
+	}
+	key := cycleKey{kind: reflect.Map, ptr: *(*unsafe.Pointer)(p)}
+	if err := e.visit(key, t, p); err != nil {
+		return b, err
+	}
+	b, err := e.encodeMapEntries(b, p, t, encodeKey, encodeValue)
+	e.leave(key)
+	return b, err
+}
+
+// encodeMapEntries writes the map at p, of type t, for encodeMapUnequal,
+// with its members read through a MapIter, and sorted by their keys' names
+// (textKeyLess) if e sorts map keys. It writes the map as encodeMapColored
+// does, with or without colors.
+func (e encoder) encodeMapEntries(b []byte, p unsafe.Pointer, t reflect.Type, encodeKey, encodeValue encodeFunc) ([]byte, error) {
 	m := reflect.NewAt(t, p).Elem()
 	if m.IsNil() {
 		return e.clrs.appendNull(b), nil
@@ -770,10 +814,36 @@ func (m *mapslice) release() {
 }
 
 func (e encoder) encodeMapStringInterface(b []byte, p unsafe.Pointer) ([]byte, error) {
+	if e.detectingCycles() {
+		return e.encodeMapStringInterfaceVisiting(b, p)
+	}
+	e.flags += cycleLevelUnit
 	if e.clrs == nil {
 		return e.encodeMapStringInterfaceFast(b, p)
 	}
+	return e.encodeMapStringInterfaceColored(b, p)
+}
 
+// encodeMapStringInterfaceVisiting is encodeMapStringInterface, past
+// startDetectingCyclesAfter.
+func (e encoder) encodeMapStringInterfaceVisiting(b []byte, p unsafe.Pointer) ([]byte, error) {
+	key := cycleKey{kind: reflect.Map, ptr: *(*unsafe.Pointer)(p)}
+	if err := e.visit(key, mapStringInterfaceType, p); err != nil {
+		return b, err
+	}
+	var err error
+	if e.clrs == nil {
+		b, err = e.encodeMapStringInterfaceFast(b, p)
+	} else {
+		b, err = e.encodeMapStringInterfaceColored(b, p)
+	}
+	e.leave(key)
+	return b, err
+}
+
+// encodeMapStringInterfaceColored is the colored path for
+// encodeMapStringInterface.
+func (e encoder) encodeMapStringInterfaceColored(b []byte, p unsafe.Pointer) ([]byte, error) {
 	m := *(*map[string]interface{})(p)
 	if m == nil {
 		return e.clrs.appendNull(b), nil
@@ -801,7 +871,7 @@ func (e encoder) encodeMapStringInterface(b []byte, p unsafe.Pointer) ([]byte, e
 
 				b = e.appendColoredMember(b, ind, k)
 
-				b, err = Append(b, v, e.flags, e.clrs, e.indentr)
+				b, err = e.appendValue(b, v)
 				if err != nil {
 					return b[:start], err
 				}
@@ -843,7 +913,7 @@ func (e encoder) encodeMapStringInterface(b []byte, p unsafe.Pointer) ([]byte, e
 
 			b = e.appendColoredMember(b, ind, elem.key)
 
-			b, err = Append(b, elem.val, e.flags, e.clrs, e.indentr)
+			b, err = e.appendValue(b, elem.val)
 			if err != nil {
 				break
 			}
@@ -923,7 +993,7 @@ func (e encoder) encodeMapStringInterfaceFast(b []byte, p unsafe.Pointer) ([]byt
 	if (e.flags & SortMapKeys) == 0 {
 		for k, v := range m {
 			b = e.appendFastMember(b, n, ind, k)
-			if b, err = Append(b, v, e.flags, nil, e.indentr); err != nil {
+			if b, err = e.appendValue(b, v); err != nil {
 				break
 			}
 			n++
@@ -941,7 +1011,7 @@ func (e encoder) encodeMapStringInterfaceFast(b []byte, p unsafe.Pointer) ([]byt
 		for i := range s.elements {
 			elem := s.elements[i]
 			b = e.appendFastMember(b, n, ind, elem.key)
-			if b, err = Append(b, elem.val, e.flags, nil, e.indentr); err != nil {
+			if b, err = e.appendValue(b, elem.val); err != nil {
 				break
 			}
 			n++
@@ -1358,19 +1428,23 @@ func (e encoder) encodeEmbeddedStructPointer(b []byte, p unsafe.Pointer, _ refle
 	return encode(e, b, unsafe.Pointer(uintptr(p)+offset))
 }
 
-func (e encoder) encodePointer(b []byte, p unsafe.Pointer, _ reflect.Type, encode encodeFunc) ([]byte, error) {
-	if p = *(*unsafe.Pointer)(p); p != nil {
-		return encode(e, b, p)
+func (e encoder) encodePointer(b []byte, p unsafe.Pointer, t reflect.Type, encode encodeFunc) ([]byte, error) {
+	if ptr := *(*unsafe.Pointer)(p); ptr != nil {
+		if e.detectingCycles() {
+			return e.encodePointerVisiting(b, p, ptr, t, encode)
+		}
+		e.flags += cycleLevelUnit
+		return encode(e, b, ptr)
 	}
 	return e.encodeNull(b, nil)
 }
 
 func (e encoder) encodeInterface(b []byte, p unsafe.Pointer) ([]byte, error) {
-	return Append(b, *(*interface{})(p), e.flags, e.clrs, e.indentr)
+	return e.appendValue(b, *(*interface{})(p))
 }
 
 func (e encoder) encodeMaybeEmptyInterface(b []byte, p unsafe.Pointer, t reflect.Type) ([]byte, error) {
-	return Append(b, reflect.NewAt(t, p).Elem().Interface(), e.flags, e.clrs, e.indentr)
+	return e.appendValue(b, reflect.NewAt(t, p).Elem().Interface())
 }
 
 func (e encoder) encodeUnsupportedTypeError(b []byte, _ unsafe.Pointer, t reflect.Type) ([]byte, error) {
@@ -1632,7 +1706,7 @@ func (e encoder) encodeJSONMarshaler(b []byte, p unsafe.Pointer, t reflect.Type,
 	}
 
 	// We effectively delegate to the encodeRawMessage method.
-	return Append(b, RawMessage(j), e.flags, e.clrs, e.indentr)
+	return e.appendValue(b, RawMessage(j))
 }
 
 func (e encoder) encodeTextMarshaler(b []byte, p unsafe.Pointer, t reflect.Type, pointer bool) ([]byte, error) {
@@ -1749,6 +1823,15 @@ type Indenter struct {
 	prefix   string
 	indent   string
 	depth    int
+
+	// cycles is the set of pointers, maps and slices the encoder is inside
+	// of, once that is past startDetectingCyclesAfter of them. It is set
+	// only on the encoder's own copy of an Indenter (see visit), so that
+	// the encoder, which is passed by value to every encodeFunc, needn't
+	// carry a word for it that is nil but for values nested that deeply.
+	// It is a pointer, not a map, so that Indenter values stay comparable,
+	// as they were in v0.10.1.
+	cycles *cycleSet
 }
 
 // NewIndenter returns a new Indenter instance for use with [Append]. The
