@@ -438,9 +438,50 @@ func constructMapCodec(t reflect.Type, seen map[reflect.Type]*structType) codec 
 		encode = constructMapStringStringSliceEncodeFunc(vc.encode)
 	}
 
-	if k.Implements(textMarshalerType) || reflect.PointerTo(k).Implements(textUnmarshalerType) {
+	// A key is encoded with its MarshalText method, and decoded with its
+	// UnmarshalText method, if its type has it; otherwise as its kind is.
+	// Each direction is chosen on its own: a key type with only one of the
+	// methods once used it for both, and a nil method crashed the other.
+	var kindCodec codec
+	var kindSort sortFunc
+	switch k.Kind() { //nolint:exhaustive // other kinds are only text keys
+	case reflect.String:
+		kindCodec = codec{encode: encoder.encodeKey, decode: decoder.decodeString}
+		kindSort = func(keys []reflect.Value) {
+			sort.Slice(keys, func(i, j int) bool { return keys[i].String() < keys[j].String() })
+		}
+
+	case reflect.Int,
+		reflect.Int8,
+		reflect.Int16,
+		reflect.Int32,
+		reflect.Int64:
+		kindCodec = constructStringCodec(k, seen, false)
+		kindSort = func(keys []reflect.Value) {
+			sort.Slice(keys, func(i, j int) bool { return intStringsAreSorted(keys[i].Int(), keys[j].Int()) })
+		}
+
+	case reflect.Uint,
+		reflect.Uintptr,
+		reflect.Uint8,
+		reflect.Uint16,
+		reflect.Uint32,
+		reflect.Uint64:
+		kindCodec = constructStringCodec(k, seen, false)
+		kindSort = func(keys []reflect.Value) {
+			sort.Slice(keys, func(i, j int) bool { return uintStringsAreSorted(keys[i].Uint(), keys[j].Uint()) })
+		}
+	}
+
+	marshals := k.Implements(textMarshalerType)
+	unmarshals := reflect.PointerTo(k).Implements(textUnmarshalerType)
+	if !marshals && !unmarshals && kindCodec.encode == nil {
+		return constructUnsupportedTypeCodec(t)
+	}
+
+	switch {
+	case marshals:
 		kc.encode = constructTextMarshalerEncodeFunc(k, false)
-		kc.decode = constructTextUnmarshalerDecodeFunc(k, true)
 		if inlined(k) {
 			// The key reaches encodeKey as its reflect.Value's data word,
 			// which for a pointer-shaped key is the key itself, not its
@@ -455,42 +496,30 @@ func constructMapCodec(t reflect.Type, seen map[reflect.Type]*structType) codec 
 				return string(textKeyName(keys[i])) < string(textKeyName(keys[j]))
 			})
 		}
-	} else {
-		switch k.Kind() {
-		case reflect.String:
-			kc.encode = encoder.encodeKey
-			kc.decode = decoder.decodeString
+	case kindCodec.encode != nil:
+		kc.encode, sortKeys = kindCodec.encode, kindSort
+	default:
+		// Only UnmarshalText, on a key of a kind without an encoding of its
+		// own. As in v0.10.1, an empty map is written; one with members,
+		// which crashed, fails as a map of such a key type without methods
+		// does.
+		kc.encode = constructUnsupportedTypeEncodeFunc(k)
+		encode = constructMembersUnsupportedEncodeFunc(t, constructMapEncodeFunc(t, kc.encode, vc.encode, nil))
+	}
 
-			sortKeys = func(keys []reflect.Value) {
-				sort.Slice(keys, func(i, j int) bool { return keys[i].String() < keys[j].String() })
-			}
-
-		case reflect.Int,
-			reflect.Int8,
-			reflect.Int16,
-			reflect.Int32,
-			reflect.Int64:
-			kc = constructStringCodec(k, seen, false)
-
-			sortKeys = func(keys []reflect.Value) {
-				sort.Slice(keys, func(i, j int) bool { return intStringsAreSorted(keys[i].Int(), keys[j].Int()) })
-			}
-
-		case reflect.Uint,
-			reflect.Uintptr,
-			reflect.Uint8,
-			reflect.Uint16,
-			reflect.Uint32,
-			reflect.Uint64:
-			kc = constructStringCodec(k, seen, false)
-
-			sortKeys = func(keys []reflect.Value) {
-				sort.Slice(keys, func(i, j int) bool { return uintStringsAreSorted(keys[i].Uint(), keys[j].Uint()) })
-			}
-
-		default:
-			return constructUnsupportedTypeCodec(t)
-		}
+	var decode decodeFunc
+	switch {
+	case unmarshals:
+		kc.decode = constructTextUnmarshalerDecodeFunc(k, true)
+	case kindCodec.decode != nil:
+		kc.decode = kindCodec.decode
+	default:
+		// Only MarshalText, on a key of a kind without a decoding of its
+		// own, such as a pointer. As in v0.10.1, an empty object decodes;
+		// one with members, which crashed, fails as for a map of such a key
+		// type without methods.
+		kc.decode = constructUnsupportedTypeDecodeFunc(k)
+		decode = constructMembersUnsupportedDecodeFunc(t, constructMapDecodeFunc(t, kc.decode, vc.decode))
 	}
 
 	if inlined(v) {
@@ -500,10 +529,39 @@ func constructMapCodec(t reflect.Type, seen map[reflect.Type]*structType) codec 
 	if encode == nil {
 		encode = constructMapEncodeFunc(t, kc.encode, vc.encode, sortKeys)
 	}
+	if decode == nil {
+		decode = constructMapDecodeFunc(t, kc.decode, vc.decode)
+	}
 
-	return codec{
-		encode: encode,
-		decode: constructMapDecodeFunc(t, kc.decode, vc.decode),
+	return codec{encode: encode, decode: decode}
+}
+
+// constructMembersUnsupportedEncodeFunc returns the encodeFunc for the map
+// type t, whose keys can't be encoded: one that encodes a nil or empty map
+// with encode, and fails for one with members as for an unsupported type.
+func constructMembersUnsupportedEncodeFunc(t reflect.Type, encode encodeFunc) encodeFunc {
+	unsupported := constructUnsupportedTypeEncodeFunc(t)
+	return func(e encoder, b []byte, p unsafe.Pointer) ([]byte, error) {
+		if reflect.NewAt(t, p).Elem().Len() != 0 {
+			return unsupported(e, b, p)
+		}
+		return encode(e, b, p)
+	}
+}
+
+// constructMembersUnsupportedDecodeFunc returns the decodeFunc for the map
+// type t, whose keys can't be decoded: one that decodes any input with
+// decode but an object with members, for which it fails as for an
+// unsupported type.
+func constructMembersUnsupportedDecodeFunc(t reflect.Type, decode decodeFunc) decodeFunc {
+	unsupported := constructUnsupportedTypeDecodeFunc(t)
+	return func(d decoder, b []byte, p unsafe.Pointer) ([]byte, error) {
+		if len(b) != 0 && b[0] == '{' {
+			if r := skipSpaces(b[1:]); len(r) != 0 && r[0] != '}' {
+				return unsupported(d, b, p)
+			}
+		}
+		return decode(d, b, p)
 	}
 }
 
