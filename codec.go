@@ -441,16 +441,18 @@ func constructMapCodec(t reflect.Type, seen map[reflect.Type]*structType) codec 
 	if k.Implements(textMarshalerType) || reflect.PointerTo(k).Implements(textUnmarshalerType) {
 		kc.encode = constructTextMarshalerEncodeFunc(k, false)
 		kc.decode = constructTextUnmarshalerDecodeFunc(k, true)
+		if inlined(k) {
+			// The key reaches encodeKey as its reflect.Value's data word,
+			// which for a pointer-shaped key is the key itself, not its
+			// address, as for a map value (see below).
+			kc.encode = constructInlineKeyEncodeFunc(k, kc.encode)
+		}
 
 		sortKeys = func(keys []reflect.Value) {
 			sort.Slice(keys, func(i, j int) bool {
 				// This is a performance abomination but the use case is rare
 				// enough that it shouldn't be a problem in practice.
-				tm1, _ := keys[i].Interface().(encoding.TextMarshaler)
-				tm2, _ := keys[j].Interface().(encoding.TextMarshaler)
-				k1, _ := tm1.MarshalText()
-				k2, _ := tm2.MarshalText()
-				return string(k1) < string(k2)
+				return string(textKeyName(keys[i])) < string(textKeyName(keys[j]))
 			})
 		}
 	} else {
@@ -958,6 +960,31 @@ func constructTextUnmarshalerDecodeFunc(t reflect.Type, pointer bool) decodeFunc
 	return func(d decoder, b []byte, p unsafe.Pointer) ([]byte, error) {
 		return d.decodeTextUnmarshaler(b, p, t, pointer)
 	}
+}
+
+// constructInlineKeyEncodeFunc is constructInlineValueEncodeFunc for a map
+// key of type t, a pointer-shaped type with a MarshalText method. A nil
+// pointer key is named "", as in encoding/json, without calling the method.
+func constructInlineKeyEncodeFunc(t reflect.Type, encode encodeFunc) encodeFunc {
+	isPointer := t.Kind() == reflect.Pointer
+	return func(e encoder, b []byte, p unsafe.Pointer) ([]byte, error) {
+		if isPointer && p == nil {
+			return e.appendTextMarshalerText(b, nil), nil
+		}
+		return encode(e, b, noescape(unsafe.Pointer(&p)))
+	}
+}
+
+// textKeyName returns the name of k, a map key whose type has a MarshalText
+// method, by which the keys are sorted: "" for a nil pointer, as in
+// encoding/json, without calling the method.
+func textKeyName(k reflect.Value) []byte {
+	if k.Kind() == reflect.Pointer && k.IsNil() {
+		return nil
+	}
+	tm, _ := k.Interface().(encoding.TextMarshaler)
+	name, _ := tm.MarshalText()
+	return name
 }
 
 func constructInlineValueEncodeFunc(encode encodeFunc) encodeFunc {

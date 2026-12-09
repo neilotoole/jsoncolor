@@ -1594,19 +1594,24 @@ func (e encoder) encodeTextMarshaler(b []byte, p unsafe.Pointer, t reflect.Type,
 		return b, err
 	}
 
+	return e.appendTextMarshalerText(b, s), nil
+}
+
+// appendTextMarshalerText appends s, the text a MarshalText method
+// returned, as a JSON string, in the color for such values.
+func (e encoder) appendTextMarshalerText(b, s []byte) []byte {
 	if e.clrs == nil {
-		return e.doEncodeString(b, unsafe.Pointer(&s)), nil
+		return e.doEncodeString(b, unsafe.Pointer(&s))
 	}
 
 	clr := e.clrs.textMarshalerColor()
 	if len(clr) == 0 {
-		return e.doEncodeString(b, unsafe.Pointer(&s)), nil
+		return e.doEncodeString(b, unsafe.Pointer(&s))
 	}
 
 	b = append(b, clr...)
 	b = e.doEncodeString(b, unsafe.Pointer(&s))
-	b = append(b, ansiReset...)
-	return b, nil
+	return append(b, ansiReset...)
 }
 
 func appendCompactEscapeHTML(dst, src []byte) []byte {
