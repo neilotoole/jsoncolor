@@ -1019,17 +1019,23 @@ func align(align, size uintptr) uintptr {
 	return size
 }
 
+// inlined reports whether an interface holding a value of type t holds the
+// value itself in its data word, rather than a pointer to it: whether t is
+// pointer-shaped. Such values reach the encoders as the value, not its
+// address, and constructInlineValueEncodeFunc adapts them.
 func inlined(t reflect.Type) bool {
-	switch t.Kind() {
-	case reflect.Pointer:
-		return true
-	case reflect.Map:
-		return true
-	case reflect.Struct:
-		return t.NumField() == 1 && inlined(t.Field(0).Type)
-	default:
+	// The runtime's rule (pointers, maps, chans, funcs, and arrays of one
+	// and structs of one such element, recursively) is asked rather than
+	// restated: an interface holding the zero value of a pointer-shaped
+	// type has a nil data word, and one holding any other type points to
+	// memory. Restating it missed arrays, so [1]*T values crashed. An
+	// interface type is never pointer-shaped (its values are two words),
+	// but its zero value converts to a nil interface, so it is excluded.
+	if t.Kind() == reflect.Interface {
 		return false
 	}
+	x := reflect.Zero(t).Interface()
+	return (*iface)(unsafe.Pointer(&x)).ptr == nil
 }
 
 func isValidTag(s string) bool {
