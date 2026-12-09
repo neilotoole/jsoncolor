@@ -315,12 +315,12 @@ func (dec *Decoder) readValue() (v []byte, err error) {
 	for {
 		if len(dec.remain) != 0 {
 			v, r, err = parseValue(dec.remain)
-			if err == nil {
+			if err == nil && dec.complete(v, r) {
 				dec.remain, n = skipSpacesN(r)
 				dec.inputOffset += int64(len(v) + n)
 				return v, nil
 			}
-			if len(r) != 0 {
+			if err != nil && len(r) != 0 {
 				// Parsing of the next JSON value stopped at a position other
 				// than the end of the input buffer, which indicaates that a
 				// syntax error was encountered.
@@ -362,6 +362,19 @@ func (dec *Decoder) readValue() (v []byte, err error) {
 		dec.err = err
 	}
 }
+
+// complete reports whether v, a value parsed from the input read so far,
+// with r after it, is the whole value. A number that ends at the end of the
+// input read so far may go on in input not read yet: it's taken only once
+// the input ends. Taken earlier, a number split by the end of the read
+// buffer was decoded as two values. Every other kind of value is complete
+// when its last byte is read.
+func (dec *Decoder) complete(v, r []byte) bool {
+	return len(r) != 0 || dec.err != nil || !isNumberStart(v[0])
+}
+
+// isNumberStart reports whether c starts a JSON number.
+func isNumberStart(c byte) bool { return c == '-' || ('0' <= c && c <= '9') }
 
 // DisallowUnknownFields is documented at https://golang.org/pkg/encoding/json/#Decoder.DisallowUnknownFields
 func (dec *Decoder) DisallowUnknownFields() { dec.flags |= DisallowUnknownFields }
