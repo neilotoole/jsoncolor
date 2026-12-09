@@ -96,7 +96,59 @@ func constructCachedCodec(t reflect.Type, cache map[unsafe.Pointer]codec) codec 
 	return c
 }
 
+// beginNamedCodec is called by constructCodec before it builds the codec of
+// t, for canAddr.
+//
+// A named slice, array, map or pointer type can refer to itself (type Tree
+// map[string]Tree), as a struct can. Building its codec recursed without
+// end, which overflowed the stack. Like a struct (see constructStructType),
+// it is registered in seen while its codec is built, and a reference back
+// to it gets a codec that calls the one being built, once that is done.
+// The entry is removed afterwards, so that only a recursive reference pays
+// for the indirection.
+//
+// For a reference back to such a type, beginNamedCodec returns back, the
+// codec being built. Otherwise, for such a type, it registers it, and
+// returns done, which constructCodec calls with the codec it built.
+func beginNamedCodec(t reflect.Type, seen map[reflect.Type]*structType, canAddr bool) (back *codec, done func(codec)) {
+	if seen == nil || t.Name() == "" {
+		return nil, nil
+	}
+	switch t.Kind() { //nolint:exhaustive // the kinds that can recurse other than structs
+	case reflect.Slice, reflect.Array, reflect.Map, reflect.Pointer:
+	default:
+		return nil, nil
+	}
+
+	i := 0
+	if canAddr {
+		i = 1
+	}
+	st := seen[t]
+	if st != nil && st.pending[i] != nil {
+		return st.pending[i], nil
+	}
+	if st == nil {
+		st = &structType{typ: t}
+		seen[t] = st
+	}
+	pending := new(codec)
+	st.pending[i] = pending
+	return nil, func(c codec) {
+		*pending = c
+		if st.pending[i] = nil; st.pending[1-i] == nil {
+			delete(seen, t)
+		}
+	}
+}
+
 func constructCodec(t reflect.Type, seen map[reflect.Type]*structType, canAddr bool) (c codec) {
+	if back, done := beginNamedCodec(t, seen, canAddr); back != nil {
+		return back.indirect()
+	} else if done != nil {
+		defer func() { done(c) }()
+	}
+
 	switch t {
 	case nullType, nil:
 		c = codec{encode: encoder.encodeNull, decode: decoder.decodeNull}
@@ -1064,6 +1116,21 @@ type structType struct {
 
 	// typ is the Go struct type, used in error messages.
 	typ reflect.Type
+
+	// pending is set instead of the fields above when the entry stands for
+	// a named slice, array, map or pointer type whose codec is being built,
+	// for each value of canAddr: see constructCodec.
+	pending [2]*codec
+}
+
+// indirect returns a codec that calls c's functions as they are when it is
+// called, for a type whose codec refers to itself and so is not finished
+// when the reference is made.
+func (c *codec) indirect() codec {
+	return codec{
+		encode: func(e encoder, b []byte, p unsafe.Pointer) ([]byte, error) { return c.encode(e, b, p) },
+		decode: func(d decoder, b []byte, p unsafe.Pointer) ([]byte, error) { return c.decode(d, b, p) },
+	}
 }
 
 // structField is the per-field entry in a structType. It is computed once
