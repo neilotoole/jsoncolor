@@ -245,6 +245,34 @@ func TestDecoder_LongWhitespaceAfterDelimBoundedMemory(t *testing.T) {
 	}
 }
 
+// TestDecoder_BufferedAfterDroppedDelim checks that Buffered still holds
+// a comma or colon still to be read, when the whitespace after it has been
+// dropped (#144), so that it and the rest of the input go on from where the
+// Decoder is.
+func TestDecoder_BufferedAfterDroppedDelim(t *testing.T) {
+	const run = 70000
+	for _, tt := range []struct{ before, after, want string }{
+		{`[1,`, `2]`, `,2]`},
+		{`{"a":`, `2}`, `:2}`},
+	} {
+		in := tt.before + strings.Repeat(" ", run) + tt.after
+		dec := jsoncolor.NewDecoder(strings.NewReader(in))
+		for range 2 {
+			_, err := dec.Token()
+			require.NoError(t, err)
+		}
+		require.True(t, dec.More())
+		buffered, err := io.ReadAll(dec.Buffered())
+		require.NoError(t, err)
+		rest := in[dec.InputOffset():]
+		require.True(t, strings.HasSuffix(rest, string(buffered[1:])), "Buffered isn't the end of the input")
+		require.Equal(t, tt.want, strings.ReplaceAll(string(buffered), " ", ""))
+		tok, err := dec.Token()
+		require.NoError(t, err)
+		require.Equal(t, 2.0, tok)
+	}
+}
+
 // noRefillReader models an open stream whose next bytes have not arrived.
 // Fail instead of blocking if Decode asks for them unnecessarily.
 type noRefillReader struct {

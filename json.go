@@ -428,6 +428,14 @@ func NewDecoder(r io.Reader) *Decoder { return &Decoder{reader: r} }
 
 // Buffered is documented at https://golang.org/pkg/encoding/json/#Decoder.Buffered
 func (dec *Decoder) Buffered() io.Reader {
+	if dec.delim != 0 {
+		// The comma or colon still to be read, which has been dropped
+		// with the whitespace after it (see delim), goes first, so that
+		// what's buffered, and the rest of the input, go on from where the
+		// Decoder is.
+		b := make([]byte, 0, 1+len(dec.remain))
+		return bytes.NewReader(append(append(b, dec.delim), dec.remain...))
+	}
 	return bytes.NewReader(dec.remain)
 }
 
