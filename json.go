@@ -261,8 +261,8 @@ func marshalPooled(x interface{}, indentr *Indenter) ([]byte, error) {
 // Unmarshal is documented at https://golang.org/pkg/encoding/json/#Unmarshal
 func Unmarshal(b []byte, x interface{}) error {
 	r, err := Parse(b, x, 0)
-	if len(r) == 0 {
-		return err
+	if err == nil && len(r) == 0 {
+		return nil
 	}
 	// As in encoding/json (Go 1.27), a target that isn't a non-nil pointer
 	// is reported before the input's syntax. An *InvalidUnmarshalError for
@@ -271,39 +271,13 @@ func Unmarshal(b []byte, x interface{}) error {
 	if _, ok := err.(*InvalidUnmarshalError); ok && !validTarget(x) { //nolint:errorlint // only Parse's own, never wrapped, matters
 		return err
 	}
-	var e *SyntaxError
-	if errors.As(err, &e) {
-		// A syntax error from decoding stands, unless the input is valid
-		// but for what follows the value: then the error came from
-		// something other than the input, such as an UnmarshalJSONFrom
-		// method that returned io.EOF, and encoding/json reports what
-		// follows instead, as below.
-		if _, rest, perr := parseValue(skipSpaces(b)); perr == nil {
-			if rest = skipSpaces(rest); len(rest) != 0 {
-				return syntaxError(rest, "invalid character '%c' after top-level value", rest[0])
-			}
-		}
-		return err
-	}
-	if err == nil {
-		// The encoding/json package prioritizes reporting errors caused by
-		// unexpected trailing bytes over other issues; here we emulate this
-		// behavior by overriding the error.
-		return syntaxError(r, "invalid character '%c' after top-level value", r[0])
-	}
-	// An error that stopped the decoding partway, such as for a struct
-	// with json/v2's format option (see stopsDecoding), leaves input that
-	// is not trailing. encoding/json reports a syntax error anywhere in the
-	// input first, so the error stands only if the input as a whole is
-	// valid.
-	_, rest, perr := parseValue(skipSpaces(b))
-	if perr != nil {
-		// Parse has reported a value nested too deeply already, but the
-		// error is converted here too, so that it can't escape as it is.
-		return depthSyntaxError(b, 0, perr)
-	}
-	if rest = skipSpaces(rest); len(rest) != 0 {
-		return syntaxError(rest, "invalid character '%c' after top-level value", rest[0])
+	// encoding/json checks the input as a whole before decoding it, so a
+	// syntax error anywhere in it, input after the value included, or a
+	// value nested too deeply, is reported over an error from decoding,
+	// with its message and offset (#116). The input is scanned again
+	// only here, when there's an error or input after the value.
+	if serr := unmarshalSyntaxError(b); serr != nil {
+		return serr
 	}
 	return err
 }
@@ -330,10 +304,13 @@ func Parse(b []byte, x interface{}, flags ParseFlags) ([]byte, error) {
 	if _, invalid := err.(*InvalidUnmarshalError); invalid && !validTarget(x) { //nolint:errorlint // only Parse's own, never wrapped, matters
 		return r, err
 	}
-	if _, _, perr := parseValue(skipSpaces(b)); perr != nil {
-		if _, ok := perr.(*decodeDepthError); ok { //nolint:errorlint // internal type, never wrapped
-			err = perr
-		}
+	// A syntax error in the value, which the check finds first, and a
+	// value nested too deeply, are reported with encoding/json's message
+	// and offset (#116). A decoding method's own *SyntaxError is in a
+	// *methodError, and stands, as any other error does if the value is
+	// valid.
+	if serr := valueSyntaxError(b, 0); serr != nil {
+		return r, serr
 	}
 	if e, ok := err.(*stopError); ok { //nolint:errorlint // internal type, never wrapped
 		err = e.err
@@ -473,7 +450,14 @@ func (dec *Decoder) readValue() (v []byte, err error) {
 				// syntax error was encountered. A value nested too deeply
 				// is reported at its offset in the stream, as in
 				// encoding/json.
-				return v, depthSyntaxError(rest, dec.valueEnd+dec.dropped+int64(n), err)
+				base := dec.valueEnd + dec.dropped + int64(n)
+				if !isDecodeDepthError(err) {
+					// With encoding/json's message and offset (#116).
+					if serr := valueSyntaxError(rest, base); serr != nil {
+						return v, serr
+					}
+				}
+				return v, depthSyntaxError(rest, base, err)
 			}
 		}
 
