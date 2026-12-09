@@ -174,7 +174,8 @@ func (e encoder) appendRawFallbackMembers(b, r []byte, n int, ind bool) ([]byte,
 		return b, n, nil
 	}
 	fail := func(msg string) ([]byte, int, error) {
-		return b, n, &UnsupportedValueError{Value: reflect.ValueOf(RawMessage(r)), Str: msg}
+		// encoding/json leaves Value unset.
+		return b, n, &UnsupportedValueError{Str: msg}
 	}
 	s := trimJSONSpace(r)
 	switch {
@@ -190,6 +191,9 @@ func (e encoder) appendRawFallbackMembers(b, r []byte, n int, ind bool) ([]byte,
 	// struct's own object, already counted in e.depth(), takes the place of
 	// r's, which the scan counts too, so it is allowed one more level.
 	if serr := scanJSON(s, maxDepth-e.depth()+1); serr != nil {
+		if err := e.rawFallbackError(b, r, n); err != nil {
+			return b, n, err
+		}
 		return fail(serr.syntaxError().Error())
 	}
 

@@ -8,6 +8,7 @@ import (
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
 	"errors"
+	"io"
 	"reflect"
 	"strings"
 	"sync"
@@ -316,4 +317,48 @@ type methodDecoder struct {
 	dec   jsontext.Decoder
 	buf   bytes.Buffer
 	small [64]byte
+}
+
+// rawFallbackError returns the error encoding/json reports for r, a
+// RawMessage catch-all field that is invalid JSON or nests too deep,
+// written after b, the output of the struct and its n members so far, or
+// nil if encoding/json reports none. encoding/json reads r with a
+// jsontext.Decoder of its own and reports its error in an
+// *UnsupportedValueError: jsontext's message, with the JSON pointer and
+// offset within r, which can blame a different character than jsoncolor's
+// scan (#141). Members nested too deep only in place, below the struct,
+// fail as any output does, with a *SyntaxError at its offset in the output.
+//
+// Rather than copy jsontext's decoder for an error, r is encoded once more
+// through encoding/json, in a struct nested in as many arrays as the
+// encoder is deep, so that it fails as it would in place (see
+// marshalerToDepthOffset). Without the jsonv2 experiment, encoding/json
+// has no catch-all fields to do that with (see the nojsonv2.go version).
+func (e encoder) rawFallbackError(b, r []byte, n int) error {
+	arrays := e.depth() - 1 // the struct's own object is counted
+	var x any = struct {
+		R RawMessage `json:",embed"`
+	}{r}
+	for range arrays {
+		x = []any{x}
+	}
+	enc := stdjson.NewEncoder(io.Discard)
+	enc.SetEscapeHTML(e.flags&EscapeHTML != 0)
+	switch err := enc.Encode(x).(type) { //nolint:errorlint // encoding/json returns these unwrapped
+	case *UnsupportedValueError:
+		return err
+	case *SyntaxError:
+		// The offset is just past the '{' or '[' one too many, in the
+		// members after the struct's '{'; here they follow b, after a
+		// comma if the struct has members already.
+		extra := int(err.Offset) - arrays - 1
+		if extra <= 0 {
+			return nil
+		}
+		if n != 0 {
+			extra++
+		}
+		return &depthError{out: append([]byte(nil), b...), extra: extra}
+	}
+	return nil
 }

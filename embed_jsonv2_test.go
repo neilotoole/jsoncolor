@@ -7,7 +7,9 @@ package jsoncolor_test
 
 import (
 	stdjson "encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"math/rand/v2"
 	"reflect"
@@ -541,10 +543,8 @@ func TestMarshal_EmbedFallbackErrorsMatchStdlib(t *testing.T) {
 		require.IsType(t, want, got)
 		require.Equal(t, want.Error(), got.Error())
 	}
-	// Invalid JSON fails too, though with jsoncolor's own message.
-	_, err := jsoncolor.Marshal(R{1, stdjson.RawMessage(`{"a":}`)})
-	var ue *jsoncolor.UnsupportedValueError
-	require.ErrorAs(t, err, &ue)
+	// Invalid JSON fails too, with the same message; see
+	// TestMarshal_EmbedFallbackInvalidMatchesStdlib.
 }
 
 // TestUnmarshal_EmbedFallbackMatchesStdlib verifies that members that match
@@ -621,8 +621,87 @@ func TestMarshal_EmbedFallbackDepthMatchesStdlib(t *testing.T) {
 		for _, v := range []any{R{stdjson.RawMessage(raw)}, []any{R{stdjson.RawMessage(raw)}}} {
 			want, wantErr := stdjson.Marshal(v)
 			got, gotErr := jsoncolor.Marshal(v)
-			require.Equal(t, wantErr == nil, gotErr == nil, "n=%d %T: %v, encoding/json: %v", n, v, gotErr, wantErr)
+			require.Equal(t, fmt.Sprint(wantErr), fmt.Sprint(gotErr), "n=%d %T", n, v)
 			require.Equal(t, string(want), string(got), "n=%d %T", n, v)
+		}
+	}
+}
+
+// TestMarshal_EmbedFallbackInvalidMatchesStdlib verifies that encoding a
+// RawMessage catch-all field that holds invalid JSON fails as in
+// encoding/json, with jsontext's message, pointer and offset within the
+// field, which can blame a different character than jsoncolor's scan
+// (#141), and that members nested too deep only below the struct fail with
+// encoding/json's *SyntaxError, at its offset in the output.
+func TestMarshal_EmbedFallbackInvalidMatchesStdlib(t *testing.T) {
+	type (
+		R struct {
+			R stdjson.RawMessage `json:",embed"`
+		}
+		XR struct {
+			X int
+			R stdjson.RawMessage `json:",embed"`
+		}
+		Outer struct {
+			A []XR
+			M map[string]R
+		}
+	)
+	nest := func(n int) string { return strings.Repeat("[", n) + strings.Repeat("]", n) }
+	raws := []string{
+		`{"a":1} x`, `{"a":1,}`, `{"a":[1,}]}`, `{"a":{"b":[1 2]}}`, ` {"a":1`,
+		`{"a" 1}`, `{"a":tru}`, `{"a":"\x"}`, `{"a":1}}`, `{"a":1}{`, `{,}`,
+		`{"a":01}`, `{"a":1,"b"}`, `{"a":1 "b":2}`, "{\"a\":\"\t\"}",
+		`{"a":"\ud800"}x`, `{"<":"<","a":[}`, `{"a":1,"b":[1,2,}`,
+		// Too deep in the field itself, and only below the struct.
+		`{"a":` + nest(10000) + `}`, `{"a":` + nest(9999) + `}`,
+		`{"a":` + nest(9998) + `}`, `{"a":` + nest(9997) + `}`,
+		`{"<":"<","b":` + nest(9998) + `}`, `{"b":` + nest(9998) + `,"a":x}`,
+		`{"b":` + nest(9998) + `x}`,
+		// Not an object.
+		`[1]`, `   `, `"s"`, `[1,}`,
+		// Valid.
+		`{"a":1}`, "{\"a\":\"\xff\"}", `{"a":1,"a":2}`, `{}`, ` { } `,
+	}
+	for i, raw := range raws {
+		r := stdjson.RawMessage(raw)
+		for _, v := range []any{
+			R{r},
+			XR{1, r},
+			[]any{XR{1, r}},
+			Outer{A: []XR{{}, {2, r}}},
+			Outer{M: map[string]R{"k": {r}}},
+		} {
+			for _, html := range []bool{true, false} {
+				t.Run(fmt.Sprintf("%d/%T/html=%t", i, v, html), func(t *testing.T) {
+					wantErr := stdjson.NewEncoder(io.Discard)
+					wantErr.SetEscapeHTML(html)
+					want := wantErr.Encode(v)
+					for _, indent := range []string{"", "  "} {
+						enc := jsoncolor.NewEncoder(io.Discard)
+						enc.SetEscapeHTML(html)
+						enc.SetIndent("", indent)
+						got := enc.Encode(v)
+						if want == nil {
+							require.NoError(t, got)
+							continue
+						}
+						require.Error(t, got)
+						require.IsType(t, want, got)
+						require.Equal(t, want.Error(), got.Error())
+						var wantUE, gotUE *jsoncolor.UnsupportedValueError
+						if errors.As(want, &wantUE) {
+							require.ErrorAs(t, got, &gotUE)
+							require.Equal(t, wantUE.Value.IsValid(), gotUE.Value.IsValid())
+						}
+						var wantSE, gotSE *jsoncolor.SyntaxError
+						if errors.As(want, &wantSE) {
+							require.ErrorAs(t, got, &gotSE)
+							require.Equal(t, wantSE.Offset, gotSE.Offset)
+						}
+					}
+				})
+			}
 		}
 	}
 }
