@@ -384,16 +384,36 @@ type Decoder struct {
 	reader io.Reader
 	buffer []byte
 	remain []byte
-	err    error
 	flags  ParseFlags
 
-	// valueEnd is the input offset just past the last value read, which
-	// InputOffset reports. remain starts there, so that Buffered does too,
-	// as in encoding/json: the whitespace after a value is skipped only
-	// once the next value has been read. Unlike encoding/json, whitespace
-	// that fills the buffer is dropped before it's refilled, so that a long
-	// run of it doesn't grow the buffer; dropped counts it.
+	// err is returned by every later call but More, as in encoding/json: an
+	// error from Decode, other than one from decoding the value into its
+	// target, or from More.
+	err error
+
+	// rerr is the reader's error in the current call, which ends its
+	// input. As in encoding/json, it isn't kept for the next call, which
+	// reads again: a reader such as a terminal's may return io.EOF, then
+	// more input. Within a call, an io.EOF that ends a number in a value
+	// is read past too (see readValue).
+	rerr error
+
+	// valueEnd is the input offset just past the last value or token read,
+	// which InputOffset reports. remain starts there, so that Buffered does
+	// too, as in encoding/json: the whitespace after a value is skipped
+	// only once the next value has been read. Unlike encoding/json,
+	// whitespace that fills the buffer is dropped before it's refilled, so
+	// that a long run of it doesn't grow the buffer; dropped counts it.
 	valueEnd, dropped int64
+
+	// tokens are the objects and arrays that Token has read into, which
+	// aren't closed yet, the innermost last (see stream.go).
+	tokens []tokenState
+
+	// hadPeeked reports that More was called, and hadEOF that Token
+	// returned io.EOF, since the last value or token was read: as in
+	// encoding/json, InputOffset then counts the whitespace after it.
+	hadPeeked, hadEOF bool
 }
 
 // NewDecoder is documented at https://golang.org/pkg/encoding/json/#NewDecoder
@@ -406,10 +426,21 @@ func (dec *Decoder) Buffered() io.Reader {
 
 // Decode is documented at https://golang.org/pkg/encoding/json/#Decoder.Decode
 func (dec *Decoder) Decode(v interface{}) error {
-	raw, err := dec.readValue()
+	if dec.err != nil {
+		return dec.err
+	}
+	dec.rerr = nil
+	raw, err := dec.readNextValue()
 	if err != nil {
+		if _, ok := err.(*streamEndError); ok { //nolint:errorlint // internal type, never wrapped
+			// As in encoding/json, whose Decode reports the input ending
+			// partway through a value so.
+			err = io.ErrUnexpectedEOF
+		}
+		dec.err = err
 		return err
 	}
+	dec.hadPeeked, dec.hadEOF = false, false
 	_, err = Parse(raw, v, dec.flags)
 	return err
 }
@@ -427,37 +458,115 @@ func isNumberStart(c byte) bool {
 	return c == '-' || '0' <= c && c <= '9'
 }
 
-// readValue reads one JSON value from the buffer and returns its raw bytes. It
-// is optimized for the "one JSON value per line" case.
-func (dec *Decoder) readValue() (v []byte, err error) {
-	var n int
+// offsetAt returns the input offset of remain[i].
+func (dec *Decoder) offsetAt(i int) int64 {
+	return dec.valueEnd + dec.dropped + int64(i)
+}
+
+// advance moves past remain[:i], a value or token just read.
+func (dec *Decoder) advance(i int) {
+	dec.valueEnd = dec.offsetAt(i)
+	dec.dropped = 0
+	dec.remain = dec.remain[i:]
+}
+
+// skipSpace returns the offset in remain of the first byte from i that
+// isn't whitespace, reading more input as needed, and false if the input
+// ends first. If drop is set, remain[:i] is whitespace too, and whitespace
+// that fills the buffer is dropped (see valueEnd).
+func (dec *Decoder) skipSpace(i int, drop bool) (int, bool) {
+	for {
+		for i < len(dec.remain) && spaceTable[dec.remain[i]] {
+			i++
+		}
+		if i < len(dec.remain) {
+			return i, true
+		}
+		if dec.rerr != nil {
+			return i, false
+		}
+		// Keep small whitespace prefixes for Buffered even across short
+		// reads.
+		if drop && len(dec.remain) >= minBufferSize {
+			dec.dropped += int64(len(dec.remain))
+			dec.remain = nil
+			i = 0
+		}
+		dec.fill()
+	}
+}
+
+// fill reads more input after remain, setting rerr if the reader returns
+// an error without any input. As in encoding/json, an error that comes with
+// input is dropped: a reader returns it again on the next read.
+func (dec *Decoder) fill() {
+	switch {
+	case dec.buffer == nil:
+		dec.buffer = make([]byte, 0, minBufferSize)
+	case cap(dec.remain) == cap(dec.buffer):
+		// remain already starts the buffer, as it does after the first
+		// refill for a value: there's nothing to move.
+		dec.buffer = dec.remain
+		dec.remain = nil
+	default:
+		dec.buffer = dec.buffer[:copy(dec.buffer[:cap(dec.buffer)], dec.remain)]
+		dec.remain = nil
+	}
+
+	if (cap(dec.buffer) - len(dec.buffer)) < minReadSize {
+		buf := make([]byte, len(dec.buffer), 2*cap(dec.buffer))
+		copy(buf, dec.buffer)
+		dec.buffer = buf
+	}
+
+	n, err := dec.reader.Read(dec.buffer[len(dec.buffer):cap(dec.buffer)])
+	if n > 0 {
+		dec.buffer = dec.buffer[:len(dec.buffer)+n]
+		err = nil
+	}
+	dec.remain = dec.buffer
+	dec.rerr = err
+}
+
+// readValue reads the JSON value at remain[start:], which isn't whitespace,
+// within depth objects and arrays, and returns it and the offset in remain
+// just past it. It is optimized for the "one JSON value per line" case.
+//
+// An io.EOF from the reader ends the input, but for a number that ends at
+// the end of the buffer partway through the value: as in encoding/json,
+// that ends the number, and the value is read on, so that a reader such as
+// a terminal's may return io.EOF and then the rest of it.
+func (dec *Decoder) readValue(start, depth int) (v []byte, end int, err error) {
 	var r []byte
-	var spaces int
-	var scan valueScan
+	scan := valueScan{depth: depth}
+
+	// ended is where in the value an io.EOF ended a number, as num was, or
+	// -1: the input after it can't go on the number.
+	ended, num := -1, uint8(0)
 
 	for {
-		// remain starts with the whitespace before the value, which stays
-		// in it until the value has been read (see valueEnd).
-		var rest []byte
-		rest, n = skipSpacesN(dec.remain[spaces:])
-		n += spaces
-		spaces = n
-		if len(rest) != 0 && (dec.err != nil || scan.ready(rest)) {
-			v, r, err = parseValue(rest)
+		rest := dec.remain[start:]
+		if ended >= 0 && ended < len(rest) {
+			if numNext(num, rest[ended]) != numEnded {
+				// encoding/json reports the byte after the number where
+				// the object or array needs a comma or its end.
+				return nil, 0, endedNumberError(rest, ended, scan.stack, dec.offsetAt(start))
+			}
+			ended = -1
+		}
+		if dec.rerr != nil || scan.ready(rest) {
+			v, r, err = parseValueAt(rest, depth)
 			// A number that ends at the end of the buffer may go on in the
 			// input not yet read, so it's taken only at the end of the
 			// input: when the reader returned io.EOF itself, as in
 			// encoding/json. With any other error from the reader, the
 			// number may have been cut short, and the error is returned
 			// instead. Any other value is complete when its last byte is.
-			if err == nil && len(r) == 0 && dec.err != io.EOF && isNumberStart(v[0]) { //nolint:errorlint // only io.EOF itself ends the input
+			if err == nil && len(r) == 0 && dec.rerr != io.EOF && isNumberStart(v[0]) { //nolint:errorlint // only io.EOF itself ends the input
 				err = errNeedMore
 			}
 			if err == nil {
-				dec.valueEnd += dec.dropped + int64(n+len(v))
-				dec.dropped = 0
-				dec.remain = r
-				return v, nil
+				return v, start + len(v), nil
 			}
 			if len(r) != 0 {
 				// Parsing of the next JSON value stopped at a position other
@@ -465,66 +574,36 @@ func (dec *Decoder) readValue() (v []byte, err error) {
 				// syntax error was encountered. A value nested too deeply
 				// is reported at its offset in the stream, as in
 				// encoding/json.
-				base := dec.valueEnd + dec.dropped + int64(n)
+				base := dec.offsetAt(start)
 				if !isDecodeDepthError(err) {
 					// With encoding/json's message and offset (#116), from
 					// the input read so far: a character or an escape that
 					// the end of a read cuts short is named as far as it
 					// goes, as encoding/json does at the ends of its own
 					// buffer, without waiting for more input (#114).
-					if serr := valueSyntaxError(rest, base); serr != nil {
-						return v, serr
+					if serr := dec.valueError(rest, depth); serr != nil {
+						return nil, 0, serr.decodeSyntaxError(base)
 					}
 				}
-				return v, depthSyntaxError(rest, base, err)
+				return nil, 0, depthSyntaxError(rest, base, err)
 			}
 		}
 
-		if err = dec.err; err != nil {
-			// Only io.EOF itself, which ends the input partway through a
-			// value, is unexpected there: any other error, even one that
-			// wraps io.EOF, is the reader's, returned as it is, as in
-			// encoding/json.
-			if len(rest) != 0 && err == io.EOF { //nolint:errorlint // only io.EOF itself
-				err = io.ErrUnexpectedEOF
-			}
-			return v, err
-		}
-
-		// Keep small whitespace prefixes for Buffered even across short reads.
-		if len(rest) == 0 && len(dec.remain) >= minBufferSize {
-			dec.dropped += int64(len(dec.remain))
-			dec.remain = nil
-			spaces = 0
-		}
 		switch {
-		case dec.buffer == nil:
-			dec.buffer = make([]byte, 0, minBufferSize)
-		case cap(dec.remain) == cap(dec.buffer):
-			// remain already starts the buffer, as it does after the
-			// first refill for a value: there's nothing to move.
-			dec.buffer = dec.remain
-			dec.remain = nil
+		case dec.rerr == nil:
+		case dec.rerr != io.EOF: //nolint:errorlint // only io.EOF itself ends the input
+			// Any other error, even one that wraps io.EOF, is the
+			// reader's, returned as it is, as in encoding/json.
+			return nil, 0, dec.rerr
+		case scan.endsInNumber(rest):
+			// The io.EOF ends the number, and the value is read on.
+			ended, num = len(rest), scan.num
+			scan.endNumber()
+			dec.rerr = nil
 		default:
-			dec.buffer = dec.buffer[:copy(dec.buffer[:cap(dec.buffer)], dec.remain)]
-			dec.remain = nil
+			return nil, 0, &streamEndError{offset: dec.offsetAt(len(dec.remain))}
 		}
-
-		if (cap(dec.buffer) - len(dec.buffer)) < minReadSize {
-			buf := make([]byte, len(dec.buffer), 2*cap(dec.buffer))
-			copy(buf, dec.buffer)
-			dec.buffer = buf
-		}
-
-		n, err = dec.reader.Read(dec.buffer[len(dec.buffer):cap(dec.buffer)])
-		if n > 0 {
-			dec.buffer = dec.buffer[:len(dec.buffer)+n]
-			if err != nil {
-				err = nil
-			}
-		}
-		dec.remain = dec.buffer
-		dec.err = err
+		dec.fill()
 	}
 }
 
@@ -547,6 +626,7 @@ func (dec *Decoder) readValue() (v []byte, err error) {
 // fifth less time. The check divides rather than multiplies, so that it
 // can't overflow.
 type valueScan struct {
+	depth  int    // the objects and arrays the value is in
 	n      int    // bytes of the value scanned
 	parsed int    // bytes of the value when it was last parsed
 	stack  []byte // the objects and arrays open: '{' or '['
@@ -741,7 +821,7 @@ scan:
 				break scan
 			}
 			s.stack = append(s.stack, c)
-			if len(s.stack) > maxDepth {
+			if s.depth+len(s.stack) > maxDepth {
 				// The parser fails here, without the rest of the value, as
 				// encoding/json does: on a stream that stops here, waiting
 				// for more input would wait for nothing.
@@ -954,11 +1034,24 @@ func (dec *Decoder) DontMatchCaseInsensitiveStructFields() {
 func (dec *Decoder) ZeroCopy() { dec.flags |= ZeroCopy }
 
 // InputOffset returns the input stream byte offset just past the most
-// recently decoded value, or 0 before the first, as in encoding/json. The
-// whitespace after the value is not counted, and an error reading the next
-// value, including io.EOF, doesn't change the offset.
+// recently decoded value or token, or 0 before the first, as in
+// encoding/json. The whitespace after it is not counted, and an error
+// reading the next value or token, including io.EOF, doesn't change the
+// offset; but, as in encoding/json, after More, or Token returning io.EOF,
+// it's the offset of the next token, if one has been read, and Token's
+// io.EOF counts a comma or colon before it.
 func (dec *Decoder) InputOffset() int64 {
-	return dec.valueEnd
+	offset := dec.valueEnd
+	if dec.hadPeeked || dec.hadEOF {
+		next := bytes.TrimLeft(dec.remain, " \n\r\t")
+		if len(next) > 0 {
+			offset += dec.dropped + int64(len(dec.remain)-len(next))
+			if dec.hadEOF && (next[0] == ',' || next[0] == ':') {
+				offset++
+			}
+		}
+	}
+	return offset
 }
 
 // Encoder is documented at https://golang.org/pkg/encoding/json/#Encoder

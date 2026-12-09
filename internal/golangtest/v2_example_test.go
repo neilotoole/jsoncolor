@@ -90,9 +90,7 @@ func ExampleDecoder() {
 }
 
 // This example uses a Decoder to decode a stream of distinct JSON values.
-// jsoncolor: renamed from ExampleDecoder_Token, so that it doesn't run: it needs
-// Decoder.Token, which jsoncolor doesn't have yet. Restore the name with #135.
-func exampleDecoder_Token() {
+func ExampleDecoder_Token() {
 	const jsonStream = `
 	{"Message": "Hello", "Array": [1, 2, 3], "Null": null, "Number": 1.234}
 `
@@ -129,9 +127,7 @@ func exampleDecoder_Token() {
 }
 
 // This example uses a Decoder to decode a streaming array of JSON objects.
-// jsoncolor: renamed from ExampleDecoder_Decode_stream, so that it doesn't run: it needs
-// Decoder.Token, which jsoncolor doesn't have yet. Restore the name with #135.
-func exampleDecoder_Decode_stream() {
+func ExampleDecoder_Decode_stream() {
 	const jsonStream = `
 	[
 		{"Name": "Ed", "Text": "Knock knock."},
