@@ -225,7 +225,7 @@ A few things are worth knowing:
   allocates 256 MiB there, which matters for a stream that sends whitespace as a keep-alive.
   A run after a comma or colon, within an array or object read with
   [`Token`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#Decoder.Token), is buffered,
-  as in `encoding/json`. The only visible difference: after such a run, if `Decode` or `Token`
+  as in `encoding/json` ([#144](https://github.com/neilotoole/jsoncolor/issues/144)). The only visible difference: after such a run, if `Decode` or `Token`
   fails to read a value or token, `Token` returns `io.EOF`, or `More` is called,
   [`Buffered`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#Decoder.Buffered) starts
   part-way through it, or after it, where `encoding/json`'s starts at its beginning
