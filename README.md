@@ -219,9 +219,9 @@ A few things are worth knowing:
   `segmentio/encoding` encodes it as a string (`"3s"`) and decodes one too; this package does
   neither.
 - A [`Decoder`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#Decoder) drops the
-  whitespace before a value or token, with any comma or colon in it, once they fill the 32 KiB
-  read buffer; if the comma or colon and the whitespace after it don't fill it, only the
-  whitespace before the comma or colon is dropped. It counts what it drops in
+  whitespace before a value or token, with any comma or colon in it, when they fill the 32 KiB
+  read buffer and more must be read; if the comma or colon and the whitespace after it don't
+  fill it, only the whitespace before the comma or colon is dropped. It counts what it drops in
   [`InputOffset`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#Decoder.InputOffset).
   `encoding/json` buffers all of it until the next value or token: 64 MiB of spaces between
   two values, or after a comma in an array read with

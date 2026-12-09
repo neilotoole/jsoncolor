@@ -297,6 +297,41 @@ func TestDecoder_BufferedKeepsDelimAfterLongRunBefore(t *testing.T) {
 	}
 }
 
+// A run before a comma or colon is dropped, though it doesn't fill the
+// buffer itself, once it and the comma or colon and the run after them do
+// and more must be read; the comma or colon is kept, as the run after it
+// doesn't fill the buffer.
+func TestDecoder_BufferedDropsShortRunBeforeDelim(t *testing.T) {
+	for _, tc := range []struct {
+		prefix        string
+		before, after int
+		delim, rest   string
+		want          []any
+	}{
+		{prefix: `[1`, before: 30000, delim: ",", after: 10000, rest: `2]`, want: []any{2.0, jsoncolor.Delim(']')}},
+		{prefix: `{"a"`, before: 16000, delim: ":", after: 30000, rest: `1}`, want: []any{1.0, jsoncolor.Delim('}')}},
+	} {
+		run := tc.prefix + strings.Repeat(" ", tc.before) + tc.delim + strings.Repeat(" ", tc.after)
+		dec := jsoncolor.NewDecoder(io.MultiReader(strings.NewReader(run), strings.NewReader(tc.rest)))
+		for range 2 {
+			_, err := dec.Token()
+			require.NoError(t, err)
+		}
+		require.True(t, dec.More())
+		require.Equal(t, int64(len(tc.prefix)+tc.before), dec.InputOffset())
+		r := dec.Buffered()
+		require.IsType(t, (*bytes.Reader)(nil), r, tc.prefix)
+		buffered, err := io.ReadAll(r)
+		require.NoError(t, err)
+		require.Equal(t, tc.delim+strings.Repeat(" ", tc.after)+tc.rest, string(buffered), tc.prefix)
+		for _, want := range tc.want {
+			tok, err := dec.Token()
+			require.NoError(t, err)
+			require.Equal(t, want, tok)
+		}
+	}
+}
+
 // noRefillReader models an open stream whose next bytes have not arrived.
 // Fail instead of blocking if Decode asks for them unnecessarily.
 type noRefillReader struct {
