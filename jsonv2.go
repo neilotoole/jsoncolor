@@ -114,13 +114,15 @@ func (d decoder) decodeJSONUnmarshalerFrom(b []byte, p unsafe.Pointer, t reflect
 // the decoding method of x, if encoding/json (Go 1.27) stops for it, or
 // nil. It stops for a *jsontext.SyntacticError, which it converts to a
 // *SyntaxError (see legacyUnmarshalError), and for an I/O error from a
-// jsontext.Decoder, which it returns as the error that holds, overriding
-// an error recorded before it (see stopError). Neither can come from the
-// input, which jsoncolor has checked: a method gets them from a decoder
-// of its own, or by reading past its value.
+// jsontext.Decoder, which it returns as the error that holds. Either
+// overrides an error recorded before it (see stopError). Neither can come
+// from the input, which jsoncolor has checked: a method gets them from a
+// decoder of its own, or by reading past its value.
 func (d decoder) methodStopError(x any, err error) error {
 	if _, ok := err.(*jsontext.SyntacticError); ok { //nolint:errorlint // encoding/json stops only for the error itself
-		return legacyUnmarshalError(x, err, unmarshalerFromOptions(d.flags, false))
+		// In a *stopError, so that it stops the decoding even if the
+		// conversion doesn't happen.
+		return &stopError{err: legacyUnmarshalError(x, err, unmarshalerFromOptions(d.flags, false)), override: true}
 	}
 	if reflect.TypeOf(err) == jsontextIOErrorType {
 		return &stopError{err: errors.Unwrap(err), override: true}
