@@ -38,8 +38,12 @@ func (r *streamReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// errStreamReader is a reader's own error.
-var errStreamReader = errors.New("reader failed")
+// errStreamReader is a reader's own error, and errStreamReaderEnd one with
+// encoding/json's message for the end of the input partway through a value.
+var (
+	errStreamReader    = errors.New("reader failed")
+	errStreamReaderEnd = errors.New("unexpected end of JSON input")
+)
 
 // tokenDecoder is the API that jsoncolor's Decoder shares with
 // encoding/json's.
@@ -121,6 +125,8 @@ func streamError(err error) string {
 		return "ErrUnexpectedEOF"
 	case err == errStreamReader: //nolint:errorlint // the reader's error, as it is
 		return "reader error"
+	case err == errStreamReaderEnd: //nolint:errorlint // the reader's error, as it is
+		return "reader end error"
 	case errors.As(err, &se):
 		return fmt.Sprintf("SyntaxError %q @%d", se.Error(), se.Offset)
 	case errors.As(err, &ute):
@@ -142,6 +148,10 @@ func reads(s ...string) []streamRead {
 		}
 		if b == "<ERR>" {
 			rs = append(rs, streamRead{err: errStreamReader})
+			continue
+		}
+		if b == "<END>" {
+			rs = append(rs, streamRead{err: errStreamReaderEnd})
 			continue
 		}
 		rs = append(rs, streamRead{b: b})
@@ -232,6 +242,10 @@ var streamCases = []streamCase{
 	{reads: reads(`[1,`, "<ERR>", `2]`), calls: "ttmttt", want: []string{"Token Delim [ - @1", "Token float64 1 - @2", "More true @2", "Token <nil> <nil> reader error @2", "Token <nil> <nil> reader error @2", "Token <nil> <nil> reader error @2"}},
 	{reads: reads(`[1,`, "<ERR>", `2]`), calls: "ttdd", want: []string{"Token Delim [ - @1", "Token float64 1 - @2", "Decode <nil> reader error @2", "Decode <nil> reader error @2"}},
 	{reads: reads(`[1`, "<ERR>", `2]`), calls: "tttt", want: []string{"Token Delim [ - @1", "Token <nil> <nil> reader error @1", "Token float64 12 - @3", "Token Delim ] - @4"}},
+	{reads: reads(`[1`, "<END>"), calls: "tddt", want: []string{"Token Delim [ - @1", "Decode <nil> ErrUnexpectedEOF @1", "Decode <nil> ErrUnexpectedEOF @1", "Token <nil> <nil> ErrUnexpectedEOF @1"}},
+	{reads: reads(` `, "<END>"), calls: "dd", want: []string{"Decode <nil> ErrUnexpectedEOF @0", "Decode <nil> ErrUnexpectedEOF @0"}},
+	{reads: reads(`[1`, "<END>"), calls: "tttt", want: []string{"Token Delim [ - @1", "Token <nil> <nil> reader end error @1", "Token float64 1 - @2", "Token <nil> <nil> EOF @2"}},
+	{reads: reads(`[1`, "<END>"), calls: "tmtd", want: []string{"Token Delim [ - @1", "More true @1", "Token <nil> <nil> reader end error @1", "Decode 1 - @2"}},
 	{reads: reads(`[` + strings.Repeat(" ", 70000) + `1]`), calls: "tmttt", want: []string{"Token Delim [ - @1", "More true @70001", "Token float64 1 - @70002", "Token Delim ] - @70003", "Token <nil> <nil> EOF @70003"}},
 	{reads: reads(strings.Repeat(" ", 70000) + `,1`), calls: "mt", want: []string{"More true @70000", "Token <nil> <nil> SyntaxError \"invalid character ',' looking for beginning of value\" @70001 @70000"}},
 	{reads: reads(strings.Repeat("[", 9999) + `[[]]`), calls: strings.Repeat("t", 9999) + "d", tail: 2, want: []string{"Token Delim [ - @9999", "Decode <nil> SyntaxError \"exceeded max depth\" @10001 @9999"}},

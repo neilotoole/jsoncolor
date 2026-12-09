@@ -432,9 +432,10 @@ func (dec *Decoder) Decode(v interface{}) error {
 	dec.rerr = nil
 	raw, err := dec.readNextValue()
 	if err != nil {
-		if _, ok := err.(*streamEndError); ok { //nolint:errorlint // internal type, never wrapped
-			// As in encoding/json, whose Decode reports the input ending
-			// partway through a value so.
+		// As in encoding/json, whose Decode reports the input ending
+		// partway through a value so. It goes by the error's message, so a
+		// reader's error with that message becomes io.ErrUnexpectedEOF too.
+		if err.Error() == errUnexpectedEnd {
 			err = io.ErrUnexpectedEOF
 		}
 		dec.err = err

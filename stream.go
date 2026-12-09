@@ -33,7 +33,11 @@ type tokenState struct {
 // and More a *SyntaxError, as encoding/json does.
 type streamEndError struct{ offset int64 }
 
-func (e *streamEndError) Error() string { return "unexpected end of JSON input" }
+func (e *streamEndError) Error() string { return errUnexpectedEnd }
+
+// errUnexpectedEnd is encoding/json's message for the end of the input
+// partway through a value.
+const errUnexpectedEnd = "unexpected end of JSON input"
 
 // last returns the innermost object or array that Token has read into, or
 // nil at the top level.
@@ -333,7 +337,7 @@ func (dec *Decoder) More() bool {
 		case nil:
 			err = dec.invalidChar(i, whereValueStart)
 		case *streamEndError:
-			err = newSyntaxError(e.Error(), e.offset)
+			err = newSyntaxError(errUnexpectedEnd, e.offset)
 		}
 		dec.err = err
 	}
