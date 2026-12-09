@@ -2022,12 +2022,44 @@ const (
 // encoding/json names it.
 const valueObject = "object"
 
-func unmarshalTypeError(b []byte, t reflect.Type) error {
-	return &UnmarshalTypeError{Value: strconv.Quote(prefix(b)), Type: t}
+// unmarshalTypeError returns the error for v, a JSON value that can't be
+// decoded into a t.
+func unmarshalTypeError(v []byte, t reflect.Type) error {
+	return &UnmarshalTypeError{Value: typeErrorValue(v, t), Type: t}
 }
 
-func unmarshalOverflow(b []byte, t reflect.Type) error {
-	return &UnmarshalTypeError{Value: "number " + prefix(b) + " overflows", Type: t}
+// unmarshalOverflow returns the error for v, a JSON number that a t can't
+// hold.
+func unmarshalOverflow(v []byte, t reflect.Type) error {
+	return &UnmarshalTypeError{Value: "number " + string(v), Type: t}
+}
+
+// typeErrorValue returns the Value of an *UnmarshalTypeError for v, a JSON
+// value that can't be decoded into a t, as encoding/json gives it: the
+// kind of value, and for a number that a numeric type can't hold, the
+// number too.
+func typeErrorValue(v []byte, t reflect.Type) string {
+	if len(v) == 0 {
+		return ""
+	}
+	switch c := v[0]; c {
+	case '"':
+		return valueString
+	case '{':
+		return valueObject
+	case '[':
+		return "array"
+	case 't', 'f':
+		return "bool"
+	case 'n':
+		return literalNull
+	}
+	if t != nil {
+		if k := t.Kind(); isIntKind(k) || isUintKind(k) || k == reflect.Float32 || k == reflect.Float64 {
+			return "number " + string(v)
+		}
+	}
+	return "number"
 }
 
 func unexpectedEOF(b []byte) error {
@@ -2086,7 +2118,7 @@ func inputErrorAt(b []byte, t reflect.Type, depth int) ([]byte, error) {
 	if err != nil {
 		return r, err
 	}
-	return skipSpaces(r), unmarshalTypeError(b, t)
+	return r, unmarshalTypeError(b[:len(b)-len(r)], t)
 }
 
 func objectKeyError(b []byte, err error) ([]byte, error) {

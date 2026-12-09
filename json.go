@@ -338,7 +338,7 @@ func Parse(b []byte, x interface{}, flags ParseFlags) ([]byte, error) {
 	if e, ok := err.(*stopError); ok { //nolint:errorlint // internal type, never wrapped
 		err = e.err
 	}
-	err = finishTypeErrorPath(err)
+	err = finishTypeErrorPath(err, reflect.TypeOf(x), b, 0)
 	if e, ok := err.(*methodError); ok { //nolint:errorlint // internal type, never wrapped
 		err = e.err
 	}
@@ -367,7 +367,14 @@ func parse(b []byte, x interface{}, flags ParseFlags) ([]byte, error) {
 		c = constructCachedCodec(t, cache)
 	}
 
-	r, err := c.decode(decoder{flags: flags}, skipSpaces(b), p)
+	v := skipSpaces(b)
+	r, err := c.decode(decoder{flags: flags}, v, p)
+	if err != nil {
+		// An *UnmarshalTypeError for the value itself, not one nested in
+		// it, has no object or array to record the input its Offset is at
+		// (see typeErrorAt), or its type (see typedError).
+		err = typeErrorAt(typedError(err, t), errorAt(v, r))
+	}
 	return skipSpaces(r), err
 }
 
