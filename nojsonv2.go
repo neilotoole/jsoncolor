@@ -49,6 +49,11 @@ func (e *causeError) Error() string { return e.err.Error() + ": " + e.cause.Erro
 
 func (e *causeError) Unwrap() []error { return []error{e.err, e.cause} }
 
+// methodStopError returns nil: without the jsonv2 experiment there's no
+// jsontext.Decoder for a decoding method to get an error from that stops
+// the decoding (see the jsonv2.go version).
+func (decoder) methodStopError(any, error) error { return nil }
+
 // constructJSONUnmarshalerFromDecodeFunc is never called without the
 // jsonv2 experiment, where no type has UnmarshalJSONFrom; it returns next,
 // the decoder of a value without the method.

@@ -330,8 +330,9 @@ type decodeDepthError struct{ rest []byte }
 func (e *decodeDepthError) Error() string { return maxDepthMessage }
 
 // afterError returns the input to return with err, an error from decoding
-// a member of the JSON object or array at the start of input, where b is
-// the input where decoding stopped, or a syntax error to return instead.
+// a member of the JSON object or array at the start of input that stops
+// the decoding (see stopsDecoding), where b is the input where decoding
+// stopped, or a syntax error to return instead.
 //
 // The outermost object or array, at depth 0, parses itself to return the
 // input after it. If that finds a syntax error, the error is returned

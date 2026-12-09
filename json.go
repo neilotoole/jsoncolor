@@ -291,10 +291,11 @@ func Unmarshal(b []byte, x interface{}) error {
 		// behavior by overriding the error.
 		return syntaxError(r, "invalid character '%c' after top-level value", r[0])
 	}
-	// A decoder that failed partway, such as on a map key's UnmarshalText
-	// error, leaves input that is not trailing. encoding/json reports a
-	// syntax error anywhere in the input first, so its error stands only if
-	// the input as a whole is valid.
+	// An error that stopped the decoding partway, such as for a struct
+	// with json/v2's format option (see stopsDecoding), leaves input that
+	// is not trailing. encoding/json reports a syntax error anywhere in the
+	// input first, so the error stands only if the input as a whole is
+	// valid.
 	_, rest, perr := parseValue(skipSpaces(b))
 	if perr != nil {
 		// Parse has reported a value nested too deeply already, but the
@@ -334,10 +335,14 @@ func Parse(b []byte, x interface{}, flags ParseFlags) ([]byte, error) {
 			err = perr
 		}
 	}
-	if e, ok := err.(*methodError); ok { //nolint:errorlint // never wrapped
+	if e, ok := err.(*stopError); ok { //nolint:errorlint // internal type, never wrapped
 		err = e.err
 	}
-	return r, depthSyntaxError(b, 0, finishTypeErrorPath(err))
+	err = finishTypeErrorPath(err)
+	if e, ok := err.(*methodError); ok { //nolint:errorlint // internal type, never wrapped
+		err = e.err
+	}
+	return r, depthSyntaxError(b, 0, err)
 }
 
 // parse is Parse, but returns an error from a value's decoding method in a

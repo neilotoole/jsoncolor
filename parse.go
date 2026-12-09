@@ -74,14 +74,16 @@ func parseInt(b []byte, t reflect.Type, depth int) (int64, []byte, error) {
 			}
 
 			if value < lim {
-				return 0, b, unmarshalOverflow(b, t)
+				r, err := overflowError(b, t)
+				return 0, r, err
 			}
 
 			value *= 10
 			x := int64(d - '0')
 
 			if value < (maxVal + x) {
-				return 0, b, unmarshalOverflow(b, t)
+				r, err := overflowError(b, t)
+				return 0, r, err
 			}
 
 			value -= x
@@ -108,11 +110,13 @@ func parseInt(b []byte, t reflect.Type, depth int) (int64, []byte, error) {
 			x := int64(d - '0')
 
 			if value > lim {
-				return 0, b, unmarshalOverflow(b, t)
+				r, err := overflowError(b, t)
+				return 0, r, err
 			}
 
 			if value *= 10; value > (maxVal - x) {
-				return 0, b, unmarshalOverflow(b, t)
+				r, err := overflowError(b, t)
+				return 0, r, err
 			}
 
 			value += x
@@ -125,13 +129,27 @@ func parseInt(b []byte, t reflect.Type, depth int) (int64, []byte, error) {
 		case '.', 'e', 'E': // was this actually a float?
 			v, r, err := parseNumber(b)
 			if err != nil {
-				v, r = b[:count+1], b[count+1:]
+				// Not a number at all, such as "1." or "1e": a syntax
+				// error, which stops the decoding (see stopsDecoding),
+				// as in encoding/json.
+				return 0, r, err
 			}
 			return 0, r, unmarshalTypeError(v, t)
 		}
 	}
 
 	return value, b[count:], nil
+}
+
+// overflowError returns the error for the integer at the start of b, which
+// doesn't fit a t, with the input after it, so that the decoding can go
+// on (see stopsDecoding); or a syntax error in the number.
+func overflowError(b []byte, t reflect.Type) ([]byte, error) {
+	v, r, err := parseNumber(b)
+	if err != nil {
+		return r, err
+	}
+	return r, unmarshalOverflow(v, t)
 }
 
 // parseUint is like parseInt but for unsigned integers, and depth too.
@@ -161,11 +179,13 @@ func parseUint(b []byte, t reflect.Type, depth int) (uint64, []byte, error) {
 		x := uint64(d - '0')
 
 		if value > lim {
-			return 0, b, unmarshalOverflow(b, t)
+			r, err := overflowError(b, t)
+			return 0, r, err
 		}
 
 		if value *= 10; value > (maxVal - x) {
-			return 0, b, unmarshalOverflow(b, t)
+			r, err := overflowError(b, t)
+			return 0, r, err
 		}
 
 		value += x
@@ -177,7 +197,10 @@ func parseUint(b []byte, t reflect.Type, depth int) (uint64, []byte, error) {
 		case '.', 'e', 'E': // was this actually a float?
 			v, r, err := parseNumber(b)
 			if err != nil {
-				v, r = b[:count+1], b[count+1:]
+				// Not a number at all, such as "1." or "1e": a syntax
+				// error, which stops the decoding (see stopsDecoding),
+				// as in encoding/json.
+				return 0, r, err
 			}
 			return 0, r, unmarshalTypeError(v, t)
 		}
