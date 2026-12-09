@@ -260,24 +260,11 @@ func marshalPooled(x interface{}, indentr *Indenter) ([]byte, error) {
 
 // Unmarshal is documented at https://golang.org/pkg/encoding/json/#Unmarshal
 func Unmarshal(b []byte, x interface{}) error {
-	r, err := Parse(b, x, 0)
-	if err == nil && len(r) == 0 {
-		return nil
-	}
-	// As in encoding/json (Go 1.27), a target that isn't a non-nil pointer
-	// is reported before the input's syntax. An *InvalidUnmarshalError for
-	// a valid target came from decoding, such as from an UnmarshalJSON
-	// method, and a syntax error goes first, as for any other error.
-	if _, ok := err.(*InvalidUnmarshalError); ok && !validTarget(x) { //nolint:errorlint // only Parse's own, never wrapped, matters
-		return err
-	}
-	// encoding/json checks the input as a whole before decoding it, so a
-	// syntax error anywhere in it, input after the value included, or a
-	// value nested too deeply, is reported over an error from decoding,
-	// with its message and offset (#116). The input is scanned again
-	// only here, when there's an error or input after the value.
-	if serr := unmarshalSyntaxError(b); serr != nil {
-		return serr
+	r, err := parseChecked(b, x, 0, true)
+	if err == nil && len(r) != 0 {
+		// Input after the value, which the check of the whole input
+		// reports, as encoding/json does.
+		return unmarshalSyntaxError(b)
 	}
 	return err
 }
@@ -291,25 +278,39 @@ func validTarget(x interface{}) bool {
 // Parse behaves like Unmarshal but the caller can pass a set of flags to
 // configure the parsing behavior.
 func Parse(b []byte, x interface{}, flags ParseFlags) ([]byte, error) {
+	return parseChecked(b, x, flags, false)
+}
+
+// parseChecked is Parse, and Unmarshal but for input after the value. When
+// decoding fails, it checks the input as encoding/json does before decoding
+// it: all of it if whole is set, as for Unmarshal, and otherwise the value
+// only, as for Parse, which leaves what follows as the rest. The input is
+// scanned only then, once.
+func parseChecked(b []byte, x interface{}, flags ParseFlags, whole bool) ([]byte, error) {
 	r, err := parse(b, x, flags&^decodeInternalFlags)
 	if err == nil {
 		return r, nil
 	}
-	// As in encoding/json, which checks the input before decoding it, a
-	// value nested too deeply is reported before an error from decoding,
-	// even one that stopped the decoding before it got that deep. A syntax
-	// error earlier in the input, which the check finds first, and a target
-	// that isn't a non-nil pointer, which is checked before the input, are
-	// reported instead.
+	// As in encoding/json (Go 1.27), a target that isn't a non-nil pointer
+	// is reported before the input's syntax. An *InvalidUnmarshalError for
+	// a valid target came from decoding, such as from an UnmarshalJSON
+	// method, and a syntax error goes first, as for any other error.
 	if _, invalid := err.(*InvalidUnmarshalError); invalid && !validTarget(x) { //nolint:errorlint // only Parse's own, never wrapped, matters
 		return r, err
 	}
-	// A syntax error in the value, which the check finds first, and a
-	// value nested too deeply, are reported with encoding/json's message
-	// and offset (#116). A decoding method's own *SyntaxError is in a
-	// *methodError, and stands, as any other error does if the value is
-	// valid.
-	if serr := valueSyntaxError(b, 0); serr != nil {
+	// A syntax error, which the check finds first, and a value nested too
+	// deeply, are reported over an error from decoding, with
+	// encoding/json's message and offset (#116): for Unmarshal anywhere in
+	// the input, input after the value included. A decoding method's own
+	// *SyntaxError is in a *methodError, and stands, as any other error
+	// does if the input is valid.
+	var serr error
+	if whole {
+		serr = unmarshalSyntaxError(b)
+	} else {
+		serr = valueSyntaxError(b, 0)
+	}
+	if serr != nil {
 		return r, serr
 	}
 	if e, ok := err.(*stopError); ok { //nolint:errorlint // internal type, never wrapped
@@ -317,6 +318,13 @@ func Parse(b []byte, x interface{}, flags ParseFlags) ([]byte, error) {
 	}
 	err = finishTypeErrorPath(err, reflect.TypeOf(x), b, 0)
 	if e, ok := err.(*methodError); ok { //nolint:errorlint // internal type, never wrapped
+		if e.atEnd {
+			// io.EOF from a method: encoding/json gives the end of the
+			// input as the offset, which only here is known (see methodErr).
+			if se, ok := e.err.(*SyntaxError); ok { //nolint:errorlint // jsoncolor's own, never wrapped
+				se.Offset = int64(len(b))
+			}
+		}
 		err = e.err
 	}
 	return r, depthSyntaxError(b, 0, err)
@@ -452,7 +460,11 @@ func (dec *Decoder) readValue() (v []byte, err error) {
 				// encoding/json.
 				base := dec.valueEnd + dec.dropped + int64(n)
 				if !isDecodeDepthError(err) {
-					// With encoding/json's message and offset (#116).
+					// With encoding/json's message and offset (#116), from
+					// the input read so far: a character or an escape that
+					// the end of a read cuts short is named as far as it
+					// goes, as encoding/json does at the ends of its own
+					// buffer, without waiting for more input (#114).
 					if serr := valueSyntaxError(rest, base); serr != nil {
 						return v, serr
 					}

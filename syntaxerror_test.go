@@ -1,6 +1,8 @@
 package jsoncolor_test
 
 import (
+	"io"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -44,4 +46,63 @@ func TestParse_SyntaxError(t *testing.T) {
 	r, err := jsoncolor.Parse([]byte(`1 x`), &v, 0)
 	require.NoError(t, err)
 	require.Equal(t, "x", string(r))
+}
+
+// TestParse_LeadingZero checks that a number with a leading zero, decoded
+// into an integer, is the 0, as for any other type, and what follows it the
+// caller's: Parse returns it as the rest, and Unmarshal reports it as input
+// after the value, with encoding/json's message.
+func TestParse_LeadingZero(t *testing.T) {
+	for _, in := range []string{"00", "01", "-01"} {
+		var i int
+		r, err := jsoncolor.Parse([]byte(in), &i, 0)
+		require.NoError(t, err, in)
+		require.Equal(t, in[len(in)-1:], string(r), in)
+		require.Zero(t, i)
+
+		var u uint
+		r, err = jsoncolor.Parse([]byte(in), &u, 0)
+		if in[0] != '-' {
+			require.NoError(t, err, in)
+			require.Equal(t, in[len(in)-1:], string(r), in)
+		}
+
+		err = jsoncolor.Unmarshal([]byte(in), &i)
+		require.EqualError(t, err, "invalid character '"+in[len(in)-1:]+"' after top-level value", in)
+	}
+	var a []int
+	err := jsoncolor.Unmarshal([]byte(`[01]`), &a)
+	require.EqualError(t, err, "invalid character '1' after array element")
+}
+
+// eofMethod's UnmarshalJSON returns io.EOF.
+type eofMethod struct{}
+
+func (*eofMethod) UnmarshalJSON([]byte) error { return io.EOF }
+
+// TestUnmarshal_MethodEOFOffset checks that the *SyntaxError for io.EOF from
+// a decoding method has the end of the input as its Offset, as in
+// encoding/json: of the whole input for Unmarshal, and of the value for a
+// Decoder.
+func TestUnmarshal_MethodEOFOffset(t *testing.T) {
+	var se *jsoncolor.SyntaxError
+	for _, in := range []string{` 1  `, `{"B":1,"E":[1,2,3]}`} {
+		err := jsoncolor.Unmarshal([]byte(in), new(struct {
+			B int
+			E eofMethod
+		}))
+		if in[1] == '1' {
+			err = jsoncolor.Unmarshal([]byte(in), new(eofMethod))
+		}
+		require.ErrorAs(t, err, &se, in)
+		require.Equal(t, "unexpected end of JSON input", se.Error())
+		require.Equal(t, int64(len(in)), se.Offset, in)
+	}
+
+	dec := jsoncolor.NewDecoder(strings.NewReader(`7 123 8`))
+	var e eofMethod
+	require.ErrorAs(t, dec.Decode(&e), &se)
+	require.Equal(t, int64(1), se.Offset)
+	require.ErrorAs(t, dec.Decode(&e), &se)
+	require.Equal(t, int64(3), se.Offset)
 }
