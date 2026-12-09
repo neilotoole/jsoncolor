@@ -56,6 +56,9 @@ func FuzzUnmarshalJSON(f *testing.F) {
 }
 
 func FuzzDecoderToken(f *testing.F) {
+	// jsoncolor: Decoder has no Token method yet, so this would pass
+	// without testing anything. Remove the skip with #135.
+	f.Skip("jsoncolor: Decoder has no Token method (#135)")
 	f.Add([]byte(`{
 "object": {
 	"slice": [

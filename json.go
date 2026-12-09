@@ -505,8 +505,6 @@ func (dec *Decoder) readValue() (v []byte, err error) {
 			if err != nil {
 				err = nil
 			}
-		} else if errors.Is(err, io.ErrUnexpectedEOF) {
-			err = io.EOF
 		}
 		dec.remain = dec.buffer
 		dec.err = err

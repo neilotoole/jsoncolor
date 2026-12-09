@@ -1,7 +1,9 @@
 package jsoncolor_test
 
 import (
+	stdjson "encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"math/rand/v2"
 	"runtime"
@@ -483,4 +485,55 @@ func mustParseFloat(s string) float64 {
 		panic(err)
 	}
 	return f
+}
+
+// readerSteps returns each of data with its error in turn, then io.EOF.
+type readerSteps struct {
+	data []string
+	errs []error
+}
+
+func (r *readerSteps) Read(p []byte) (int, error) {
+	if len(r.data) == 0 {
+		return 0, io.EOF
+	}
+	n := copy(p, r.data[0])
+	err := r.errs[0]
+	r.data, r.errs = r.data[1:], r.errs[1:]
+	return n, err
+}
+
+// TestDecoder_ReaderUnexpectedEOF checks that io.ErrUnexpectedEOF from the
+// reader, as it is or wrapped, is returned as it is, as encoding/json
+// returns it. jsoncolor turned it into io.EOF, which a decode loop takes
+// for the end of a stream that ended cleanly.
+func TestDecoder_ReaderUnexpectedEOF(t *testing.T) {
+	wrapped := fmt.Errorf("wrap: %w", io.ErrUnexpectedEOF)
+	for _, tt := range []struct {
+		name string
+		data []string
+		errs []error
+		want error
+	}{
+		{"after-value", []string{`{"a":1}`, ``}, []error{nil, io.ErrUnexpectedEOF}, io.ErrUnexpectedEOF},
+		{"wrapped", []string{`{"a":1}`, ``}, []error{nil, wrapped}, wrapped},
+		{"empty", []string{``}, []error{io.ErrUnexpectedEOF}, io.ErrUnexpectedEOF},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dec := jsoncolor.NewDecoder(&readerSteps{data: tt.data, errs: tt.errs})
+			var v any
+			if len(tt.data) > 1 {
+				require.NoError(t, dec.Decode(&v))
+			}
+			err := dec.Decode(&v)
+			require.Same(t, tt.want, err)
+
+			// As encoding/json does.
+			std := stdjson.NewDecoder(&readerSteps{data: tt.data, errs: tt.errs})
+			if len(tt.data) > 1 {
+				require.NoError(t, std.Decode(&v))
+			}
+			require.Same(t, tt.want, std.Decode(&v))
+		})
+	}
 }

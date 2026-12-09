@@ -4,10 +4,12 @@
 
 //go:build goexperiment.jsonv2
 
-// This file adapts v2_decode_test.go, Go 1.27's encoding/json decode tests
-// for its json/v2 backend, to jsoncolor: it gives the names that file uses
-// from package json, and from Go's internal jsontest package, jsoncolor's
-// meanings. CaseName, Name and CasePos are copied from jsontest.
+// This file adapts the v2_*_test.go files, Go 1.27's encoding/json tests
+// for its json/v2 backend, to jsoncolor: it gives the names they use from
+// package json, and from Go's internal jsontest package, jsoncolor's
+// meanings. CaseName, Name and CasePos are copied from jsontest. The files
+// in package json_test (the examples and v2_diff_test.go) import this
+// package in place of encoding/json.
 
 package json
 
@@ -94,8 +96,8 @@ func (pos CasePos) String() string {
 
 // Decoder is jsoncolor's Decoder, with the Token and More methods it
 // doesn't have yet (#135), which fail, so that the tests that use them
-// build. knownDiffs lists those tests. FuzzDecoderToken, which stops at
-// Token's first error, passes without testing anything until #135 is done.
+// build. knownDiffs lists those tests. FuzzDecoderToken, which only calls
+// Token, is skipped until #135 is done.
 type Decoder struct{ *jsoncolor.Decoder }
 
 // NewDecoder returns a Decoder that reads from r.

@@ -267,13 +267,11 @@ func constructCodec(t reflect.Type, seen structTypeCache, canAddr bool) (c codec
 	return c
 }
 
-// constructIntKeyEncodeFunc returns the encoder of a map key of integer
-// kind t without text methods: its decimal form, quoted, colored as a key.
-// constructFloatEncodeFunc returns encode, the encoder of a float of type
-// t, other than float64, which encodes it as a float64, so that the
-// *UnsupportedValueError it returns for NaN or an infinity holds the
-// value as a float64. The value is given its own type t there, as
-// encoding/json gives it.
+// constructFloatEncodeFunc returns the encoder of a float of type t, other
+// than float64, given encode, its encoder. encode reads the value as a
+// float64, and so its *UnsupportedValueError for NaN or an infinity holds a
+// float64; the encoder returned sets it to the value in its own type, as
+// encoding/json does.
 func constructFloatEncodeFunc(t reflect.Type, encode encodeFunc) encodeFunc {
 	return func(e encoder, b []byte, p unsafe.Pointer) ([]byte, error) {
 		b, err := encode(e, b, p)
@@ -284,6 +282,8 @@ func constructFloatEncodeFunc(t reflect.Type, encode encodeFunc) encodeFunc {
 	}
 }
 
+// constructIntKeyEncodeFunc returns the encoder of a map key of integer
+// kind t without text methods: its decimal form, quoted, colored as a key.
 func constructIntKeyEncodeFunc(t reflect.Type, seen structTypeCache) encodeFunc {
 	return constructStringEncodeFunc(constructCodec(t, seen, false).encode, keyColor, false)
 }
@@ -565,16 +565,17 @@ type mapKeyEncoding struct {
 
 // mayBeUnequal reports whether a value of type t may not be equal to
 // itself: whether it is, holds or may hold a float or a complex number,
-// any of which may be NaN.
+// any of which may be NaN. Go's == ignores blank struct fields, and an
+// array of length zero has no elements to compare.
 func mayBeUnequal(t reflect.Type) bool {
 	switch t.Kind() { //nolint:exhaustive // the other kinds are equal to themselves
 	case reflect.Float32, reflect.Float64, reflect.Complex64, reflect.Complex128, reflect.Interface:
 		return true
 	case reflect.Array:
-		return mayBeUnequal(t.Elem())
+		return t.Len() != 0 && mayBeUnequal(t.Elem())
 	case reflect.Struct:
 		for i := range t.NumField() {
-			if mayBeUnequal(t.Field(i).Type) {
+			if f := t.Field(i); f.Name != "_" && mayBeUnequal(f.Type) {
 				return true
 			}
 		}
