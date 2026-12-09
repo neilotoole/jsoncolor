@@ -668,28 +668,53 @@ func (e encoder) encodeSlice(b []byte, p unsafe.Pointer, size uintptr, t reflect
 // keys are written by name (kenc.name), each key's name. Names are computed
 // once per key, for sorting and for writing, so a failing method is reported
 // before anything is written.
-func (e encoder) mapKeys(m reflect.Value, kenc mapKeyEncoding) ([]reflect.Value, []string, error) {
-	keys := m.MapKeys()
+func (e encoder) mapKeys(m reflect.Value, kenc mapKeyEncoding) (keys []reflect.Value, names []string, vals []reflect.Value, err error) {
 	sorted := (e.flags & SortMapKeys) != 0
 
+	if kenc.unequal {
+		// A key that may not be equal to itself, such as a NaN float, or
+		// an interface or a type with MarshalText holding one, can't be
+		// used to look its value up, which is read with it instead. Only
+		// such key types pay for that.
+		n := m.Len()
+		keys = make([]reflect.Value, 0, n)
+		vals = make([]reflect.Value, 0, n)
+		for it := m.MapRange(); it.Next(); {
+			keys = append(keys, it.Key())
+			vals = append(vals, it.Value())
+		}
+	} else {
+		keys = m.MapKeys()
+	}
+
 	if kenc.name == nil {
+		// Only strings and integers, which are equal to themselves, are
+		// sorted by kenc.sort, so vals is nil here.
 		if sorted && kenc.sort != nil {
 			kenc.sort(keys)
 		}
-		return keys, nil, nil
+		return keys, nil, vals, nil
 	}
 
-	names := make([]string, len(keys))
+	names = make([]string, len(keys))
 	for i, k := range keys {
-		var err error
 		if names[i], err = kenc.name(k); err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 	}
 	if sorted {
-		sortKeysAndNames(keys, names)
+		sortKeysAndNames(keys, names, vals)
 	}
-	return keys, names, nil
+	return keys, names, vals, nil
+}
+
+// mapValue returns the value of the i-th of keys, from vals, which
+// mapKeys returns with them, or else from m, by the key.
+func mapValue(m reflect.Value, keys, vals []reflect.Value, i int) reflect.Value {
+	if vals != nil {
+		return vals[i]
+	}
+	return m.MapIndex(keys[i])
 }
 
 // encodeMapKey writes the i-th key: by name when the keys have names, else
@@ -714,13 +739,14 @@ func (e encoder) encodeMap(b []byte, p unsafe.Pointer, t reflect.Type, kenc mapK
 	if derr := e.enterMaybeEmpty(b, m.Len()); derr != nil {
 		return b, derr
 	}
-	keys, names, err := e.mapKeys(m, kenc)
+	keys, names, vals, err := e.mapKeys(m, kenc)
 	if err != nil {
 		return b, keyNameErrorAt(err, b)
 	}
 
-	// Each value is read through reflect's MapIndex, which copies it out
-	// of the map into fresh heap memory: writable, so no struct in it needs
+	// Each value is read through reflect's MapIndex or a MapIter (see
+	// mapValue), which copies it out of the map into fresh heap memory:
+	// writable, so no struct in it needs
 	// to copy itself again. A pointer-shaped value is the exception: it is
 	// passed as itself, and its encoder (constructInlineValueEncodeFunc)
 	// clears the flag.
@@ -735,8 +761,7 @@ func (e encoder) encodeMap(b []byte, p unsafe.Pointer, t reflect.Type, kenc mapK
 
 		e.indentr.push()
 		for i := range keys {
-			k := keys[i]
-			v := m.MapIndex(k)
+			v := mapValue(m, keys, vals, i)
 
 			if i != 0 {
 				b = e.clrs.appendPunc(b, ',')
@@ -775,13 +800,14 @@ func (e encoder) encodeMapFast(b []byte, p unsafe.Pointer, t reflect.Type, kenc 
 	if derr := e.enterMaybeEmpty(b, m.Len()); derr != nil {
 		return b, derr
 	}
-	keys, names, err := e.mapKeys(m, kenc)
+	keys, names, vals, err := e.mapKeys(m, kenc)
 	if err != nil {
 		return b, keyNameErrorAt(err, b)
 	}
 
-	// Each value is read through reflect's MapIndex, which copies it out
-	// of the map into fresh heap memory: writable, so no struct in it needs
+	// Each value is read through reflect's MapIndex or a MapIter (see
+	// mapValue), which copies it out of the map into fresh heap memory:
+	// writable, so no struct in it needs
 	// to copy itself again. A pointer-shaped value is the exception: it is
 	// passed as itself, and its encoder (constructInlineValueEncodeFunc)
 	// clears the flag.
@@ -797,8 +823,7 @@ func (e encoder) encodeMapFast(b []byte, p unsafe.Pointer, t reflect.Type, kenc 
 	}
 
 	for i := range keys {
-		k := keys[i]
-		v := m.MapIndex(k)
+		v := mapValue(m, keys, vals, i)
 
 		if i != 0 {
 			b = append(b, ',')

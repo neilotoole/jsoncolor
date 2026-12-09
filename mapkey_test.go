@@ -1,7 +1,11 @@
 package jsoncolor_test
 
 import (
+	"bytes"
+	"fmt"
+	"math"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -62,4 +66,40 @@ func TestUnmarshal_MapKey(t *testing.T) {
 			require.Equal(t, tc.want, got)
 		})
 	}
+}
+
+// nanKey is a float map key with MarshalText, as in Go's
+// TestMarshalTextFloatMap: NaN keys aren't equal to themselves.
+type nanKey float64
+
+func (k nanKey) MarshalText() ([]byte, error) {
+	return fmt.Appendf(nil, "K:%v", float64(k)), nil
+}
+
+// TestMarshal_MapNaNKey checks that a map whose keys aren't equal to
+// themselves, such as NaN floats, is encoded with each key's value. They
+// were looked up by key, which finds nothing for a NaN, and the encoder
+// read a nil pointer.
+func TestMarshal_MapNaNKey(t *testing.T) {
+	m := map[nanKey]string{nanKey(math.NaN()): "a", nanKey(math.NaN()): "a", 1: "b"}
+	for _, sorted := range []bool{true, false} {
+		for _, colors := range []bool{false, true} {
+			var buf bytes.Buffer
+			enc := jsoncolor.NewEncoder(&buf)
+			enc.SetSortMapKeys(sorted)
+			if colors {
+				enc.SetColors(jsoncolor.DefaultColors())
+			}
+			require.NoError(t, enc.Encode(m))
+			got := buf.String()
+			require.Equal(t, 2, strings.Count(got, `"K:NaN"`), got)
+			require.Contains(t, got, `"b"`, got)
+		}
+	}
+
+	// A NaN float key itself can't be written, as in encoding/json.
+	_, err := jsoncolor.Marshal(map[any]int{math.NaN(): 1, math.NaN(): 2})
+	var uve *jsoncolor.UnsupportedValueError
+	require.ErrorAs(t, err, &uve)
+	require.EqualError(t, err, "json: unsupported value: NaN")
 }
