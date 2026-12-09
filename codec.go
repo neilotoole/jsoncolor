@@ -1155,8 +1155,15 @@ func constructUnsupportedTypeEncodeFunc(t reflect.Type) encodeFunc {
 	}
 }
 
+// constructUnsupportedTypeDecodeFunc returns the decoder of a type that
+// can't be decoded into, such as a channel, a function or a complex
+// number: null leaves the value as it is, as in encoding/json, and any
+// other value is an *UnmarshalTypeError.
 func constructUnsupportedTypeDecodeFunc(t reflect.Type) decodeFunc {
 	return func(d decoder, b []byte, p unsafe.Pointer) ([]byte, error) {
+		if hasNullPrefix(b) {
+			return b[4:], nil
+		}
 		return d.decodeUnmarshalTypeError(b, p, t)
 	}
 }

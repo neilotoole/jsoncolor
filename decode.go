@@ -978,10 +978,9 @@ func (d decoder) decodeEmbeddedStructPointer(b []byte, p unsafe.Pointer, t refle
 
 func (d decoder) decodePointer(b []byte, p unsafe.Pointer, t reflect.Type, decode decodeFunc) ([]byte, error) {
 	if hasNullPrefix(b) {
-		pp := *(*unsafe.Pointer)(p)
-		if pp != nil && t.Kind() == reflect.Pointer {
-			return decode(d, b, pp)
-		}
+		// null sets the pointer to nil, as in encoding/json, even one to a
+		// non-nil pointer, which jsoncolor once followed to set the
+		// innermost pointer to nil instead.
 		*(*unsafe.Pointer)(p) = nil
 		return b[4:], nil
 	}
