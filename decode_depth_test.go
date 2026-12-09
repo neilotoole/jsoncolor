@@ -212,28 +212,34 @@ func TestMarshal_RawMessageMaxDepth(t *testing.T) {
 }
 
 // TestUnmarshal_DeepTypeErrorPath checks the path in an
-// *UnmarshalTypeError from deep in nested input. The decoders of the
-// objects and arrays around the value each add their part to it, which
-// once took time quadratic in the depth; so did finding the input after
-// each of them, and decoding into an interface{} the values nested in one.
+// *UnmarshalTypeError from deep in nested input, as encoding/json (Go
+// 1.27) gives it: the root type's name, and the path to the value. The
+// decoders of the objects and arrays around the value each add their part
+// to it, which once took time quadratic in the depth; so did finding the
+// input after each of them, and decoding into an interface{} the values
+// nested in one.
 func TestUnmarshal_DeepTypeErrorPath(t *testing.T) {
 	const n = maxDecodeDepth - 1
+	path := func(token string) string { return strings.TrimSuffix(strings.Repeat(token+".", n), ".") }
 
 	in := strings.Repeat(`{"A":`, n) + "1" + strings.Repeat("}", n)
 	var ute *jsoncolor.UnmarshalTypeError
 	require.ErrorAs(t, jsoncolor.Unmarshal([]byte(in), new(depthPtr)), &ute)
-	require.Equal(t, strings.Repeat("A.", n), ute.Field)
-	require.Equal(t, strings.Repeat("jsoncolor_test.depthPtr", n), ute.Struct)
+	require.Equal(t, path("A"), ute.Field)
+	require.Equal(t, "depthPtr", ute.Struct)
+	require.Equal(t, int64(len(in)-n), ute.Offset)
 
 	in = strings.Repeat("[", n) + "1e1000" + strings.Repeat("]", n)
 	require.ErrorAs(t, jsoncolor.Unmarshal([]byte(in), new(any)), &ute)
-	require.Equal(t, strings.Repeat("0.", n), ute.Field)
-	require.Equal(t, strings.Repeat("[]interface {}", n), ute.Struct)
+	require.Equal(t, path("0"), ute.Field)
+	require.Empty(t, ute.Struct)
+	require.Equal(t, int64(len(in)-n), ute.Offset)
 
 	in = strings.Repeat("[", n) + `"x"` + strings.Repeat("]", n)
 	require.ErrorAs(t, jsoncolor.Unmarshal([]byte(in), new(depthSlice)), &ute)
-	require.Equal(t, strings.Repeat("0.", n), ute.Field)
-	require.Equal(t, strings.Repeat("jsoncolor_test.depthSlice", n), ute.Struct)
+	require.Equal(t, path("0"), ute.Field)
+	require.Equal(t, "depthSlice", ute.Struct)
+	require.Equal(t, int64(len(in)-n), ute.Offset)
 }
 
 // stopReader delivers data in pieces of n bytes, and records a read after
@@ -287,13 +293,13 @@ func TestUnmarshal_ArrayExtraElements(t *testing.T) {
 
 // TestUnmarshal_InterfaceNumberError checks that a number that doesn't fit
 // a float64, nested in an interface{}, is reported alone, not with the
-// rest of the array it's in.
+// rest of the array it's in, and at its offset in the input.
 func TestUnmarshal_InterfaceNumberError(t *testing.T) {
 	var ute *jsoncolor.UnmarshalTypeError
 	require.ErrorAs(t, jsoncolor.Unmarshal([]byte(`[1e1000,2]`), new(any)), &ute)
-	require.Contains(t, ute.Value, "1e1000")
-	require.NotContains(t, ute.Value, "2]")
-	require.Equal(t, "0.", ute.Field)
+	require.Equal(t, "number 1e1000", ute.Value)
+	require.Equal(t, "0", ute.Field)
+	require.Equal(t, int64(len(`[1e1000`)), ute.Offset)
 }
 
 // keyCalls counts the calls of mapKey's String method.
@@ -309,9 +315,10 @@ var errMapValue = errors.New("value refused")
 func (k mapKey) String() string                  { keyCalls++; return string(k) }
 func (*mapSentErr) UnmarshalJSON(b []byte) error { return errMapValue }
 
-// TestUnmarshal_MapKeyNotFormatted checks that a map key is formatted,
-// which may call its String method, only to add it to the path of an
-// *UnmarshalTypeError: not for an error without one, as before.
+// TestUnmarshal_MapKeyNotFormatted checks that a map key is never
+// formatted, which may call its String method, for an error: the path of
+// an *UnmarshalTypeError holds the key as it is in the input, as in
+// encoding/json (Go 1.27).
 func TestUnmarshal_MapKeyNotFormatted(t *testing.T) {
 	keyCalls = 0
 	err := jsoncolor.Unmarshal([]byte(`{"k":1}`), new(map[mapKey]mapSentErr))
@@ -332,7 +339,8 @@ func TestUnmarshal_MapKeyNotFormatted(t *testing.T) {
 
 	var ute *jsoncolor.UnmarshalTypeError
 	require.ErrorAs(t, jsoncolor.Unmarshal([]byte(`{"k":"x"}`), new(map[mapKey]int)), &ute)
-	require.Equal(t, "k.", ute.Field)
+	require.Equal(t, "k", ute.Field)
+	require.Zero(t, keyCalls)
 }
 
 type depthBytes struct {
@@ -350,7 +358,8 @@ func TestUnmarshal_WrappedTypeErrorPath(t *testing.T) {
 	err := jsoncolor.Unmarshal([]byte(in), new(depthBytes))
 	var ute *jsoncolor.UnmarshalTypeError
 	require.ErrorAs(t, err, &ute)
-	require.Equal(t, strings.Repeat("A.", n)+"B.", ute.Field)
-	require.Equal(t, strings.Repeat("jsoncolor_test.depthBytes", n+1), ute.Struct)
+	require.Equal(t, strings.Repeat("A.", n)+"B", ute.Field)
+	require.Equal(t, "depthBytes", ute.Struct)
+	require.Equal(t, int64(len(in)-n-1), ute.Offset)
 	require.Contains(t, err.Error(), "illegal base64 data")
 }

@@ -381,7 +381,7 @@ func (d decoder) decodeBytesOf(b []byte, p unsafe.Pointer, t reflect.Type) ([]by
 	if b[0] != '"' {
 		// Go 1.7- behavior: bytes slices may be decoded from array of integers.
 		if len(b) > 0 && b[0] == '[' {
-			return d.decodeSlice(b, p, 1, bytesType, decoder.decodeUint8)
+			return d.decodeSlice(b, p, 1, t, decoder.decodeUint8)
 		}
 		return d.inputError(b, t)
 	}
@@ -421,7 +421,7 @@ func (d decoder) decodeDuration(b []byte, p unsafe.Pointer) ([]byte, error) {
 		if perr != nil {
 			return rest, perr
 		}
-		return skipSpaces(rest), err
+		return rest, err
 	}
 
 	*(*time.Duration)(p) = time.Duration(v)
@@ -495,18 +495,21 @@ func (d decoder) decodeArray(b []byte, p unsafe.Pointer, n int, size uintptr, t 
 			return b[1:], first
 		}
 
+		value := b
 		b, err = decode(inner, b, unsafe.Pointer(uintptr(p)+(uintptr(i)*size)))
 		if err != nil {
+			err = typedError(err, t.Elem())
+			at := errorAt(value, b)
 			if stopsDecoding(err) {
 				// As for a slice, the rest is after the array.
 				var serr error
 				if b, serr = d.afterError(input, b, err); serr != nil {
 					return b, serr
 				}
-				return b, giveWay(withTypeErrorPath(err, t.String(), "", strconv.Itoa(i)), first)
+				return b, giveWay(withTypeErrorPath(err, strconv.Itoa(i), at), first)
 			}
 			if first == nil {
-				first = withTypeErrorPath(err, t.String(), "", strconv.Itoa(i))
+				first = withTypeErrorPath(err, strconv.Itoa(i), at)
 			}
 		}
 	}
@@ -618,8 +621,11 @@ func (d decoder) decodeSlice(b []byte, p unsafe.Pointer, size uintptr, t reflect
 			*s = extendSlice(t, s, c)
 		}
 
+		value := b
 		b, err = decode(inner, b, unsafe.Pointer(uintptr(s.data)+(uintptr(s.len)*size)))
 		if err != nil {
+			err = typedError(err, t.Elem())
+			at := errorAt(value, b)
 			if stopsDecoding(err) {
 				// The element is kept, as far as its decoding got, as in
 				// encoding/json.
@@ -629,11 +635,11 @@ func (d decoder) decodeSlice(b []byte, p unsafe.Pointer, size uintptr, t reflect
 				if b, serr = d.afterError(input, b, err); serr != nil {
 					return b, serr
 				}
-				return b, giveWay(withTypeErrorPath(err, t.String(), "", strconv.Itoa(i)), first)
+				return b, giveWay(withTypeErrorPath(err, strconv.Itoa(i), at), first)
 			}
 			// The element is kept, as far as its decoding got.
 			if first == nil {
-				first = withTypeErrorPath(err, t.String(), "", strconv.Itoa(s.len))
+				first = withTypeErrorPath(err, strconv.Itoa(s.len), at)
 			}
 		}
 
@@ -700,6 +706,7 @@ func (d decoder) decodeMap(b []byte, p unsafe.Pointer, t, kt, vt reflect.Type, d
 		if err = mapKeyStart(b); err != nil {
 			return b, err
 		}
+		key := b
 		b, err = decodeKey(inner, b, kptr)
 		if err != nil && stopsDecoding(err) {
 			// As for a value, below: the rest of the object is skipped, or
@@ -711,6 +718,7 @@ func (d decoder) decodeMap(b []byte, p unsafe.Pointer, t, kt, vt reflect.Type, d
 			return b, giveWay(err, first)
 		}
 		keyErr := err
+		keyAt := b
 		if b, err = mapKeyEnd(b); err != nil {
 			return b, err
 		}
@@ -718,9 +726,10 @@ func (d decoder) decodeMap(b []byte, p unsafe.Pointer, t, kt, vt reflect.Type, d
 
 		if keyErr != nil {
 			// As in encoding/json, a key that fails is skipped, and its
-			// value with it.
+			// value with it. Its error's path ends at the key, and its
+			// offset is past it.
 			if first == nil {
-				first = keyErr
+				first = mapMemberError(keyErr, key, keyAt)
 			}
 			if _, b, err = inner.parseValue(b); err != nil {
 				return b, err
@@ -728,16 +737,18 @@ func (d decoder) decodeMap(b []byte, p unsafe.Pointer, t, kt, vt reflect.Type, d
 			continue
 		}
 
+		value := b
 		if b, err = decodeValue(inner, b, vptr); err != nil {
+			err = typedError(err, vt)
 			if stopsDecoding(err) {
 				// The value is set, as far as its decoding got, as in
 				// encoding/json.
 				m.SetMapIndex(k, v)
-				return d.mapValueStop(input, b, err, first, kt, vt, k)
+				return d.mapValueStop(input, b, err, first, key, errorAt(value, b))
 			}
 			// The value is set, as far as its decoding got.
 			if first == nil {
-				first = d.mapValueError(err, kt, vt, k)
+				first = mapMemberError(err, key, errorAt(value, b))
 			}
 		}
 
@@ -775,30 +786,32 @@ func mapKeyEnd(b []byte) ([]byte, error) {
 }
 
 // mapValueStop returns what decodeMap returns for err, from decoding the
-// value of the key k of the map at the start of input, which stops the
-// decoding, where b is where decoding stopped (see structMemberError).
-// first is the first error from a member before it.
-func (d decoder) mapValueStop(input, b []byte, err, first error, kt, vt reflect.Type, k reflect.Value) ([]byte, error) {
+// value of the member whose key starts key, in the map at the start of
+// input, which stops the decoding, where b is where decoding stopped (see
+// structMemberError). first is the first error from a member before it,
+// and at is as for mapMemberError.
+func (d decoder) mapValueStop(input, b []byte, err, first error, key, at []byte) ([]byte, error) {
 	r, serr := d.afterError(input, b, err)
 	if serr != nil {
 		return r, serr
 	}
 	if !givesWay(err, first) {
-		// Only then: formatting the key may call its String method.
-		err = d.mapValueError(err, kt, vt, k)
+		err = mapMemberError(err, key, at)
 	}
 	return r, giveWay(err, first)
 }
 
-// mapValueError returns err, from decoding the value of the key k of a
-// map whose keys are of type kt and values of type vt, with the key added
-// to the path of an *UnmarshalTypeError (see withTypeErrorPath).
-func (d decoder) mapValueError(err error, kt, vt reflect.Type, k reflect.Value) error {
+// mapMemberError returns err, from decoding the key or the value of the
+// member of a map whose key, a JSON string, starts key, with the key, as
+// in the input, added to the path of an *UnmarshalTypeError (see
+// withTypeErrorPath), and at, the input after the point its Offset gives.
+func mapMemberError(err error, key, at []byte) error {
 	if !hasTypeErrorPath(err) {
-		// Only with one: formatting the key may call its String method.
+		// Only then: the key is unquoted for it.
 		return err
 	}
-	return withTypeErrorPath(err, "map["+kt.String()+"]"+vt.String()+"{", "}", fmt.Sprint(k.Interface()))
+	name, _, _, _ := parseStringUnquote(key, nil)
+	return withTypeErrorPath(err, string(name), at)
 }
 
 func (d decoder) decodeMapStringInterface(b []byte, p unsafe.Pointer) ([]byte, error) {
@@ -844,18 +857,20 @@ func (d decoder) decodeMapStringInterface(b []byte, p unsafe.Pointer) ([]byte, e
 			return b, err
 		}
 
+		value := b
 		b, err = inner.decodeInterface(b, unsafe.Pointer(&val))
 		if err != nil {
+			at := errorAt(value, b)
 			if stopsDecoding(err) {
 				var serr error
 				if b, serr = d.afterError(input, b, err); serr != nil {
 					return b, serr
 				}
-				return b, giveWay(withTypeErrorPath(err, mapStringInterfaceType.String(), "", key), first)
+				return b, giveWay(withTypeErrorPath(err, key, at), first)
 			}
 			// The value is set, as far as its decoding got.
 			if first == nil {
-				first = withTypeErrorPath(err, mapStringInterfaceType.String(), "", key)
+				first = withTypeErrorPath(err, key, at)
 			}
 		}
 
@@ -900,14 +915,16 @@ func (d decoder) decodeMapStringRawMessage(b []byte, p unsafe.Pointer) ([]byte, 
 			return b, err
 		}
 
+		value := b
 		b, err = inner.decodeRawMessage(b, unsafe.Pointer(&val))
 		if err != nil {
+			at := errorAt(value, b)
 			var serr error
 			if b, serr = d.afterError(input, b, err); serr != nil {
 				return b, serr
 			}
 
-			return b, withTypeErrorPath(err, mapStringRawMessageType.String(), "", key)
+			return b, withTypeErrorPath(err, key, at)
 		}
 
 		m[key] = val
@@ -1049,30 +1066,37 @@ func (d decoder) decodeStruct(b []byte, p unsafe.Pointer, st *structType) ([]byt
 		if err == nil {
 			continue
 		}
-		if err == errEmbeddedPointer { //nolint:errorlint // never wrapped
-			err = embeddedPointerError(value, st)
+		at := errorAt(value, b)
+		switch {
+		case err == errEmbeddedPointer: //nolint:errorlint // never wrapped
+			// encoding/json gives the offset of the value, not past it.
+			err, at = embeddedPointerError(value, st), value
+		case f != nil:
+			err = typedError(err, f.typ)
+		case st.fallback != nil && !st.fallback.raw:
+			err = typedError(err, st.fallback.elemType)
 		}
 		if stopsDecoding(err) {
-			return d.structMemberError(input, b, st, k, err, first)
+			return d.structMemberError(input, b, k, at, err, first)
 		}
 		if first == nil {
-			first = withTypeErrorPath(err, st.typ.String(), "", string(k))
+			first = withTypeErrorPath(err, string(k), at)
 		}
 	}
 }
 
 // structMemberError returns err, from decoding the value of the member
-// named k of the struct st, which starts input, and which stops the
-// decoding, with the input to return (see afterError), and with the
-// member's name added to an *UnmarshalTypeError; or first, the first error
-// from a member before it, if err gives way to it (see giveWay). b is
-// where decoding stopped.
-func (d decoder) structMemberError(input, b []byte, st *structType, k []byte, err, first error) ([]byte, error) {
+// named k of the struct that starts input, and which stops the decoding,
+// with the input to return (see afterError), and with the member's name
+// added to the path of an *UnmarshalTypeError, whose offset at gives (see
+// withTypeErrorPath); or first, the first error from a member before it,
+// if err gives way to it (see giveWay). b is where decoding stopped.
+func (d decoder) structMemberError(input, b, k, at []byte, err, first error) ([]byte, error) {
 	r, serr := d.afterError(input, b, err)
 	if serr != nil {
 		return r, serr
 	}
-	return r, giveWay(withTypeErrorPath(err, st.typ.String(), "", string(k)), first)
+	return r, giveWay(withTypeErrorPath(err, string(k), at), first)
 }
 
 // decodeEmbeddedStructPointer decodes b into the field at offset in the
@@ -1139,16 +1163,15 @@ func (d decoder) decodeInterface(b []byte, p unsafe.Pointer) ([]byte, error) {
 
 	// The value is parsed first, which checks it, unless it's an object or
 	// array within one decoded here: parsing each nested value again took
-	// time quadratic in the depth.
-	// Only an object or array is decoded unparsed: a scalar, which nests
-	// nothing, is parsed, so that its decoder gets the value alone.
-	var v []byte
+	// time quadratic in the depth. A scalar, which nests nothing, is
+	// parsed. Either way it's decoded from the input, which runs on past
+	// it to the end, so that the decoders' errors give the input after
+	// the value as the rest of the whole input (see typeErrorAt).
 	var err error
+	v := b
 	checked := d.flags&decodeChecked != 0 && len(b) != 0 && (b[0] == '{' || b[0] == '[')
-	if checked {
-		v = b
-	} else {
-		if v, b, err = d.parseValue(b); err != nil {
+	if !checked {
+		if _, b, err = d.parseValue(b); err != nil {
 			// The interface keeps its value, as in encoding/json and in
 			// json/v2's own Unmarshal, which read the whole value first.
 			*(*interface{})(p) = val
@@ -1197,30 +1220,13 @@ func (d decoder) decodeInterface(b []byte, p unsafe.Pointer) ([]byte, error) {
 		return b, syntaxError(v, "expected token but found '%c'", v[0])
 	}
 
-	if err != nil {
-		if stopsDecoding(err) {
-			return b, err
-		}
-		// As in encoding/json, the value is set as far as its decoding
-		// got: a number that doesn't fit a float64 is 0.
-		*(*interface{})(p) = val
-		if checked {
-			return v, err
-		}
+	if err != nil && stopsDecoding(err) {
 		return b, err
 	}
-	if checked {
-		// v is the input after the value.
-		*(*interface{})(p) = val
-		return v, nil
-	}
-
-	if v = skipSpaces(v); len(v) != 0 {
-		return b, syntaxError(v, "unexpected trailing trailing tokens after json value")
-	}
-
+	// As in encoding/json, the value is set as far as its decoding got: a
+	// number that doesn't fit a float64 is 0. v is the input after it.
 	*(*interface{})(p) = val
-	return b, nil
+	return v, err
 }
 
 func (d decoder) decodeMaybeEmptyInterface(b []byte, p unsafe.Pointer, t reflect.Type) ([]byte, error) {
@@ -1243,7 +1249,10 @@ func (d decoder) decodeMaybeEmptyInterface(b []byte, p unsafe.Pointer, t reflect
 		}
 	}
 
-	return d.decodeUnmarshalTypeError(b, p, t)
+	// As in encoding/json, the error's offset is that of the value, not
+	// past it.
+	r, err := d.decodeUnmarshalTypeError(b, p, t)
+	return r, typeErrorAt(err, b)
 }
 
 func (d decoder) decodeUnmarshalTypeError(b []byte, _ unsafe.Pointer, t reflect.Type) ([]byte, error) {
@@ -1251,10 +1260,7 @@ func (d decoder) decodeUnmarshalTypeError(b []byte, _ unsafe.Pointer, t reflect.
 	if err != nil {
 		return b, err
 	}
-	return b, &UnmarshalTypeError{
-		Value: string(v),
-		Type:  t,
-	}
+	return b, unmarshalTypeError(v, t)
 }
 
 func (d decoder) decodeRawMessage(b []byte, p unsafe.Pointer) ([]byte, error) {
@@ -1330,8 +1336,6 @@ func (d decoder) methodErr(x any, err error) error {
 // method of *T, where T is t and p points to a T. null leaves the T as it
 // is.
 func (d decoder) decodeTextUnmarshaler(b []byte, p unsafe.Pointer, t reflect.Type) ([]byte, error) {
-	var value string
-
 	v, b, err := d.parseValue(b)
 	if err != nil {
 		return b, err
@@ -1352,17 +1356,9 @@ func (d decoder) decodeTextUnmarshaler(b []byte, p unsafe.Pointer, t reflect.Typ
 		x := reflect.NewAt(t, p).Interface()
 		tu, _ := x.(encoding.TextUnmarshaler)
 		return b, d.methodErr(x, tu.UnmarshalText(s))
-	case '{':
-		value = valueObject
-	case '[':
-		value = "array"
-	case 't':
-		value = "true"
-	case 'f':
-		value = "false"
-	case '-', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9':
-		value = "number"
 	}
 
-	return b, &UnmarshalTypeError{Value: value, Type: reflect.PointerTo(t)}
+	// As encoding/json reports it: the type itself, with the reason.
+	return b, unmarshalTypeErrorWithReason(&UnmarshalTypeError{Value: typeErrorValue(v, nil), Type: t},
+		"JSON value must be string type")
 }

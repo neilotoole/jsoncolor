@@ -89,7 +89,7 @@ func TestUnmarshal_MethodErrorMatchesStdlib(t *testing.T) {
 // its InputOffset and StackPointer. The error is the method's, which
 // jsoncolor returns as it is (#125), and so doesn't add the value's path
 // to. Giving the method's decoder the value's position in the document is
-// tracked in #128.
+// tracked in #139.
 func TestUnmarshal_UnmarshalJSONFromErrorPath(t *testing.T) {
 	testCases := []struct {
 		name string

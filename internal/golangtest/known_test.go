@@ -20,9 +20,8 @@ import (
 
 // knownDiffs maps a test, or a case of one, to why jsoncolor fails it: a
 // known difference from Go 1.27's encoding/json, and the issue that tracks
-// it. For #128, the contents of an *UnmarshalTypeError, the reason names
-// the fields that differ. #116 is a *SyntaxError's message and Offset, and
-// #135 the Decoder's missing Token and More methods. skipKnown skips them.
+// it: #116, a *SyntaxError's message and Offset, or #135, the Decoder's
+// missing Token and More methods. skipKnown skips them.
 //
 // A name is a pattern, as for path.Match, so * matches within one level
 // of a test's name. A case's name is its index in its table, which changes
@@ -33,84 +32,23 @@ import (
 // fails for each that passes, so that an entry goes once its difference
 // does.
 var knownDiffs = map[string]string{
-	"TestUnmarshal/#03":                  "#128: Value, Offset",
-	"TestUnmarshal/#14":                  "#128: Value, Offset, Struct, Field",
-	"TestUnmarshal/#15":                  "#128: Value, Offset, Struct, Field",
-	"TestUnmarshal/#20":                  "#128: Value, Offset, Struct, Field",
-	"TestUnmarshal/#37":                  "#116: SyntaxError message and Offset",
-	"TestUnmarshal/#38":                  "#116: SyntaxError message and Offset",
-	"TestUnmarshal/#39":                  "#116: SyntaxError message and Offset",
-	"TestUnmarshal/#40":                  "#116: SyntaxError message and Offset",
-	"TestUnmarshal/#41":                  "#116: SyntaxError message and Offset",
-	"TestUnmarshal/#42":                  "#116: SyntaxError message and Offset",
-	"TestUnmarshal/#43":                  "#116: SyntaxError message and Offset",
-	"TestUnmarshal/#44":                  "#116: SyntaxError message and Offset",
-	"TestUnmarshal/#45":                  "#116: SyntaxError message and Offset",
-	"TestUnmarshal/#46":                  "#116: SyntaxError message and Offset",
-	"TestUnmarshal/#47":                  "#116: SyntaxError message and Offset",
-	"TestUnmarshal/#48":                  "#116: SyntaxError message and Offset",
-	"TestUnmarshal/#49":                  "#116: SyntaxError message and Offset",
-	"TestUnmarshal/#50":                  "#116: SyntaxError message and Offset",
-	"TestUnmarshal/#51":                  "#116: SyntaxError message and Offset",
-	"TestUnmarshal/#85":                  "#128: Offset, Field",
-	"TestUnmarshal/#86":                  "#128: Offset, Field",
-	"TestUnmarshal/#87":                  "#128: Offset, Field",
-	"TestUnmarshal/#88":                  "#128: Offset, Field",
-	"TestUnmarshal/#89":                  "#128: Offset, Struct, Field",
-	"TestUnmarshal/#90":                  "#128: Offset, Struct, Field",
-	"TestUnmarshal/#108":                 "#128: Offset, Field",
-	"TestUnmarshal/#109":                 "#128: Offset, Field",
-	"TestUnmarshal/#133":                 "#128: Value, Offset, Struct, Field",
-	"TestUnmarshal/#134":                 "#128: Value, Offset, Struct, Field",
-	"TestUnmarshal/#135":                 "#128: Value, Offset, Struct, Field",
-	"TestUnmarshal/#138":                 "#128: Offset, Struct, Field",
-	"TestUnmarshal/#139":                 "#128: Offset, Struct, Field",
-	"TestUnmarshal/#140":                 "#128: Offset, Struct, Field",
-	"TestUnmarshal/#142":                 "#128: Offset, Struct, Field",
-	"TestUnmarshal/#143":                 "#128: Offset, Struct, Field",
-	"TestUnmarshal/#146":                 "#128: Value, Offset, Struct, Field",
-	"TestUnmarshal/#147":                 "#128: Value, Offset, Struct, Field",
-	"TestUnmarshal/#148":                 "#128: Type, Offset, Err",
-	"TestUnmarshal/#149":                 "#128: Type, Offset, Err",
-	"TestUnmarshal/#150":                 "#128: Value, Offset, Struct, Field",
-	"TestUnmarshal/#151":                 "#128: Value, Offset, Struct, Field",
-	"TestUnmarshal/#152":                 "#116: SyntaxError message and Offset",
-	"TestUnmarshal/#154":                 "#128: Struct, Field",
-	"TestUnmarshal/#155":                 "#128: Struct, Field",
-	"TestUnmarshal/#156":                 "#128: Struct, Field",
-	"TestUnmarshal/#161":                 "#128: Struct, Field",
-	"TestUnmarshal/#163":                 "#116: SyntaxError message and Offset",
-	"TestUnmarshal/#164":                 "#128: Value, Offset, Struct, Field",
-	"TestUnmarshal/ErrorForNestedUnamed": "#128: Value, Offset, Struct, Field",
-	"TestUnmarshal/ErrorInterface":       "#128: Value",
-	"TestUnmarshal/ErrorChan":            "#128: Value, Offset",
-	"TestUnmarshal/QuotedInt/Invalid":    "#128: Offset, Struct, Field",
-	"TestUnmarshal/QuotedUint/Invalid":   "#128: Offset, Struct, Field",
-	"TestUnmarshal/QuotedFloat/Invalid":  "#128: Offset, Struct, Field",
-	"TestUnmarshal/UnsupportedTypes":     "#128: Value, Offset, Struct, Field",
-
-	"TestErrorMessageFromMisusedString/#00": "#128: Struct, Field",
-	"TestErrorMessageFromMisusedString/#01": "#128: Struct, Field",
-	"TestErrorMessageFromMisusedString/#02": "#128: Struct, Field",
-	"TestErrorMessageFromMisusedString/#03": "#128: Struct, Field",
-	"TestErrorMessageFromMisusedString/#04": "#128: Struct, Field",
-	"TestErrorMessageFromMisusedString/#05": "#128: Struct, Field",
-
-	"TestInterfaceSet/#32": "#128: Value, Offset, Struct, Field",
-	"TestInterfaceSet/#33": "#128: Value, Offset, Struct, Field",
-	"TestInterfaceSet/#35": "#128: Value, Offset, Struct, Field",
-	"TestInterfaceSet/#36": "#128: Value, Offset, Struct, Field",
-	"TestInterfaceSet/#38": "#128: Value, Offset, Struct, Field",
-	"TestInterfaceSet/#39": "#128: Value, Offset, Struct, Field",
-	"TestInterfaceSet/#40": "#128: Value, Offset, Struct, Field",
-
-	"TestPrefilled/#06": "#128: Value, Offset",
-	"TestPrefilled/#07": "#128: Value, Offset",
-
-	"TestInvalidUnmarshal/#06": "#128: Type, Offset, Err",
-
-	"TestUnmarshalEmbeddedUnexported/#00": "#128: Offset, Struct, Field",
-	"TestUnmarshalEmbeddedUnexported/#04": "#128: Offset, Struct, Field",
+	"TestUnmarshal/#37":  "#116: SyntaxError message and Offset",
+	"TestUnmarshal/#38":  "#116: SyntaxError message and Offset",
+	"TestUnmarshal/#39":  "#116: SyntaxError message and Offset",
+	"TestUnmarshal/#40":  "#116: SyntaxError message and Offset",
+	"TestUnmarshal/#41":  "#116: SyntaxError message and Offset",
+	"TestUnmarshal/#42":  "#116: SyntaxError message and Offset",
+	"TestUnmarshal/#43":  "#116: SyntaxError message and Offset",
+	"TestUnmarshal/#44":  "#116: SyntaxError message and Offset",
+	"TestUnmarshal/#45":  "#116: SyntaxError message and Offset",
+	"TestUnmarshal/#46":  "#116: SyntaxError message and Offset",
+	"TestUnmarshal/#47":  "#116: SyntaxError message and Offset",
+	"TestUnmarshal/#48":  "#116: SyntaxError message and Offset",
+	"TestUnmarshal/#49":  "#116: SyntaxError message and Offset",
+	"TestUnmarshal/#50":  "#116: SyntaxError message and Offset",
+	"TestUnmarshal/#51":  "#116: SyntaxError message and Offset",
+	"TestUnmarshal/#152": "#116: SyntaxError message and Offset",
+	"TestUnmarshal/#163": "#116: SyntaxError message and Offset",
 
 	"TestUnmarshalErrorAfterMultipleJSON/#00": "#116: SyntaxError message and Offset",
 	"TestUnmarshalErrorAfterMultipleJSON/#01": "#116: SyntaxError message and Offset",

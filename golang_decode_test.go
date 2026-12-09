@@ -2150,7 +2150,8 @@ var invalidUnmarshalTextTests = []struct {
 	{nil, "json: Unmarshal(nil)"},
 	{struct{}{}, "json: Unmarshal(non-pointer struct {})"},
 	{(*int)(nil), "json: Unmarshal(nil *int)"},
-	{new(net.IP), "json: cannot unmarshal number into Go value of type *net.IP"},
+	// As Go 1.27 reports it: the type itself, with the reason.
+	{new(net.IP), "json: cannot unmarshal number into Go value of type net.IP: JSON value must be string type"},
 }
 
 func TestInvalidUnmarshalText(t *testing.T) {
@@ -2255,8 +2256,8 @@ func TestUnmarshalEmbeddedUnexported(t *testing.T) {
 		in:  `{"R":2,"Q":1}`,
 		ptr: new(S1),
 		out: &S1{R: 2},
-		// As Go 1.27 returns it, but for Struct and Field (#128).
-		err: errors.New("json: cannot unmarshal number into Go struct field jsoncolor.S1.Q. of type jsoncolor.S1: cannot set embedded pointer to unexported struct type"),
+		// As Go 1.27 returns it.
+		err: errors.New("json: cannot unmarshal number into Go struct field S1.Q of type jsoncolor.S1: cannot set embedded pointer to unexported struct type"),
 	}, {
 		// The top level Q field takes precedence.
 		in:  `{"Q":1}`,
@@ -2278,8 +2279,8 @@ func TestUnmarshalEmbeddedUnexported(t *testing.T) {
 		in:  `{"R":2,"Q":1}`,
 		ptr: new(S5),
 		out: &S5{R: 2},
-		// As Go 1.27 returns it, but for Struct and Field (#128).
-		err: errors.New("json: cannot unmarshal number into Go struct field jsoncolor.S5.Q. of type jsoncolor.S5: cannot set embedded pointer to unexported struct type"),
+		// As Go 1.27 returns it.
+		err: errors.New("json: cannot unmarshal number into Go struct field S5.Q of type jsoncolor.S5: cannot set embedded pointer to unexported struct type"),
 	}, {
 		// Issue 24152, ensure decodeState.indirect does not panic.
 		in:  `{"embed1": {"Q": 1}}`,
