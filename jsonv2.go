@@ -121,8 +121,12 @@ func (d decoder) decodeJSONUnmarshalerFrom(b []byte, p unsafe.Pointer, t reflect
 func (d decoder) methodStopError(x any, err error) error {
 	if _, ok := err.(*jsontext.SyntacticError); ok { //nolint:errorlint // encoding/json stops only for the error itself
 		// In a *stopError, so that it stops the decoding even if the
-		// conversion doesn't happen.
-		return &stopError{err: legacyUnmarshalError(x, err, unmarshalerFromOptions(d.flags, false)), override: true}
+		// conversion doesn't happen. The converted error may be the
+		// caller's, the error a reader returned, which encoding/json finds
+		// in an I/O error the SyntacticError holds: in a *methodError, as
+		// below, so that no path is added to it.
+		conv := legacyUnmarshalError(x, err, unmarshalerFromOptions(d.flags, false))
+		return &stopError{err: &methodError{err: conv}, override: true}
 	}
 	if reflect.TypeOf(err) == jsontextIOErrorType {
 		// The error the reader returned is the caller's: in a

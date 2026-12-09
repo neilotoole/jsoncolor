@@ -336,6 +336,17 @@ func TestUnmarshal_ContinueEmbeddedPointer(t *testing.T) {
 	var te *jsoncolor.UnmarshalTypeError
 	require.ErrorAs(t, err, &te)
 	require.Equal(t, "number", te.Value)
+
+	// The error names the kind of the value, null too.
+	v = S{}
+	err = jsoncolor.Unmarshal([]byte(`{"Q":null,"R":2}`), &v)
+	require.ErrorAs(t, err, &te)
+	require.Equal(t, "null", te.Value)
+	require.Equal(t, 2, v.R)
+
+	v = S{}
+	err = jsoncolor.Unmarshal([]byte(`{"Q":1,"R":2}`), &v)
+	require.ErrorAs(t, err, &te)
 	require.Equal(t, "S", te.Type.Name())
 	require.ErrorContains(t, err, "cannot set embedded pointer to unexported struct type")
 	require.Nil(t, v.embed)
@@ -360,6 +371,24 @@ func TestUnmarshal_ContinueThenStop(t *testing.T) {
 		in := `{"A":"x","B":` + strings.Repeat("[", 10001) + strings.Repeat("]", 10001) + `}`
 		err := jsoncolor.Unmarshal([]byte(in), &v)
 		require.EqualError(t, err, "exceeded max depth")
+	})
+	t.Run("malformed-number", func(t *testing.T) {
+		// A number malformed after its digits, such as "1.", into an
+		// integer is a syntax error, not a type error to go on from.
+		for _, tt := range []struct {
+			in string
+			v  any
+		}{
+			{`[1.,2]`, new([]int)},
+			{`{"A":1.,"B":"y"}`, new(contT)},
+			{`[-12E,3]`, new([]int8)},
+			{`[1e]`, new([]uint)},
+			{`1.`, new(int)},
+		} {
+			err := jsoncolor.Unmarshal([]byte(tt.in), tt.v)
+			var se *jsoncolor.SyntaxError
+			require.ErrorAs(t, err, &se, tt.in)
+		}
 	})
 	t.Run("trailing", func(t *testing.T) {
 		var v contT

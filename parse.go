@@ -129,7 +129,10 @@ func parseInt(b []byte, t reflect.Type, depth int) (int64, []byte, error) {
 		case '.', 'e', 'E': // was this actually a float?
 			v, r, err := parseNumber(b)
 			if err != nil {
-				v, r = b[:count+1], b[count+1:]
+				// Not a number at all, such as "1." or "1e": a syntax
+				// error, which stops the decoding (see stopsDecoding),
+				// as in encoding/json.
+				return 0, r, err
 			}
 			return 0, r, unmarshalTypeError(v, t)
 		}
@@ -194,7 +197,10 @@ func parseUint(b []byte, t reflect.Type, depth int) (uint64, []byte, error) {
 		case '.', 'e', 'E': // was this actually a float?
 			v, r, err := parseNumber(b)
 			if err != nil {
-				v, r = b[:count+1], b[count+1:]
+				// Not a number at all, such as "1." or "1e": a syntax
+				// error, which stops the decoding (see stopsDecoding),
+				// as in encoding/json.
+				return 0, r, err
 			}
 			return 0, r, unmarshalTypeError(v, t)
 		}

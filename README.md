@@ -229,8 +229,8 @@ A few things are worth knowing:
   ([#109](https://github.com/neilotoole/jsoncolor/issues/109)).
 - [`Unmarshal`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#Unmarshal) decodes in
   one pass, checking the syntax as it goes, as json/v2's own `Unmarshal` does. On input with a
-  syntax error it returns a `*SyntaxError`, as `encoding/json` does, but what precedes the
-  error stays decoded, where `encoding/json` checks the whole input first and leaves the
+  syntax error, or nested more than 10,000 levels deep, it returns a `*SyntaxError`, as
+  `encoding/json` does, but what precedes the error stays decoded, where `encoding/json` checks the whole input first and leaves the
   target as it was. Neither documents what the target holds after an error, and checking first
   would add about half again to the time to decode into a struct, on every call. An
   `interface{}` keeps its value, as in both.
@@ -388,6 +388,7 @@ The following changes bring the encoder's handling of marshaling methods in line
 
 #### Fixed
 
+- A number that is malformed after its digits, such as `1.` or `1e`, decoded into an integer is a `*SyntaxError`, as in `encoding/json`, rather than an `*UnmarshalTypeError`.
 - `Unmarshal` of input with a syntax error leaves an `interface{}` holding the value it held, as `encoding/json` does, where jsoncolor set it to nil.
 - Decoding input nested more than 10,000 JSON objects and arrays deep fails as it does in `encoding/json`, with a `*SyntaxError`, "exceeded max depth", whose `Offset` is just past the `{` or `[` that is one too many. That applies to `Unmarshal`, `Parse` and `Decoder.Decode`, and `Valid` reports such input as invalid. As in `encoding/json`, which checks the input before decoding it, the error is reported before an error from decoding, such as a type mismatch, and before input after the value. A syntax error earlier in the input is still reported first, and so, in `Unmarshal` and `Parse`, is a target that isn't a non-nil pointer. (`Decoder.Decode`, as in `encoding/json`, reads the value before it checks the target.) Previously the depth wasn't limited, and parsing and decoding recursed with it, so input nested deeply enough overflowed the stack, which ends the process.
 - Decoding deeply nested input no longer takes time quadratic in its depth. Decoding into an `interface{}` parsed each nested value again. On an error from deep in the input, each enclosing object and array parsed itself again to find the input after it, and copied the error's `Struct` and `Field` to add its part. At 10,000 levels that took seconds, where `encoding/json` takes milliseconds.

@@ -167,7 +167,15 @@ type (
 	contSharedJSON struct{}
 	contSharedText struct{}
 	contSharedFrom struct{}
+	// contSharedSyn's UnmarshalJSON returns the I/O error in a
+	// *jsontext.SyntacticError, which encoding/json reports as the error
+	// the reader returned.
+	contSharedSyn struct{}
 )
+
+func (*contSharedSyn) UnmarshalJSON([]byte) error {
+	return &jsontext.SyntacticError{ByteOffset: 1, Err: contSharedIO()}
+}
 
 func (*contSharedJSON) UnmarshalJSON([]byte) error { return contSharedIO() }
 
@@ -190,8 +198,9 @@ func TestUnmarshal_StopMethodErrorUnchanged(t *testing.T) {
 		J contSharedJSON
 		T contSharedText
 		F contSharedFrom
+		S contSharedSyn
 	}
-	for _, in := range []string{`{"J":1}`, `{"T":"x"}`, `{"F":1}`} {
+	for _, in := range []string{`{"J":1}`, `{"T":"x"}`, `{"F":1}`, `{"S":1}`} {
 		for range 2 {
 			err := jsoncolor.Unmarshal([]byte(in), &v)
 			require.Same(t, contShared, err, in)

@@ -76,8 +76,13 @@ var errEmbeddedPointer = errors.New("json: cannot set embedded pointer to unexpo
 // into a field of the struct st promoted through a nil pointer to an
 // unexported embedded struct, as encoding/json returns it.
 func embeddedPointerError(v []byte, st *structType) error {
-	kind := valueString
-	if len(v) != 0 && v[0] != '"' {
+	var kind string
+	switch {
+	case len(v) == 0, v[0] == '"':
+		kind = valueString
+	case v[0] == 'n':
+		kind = literalNull
+	default:
 		kind = jsonKindName(v[0])
 	}
 	return unmarshalTypeErrorWithReason(&UnmarshalTypeError{Value: kind, Type: st.typ},
