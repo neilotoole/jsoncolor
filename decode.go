@@ -733,11 +733,7 @@ func (d decoder) decodeMap(b []byte, p unsafe.Pointer, t, kt, vt reflect.Type, d
 				// The value is set, as far as its decoding got, as in
 				// encoding/json.
 				m.SetMapIndex(k, v)
-				var serr error
-				if b, serr = d.afterError(input, b, err); serr != nil {
-					return b, serr
-				}
-				return b, giveWay(d.mapValueError(err, kt, vt, k), first)
+				return d.mapValueStop(input, b, err, first, kt, vt, k)
 			}
 			// The value is set, as far as its decoding got.
 			if first == nil {
@@ -776,6 +772,22 @@ func mapKeyEnd(b []byte) ([]byte, error) {
 		return b, syntaxError(b, "expected ':' after object field key but found '%c'", b[0])
 	}
 	return skipSpaces(b[1:]), nil
+}
+
+// mapValueStop returns what decodeMap returns for err, from decoding the
+// value of the key k of the map at the start of input, which stops the
+// decoding, where b is where decoding stopped (see structMemberError).
+// first is the first error from a member before it.
+func (d decoder) mapValueStop(input, b []byte, err, first error, kt, vt reflect.Type, k reflect.Value) ([]byte, error) {
+	r, serr := d.afterError(input, b, err)
+	if serr != nil {
+		return r, serr
+	}
+	if !givesWay(err, first) {
+		// Only then: formatting the key may call its String method.
+		err = d.mapValueError(err, kt, vt, k)
+	}
+	return r, giveWay(err, first)
 }
 
 // mapValueError returns err, from decoding the value of the key k of a

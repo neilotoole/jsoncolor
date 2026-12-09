@@ -51,11 +51,18 @@ func (e *stopError) Error() string { return e.err.Error() }
 // its place, still stopping the decoding. err has the member's part of the
 // path already, which first, with its own, doesn't get.
 func giveWay(err, first error) error {
-	if e, ok := err.(*stopError); ok && !e.override && first != nil { //nolint:errorlint // internal type, never wrapped
+	if givesWay(err, first) {
+		e, _ := err.(*stopError) //nolint:errorlint // internal type, never wrapped
 		e.err = first
 		return e
 	}
 	return err
+}
+
+// givesWay reports whether giveWay returns first in place of err.
+func givesWay(err, first error) bool {
+	e, ok := err.(*stopError) //nolint:errorlint // internal type, never wrapped
+	return ok && !e.override && first != nil
 }
 
 // errEmbeddedPointer is returned, with the input after the value, by the

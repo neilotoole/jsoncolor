@@ -149,3 +149,54 @@ func TestUnmarshal_StopMethodError(t *testing.T) {
 		require.Equal(t, 2, v.Y)
 	})
 }
+
+// contShared is the error contSharedReader fails with: a value's method
+// gets it through a jsontext.Decoder's I/O error.
+var contShared = &jsoncolor.UnmarshalTypeError{Value: "shared"}
+
+type contSharedReader struct{}
+
+func (contSharedReader) Read([]byte) (int, error) { return 0, contShared }
+
+func contSharedIO() error {
+	_, err := jsontext.NewDecoder(contSharedReader{}).ReadValue()
+	return err
+}
+
+type (
+	contSharedJSON struct{}
+	contSharedText struct{}
+	contSharedFrom struct{}
+)
+
+func (*contSharedJSON) UnmarshalJSON([]byte) error { return contSharedIO() }
+
+func (*contSharedText) UnmarshalText([]byte) error { return contSharedIO() }
+
+func (*contSharedFrom) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+	if err := dec.SkipValue(); err != nil {
+		return err
+	}
+	return contSharedIO()
+}
+
+// TestUnmarshal_StopMethodErrorUnchanged checks that the error a reader
+// returned, which stops the decoding when a value's method returns it in
+// a jsontext.Decoder's I/O error, is returned as it is: the path of the
+// member isn't added to it, which would change an error that isn't
+// jsoncolor's, and race with other decodes (#125).
+func TestUnmarshal_StopMethodErrorUnchanged(t *testing.T) {
+	var v struct {
+		J contSharedJSON
+		T contSharedText
+		F contSharedFrom
+	}
+	for _, in := range []string{`{"J":1}`, `{"T":"x"}`, `{"F":1}`} {
+		for range 2 {
+			err := jsoncolor.Unmarshal([]byte(in), &v)
+			require.Same(t, contShared, err, in)
+			require.Empty(t, contShared.Field, in)
+			require.Empty(t, contShared.Struct, in)
+		}
+	}
+}

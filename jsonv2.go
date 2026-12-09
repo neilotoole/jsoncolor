@@ -125,7 +125,10 @@ func (d decoder) methodStopError(x any, err error) error {
 		return &stopError{err: legacyUnmarshalError(x, err, unmarshalerFromOptions(d.flags, false)), override: true}
 	}
 	if reflect.TypeOf(err) == jsontextIOErrorType {
-		return &stopError{err: errors.Unwrap(err), override: true}
+		// The error the reader returned is the caller's: in a
+		// *methodError, which keeps the path of a member from being added
+		// to an *UnmarshalTypeError in it (#125).
+		return &stopError{err: &methodError{err: errors.Unwrap(err)}, override: true}
 	}
 	return nil
 }

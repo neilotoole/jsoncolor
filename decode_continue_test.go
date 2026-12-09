@@ -508,3 +508,28 @@ func TestUnmarshal_FormatGivesWay(t *testing.T) {
 		})
 	}
 }
+
+// contStringKey is a map key that counts the calls to its String method.
+type contStringKey string
+
+var contStringCalls int
+
+func (k contStringKey) String() string {
+	contStringCalls++
+	return string(k)
+}
+
+// TestUnmarshal_FormatGivesWayKey checks that a map's key isn't formatted
+// for the error from its value when that error gives way to an earlier
+// one (see TestUnmarshal_FormatGivesWay): formatting it calls its String
+// method.
+func TestUnmarshal_FormatGivesWayKey(t *testing.T) {
+	type F struct {
+		X int `json:",format:foo"`
+	}
+	contStringCalls = 0
+	var v map[contStringKey]F
+	err := jsoncolor.Unmarshal([]byte(`{"a":1,"b":{}}`), &v)
+	requireTypeError(t, err, "a")
+	require.Equal(t, 1, contStringCalls)
+}
