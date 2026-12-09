@@ -427,6 +427,10 @@ type Decoder struct {
 func NewDecoder(r io.Reader) *Decoder { return &Decoder{reader: r} }
 
 // Buffered is documented at https://golang.org/pkg/encoding/json/#Decoder.Buffered
+//
+// Unlike encoding/json's, the reader it returns isn't always a
+// *bytes.Reader: not when a comma or colon still to be read has been
+// dropped with a run of whitespace after it that filled the buffer.
 func (dec *Decoder) Buffered() io.Reader {
 	if dec.delim != 0 {
 		// The comma or colon still to be read, which has been dropped

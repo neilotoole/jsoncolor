@@ -232,7 +232,8 @@ A few things are worth knowing:
   [`Buffered`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#Decoder.Buffered) starts
   part-way through it, or after it, where `encoding/json`'s starts at its beginning
   ([#109](https://github.com/neilotoole/jsoncolor/issues/109)). A comma or colon before the
-  run that's still to be read is kept, first.
+  run that's still to be read is kept, first, and `Buffered` then returns an `io.Reader` that
+  isn't a `*bytes.Reader`, as `encoding/json`'s always is.
 - [`Unmarshal`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#Unmarshal) decodes in
   one pass, checking the syntax as it goes, as json/v2's own `Unmarshal` does. On input with a
   syntax error, or nested more than 10,000 levels deep, it returns a `*SyntaxError`, as
