@@ -133,24 +133,6 @@ func unmarshalSyntaxError(src []byte) error {
 	return nil
 }
 
-// valueSyntaxError returns the *SyntaxError for the JSON value at the start
-// of src, after any whitespace, as encoding/json reports it from decoding,
-// base bytes into the stream, or nil if the value is valid. What follows
-// the value isn't checked.
-func valueSyntaxError(src []byte, base int64) error {
-	if serr := valueScanError(src); serr != nil {
-		return serr.decodeSyntaxError(base)
-	}
-	return nil
-}
-
-// valueScanError returns the first error in the JSON value at the start of
-// src, after any whitespace, or nil (see valueSyntaxError).
-func valueScanError(src []byte) *scanError {
-	_, serr := scanSyntax(src, skipJSONSpace(src, 0), 1, maxDepth)
-	return serr
-}
-
 // message is e's message as encoding/json reports it.
 func (e *scanError) message() string {
 	switch {

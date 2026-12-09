@@ -20,8 +20,7 @@ import (
 
 // knownDiffs maps a test, or a case of one, to why jsoncolor fails it: a
 // known difference from Go 1.27's encoding/json, and the issue that tracks
-// it: #135, the Decoder's missing Token and More methods. skipKnown skips
-// them.
+// it. skipKnown skips them. There are none now.
 //
 // A name is a pattern, as for path.Match, so * matches within one level
 // of a test's name. A case's name is its index in its table, which changes
@@ -31,12 +30,7 @@ import (
 // the issues, to see which pass. TestKnownDiffsStillFail does that, and
 // fails for each that passes, so that an entry goes once its difference
 // does.
-var knownDiffs = map[string]string{
-	// v2_stream_test.go
-	"TestDecodeInStream":     "#135: Decoder has no Token or More method",
-	"TestTokenError":         "#135: Decoder has no Token method",
-	"TestDecoderInputOffset": "#135: Decoder has no More method",
-}
+var knownDiffs = map[string]string{}
 
 var (
 	// knownSeen holds the patterns in knownDiffs that matched a test that
