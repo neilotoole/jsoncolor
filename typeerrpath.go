@@ -11,11 +11,18 @@ import (
 // (see withTypeErrorPath). Parse writes them into the error once (see
 // finishTypeErrorPath): adding to its Struct and Field at every level, as
 // the decoders once did, took time quadratic in the depth.
+//
+// err is a copy of an *UnmarshalTypeError returned as it is, which may be
+// a value's decoding method's, and so the caller's: writing into the
+// caller's error, as the decoders once did, raced with other decodes
+// returning the same error, and changed it for later ones (#125).
 type pathTypeError struct {
 	err   *UnmarshalTypeError
 	parts []typeErrorPart
 
-	// outer, if set, is the error to return, which wraps err.
+	// outer, if set, is the error to return, which wraps err. Only a
+	// value's decoding method returns one, and the wrapper can't be
+	// copied, so err is the caller's own here, as in v0.10.1.
 	outer error
 }
 
@@ -44,23 +51,23 @@ func hasTypeErrorPath(err error) bool {
 // hasTypeErrorPath).
 func withTypeErrorPath(err error, structPrefix, structSuffix, field string) error {
 	part := typeErrorPart{structPrefix: structPrefix, structSuffix: structSuffix, field: field}
-	if p, ok := err.(*pathTypeError); ok { //nolint:errorlint // internal type, never wrapped
-		p.parts = append(p.parts, part)
-		return p
+	switch e := err.(type) { //nolint:errorlint // these first, without errors.As
+	case *pathTypeError:
+		e.parts = append(e.parts, part)
+		return e
+	case *UnmarshalTypeError:
+		c := *e
+		return &pathTypeError{err: &c, parts: []typeErrorPart{part}}
 	}
 	var e *UnmarshalTypeError
 	if !errors.As(err, &e) {
 		return err
 	}
-	p := &pathTypeError{err: e, parts: []typeErrorPart{part}}
-	if e != err { //nolint:errorlint // whether err is e itself or wraps it
-		p.outer = err
-	}
-	return p
+	return &pathTypeError{err: e, parts: []typeErrorPart{part}, outer: err}
 }
 
-// finish writes the path into the error, and returns the error to return:
-// the *UnmarshalTypeError, or the error that wraps it.
+// finish writes the path into the *UnmarshalTypeError, and returns the
+// error to return: the *UnmarshalTypeError, or the error that wraps it.
 func (p *pathTypeError) finish() error {
 	if len(p.parts) != 0 {
 		p.write()

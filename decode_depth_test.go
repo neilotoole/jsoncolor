@@ -265,7 +265,9 @@ func (*wrapErr) UnmarshalJSON([]byte) error {
 
 // TestUnmarshal_WrappedTypeErrorPath checks the path in an
 // *UnmarshalTypeError that another error wraps, and that the wrapper is
-// what's returned.
+// what's returned. The wrapper can't be copied, so the path is written into
+// the method's own error, as in v0.10.1: one made anew for each call, as
+// here, is safe.
 func TestUnmarshal_WrappedTypeErrorPath(t *testing.T) {
 	const n = 1000
 	in := strings.Repeat(`{"A":`, n) + `{"B":1}` + strings.Repeat("}", n)
