@@ -21,8 +21,8 @@ import (
 // knownDiffs maps a test, or a case of one, to why jsoncolor fails it: a
 // known difference from Go 1.27's encoding/json, and the issue that tracks
 // it. For #128, the contents of an *UnmarshalTypeError, the reason names
-// the fields that differ. #129 is decoding that stops at the first error,
-// and #116 a *SyntaxError's message and Offset. skipKnown skips them.
+// the fields that differ. #116 is a *SyntaxError's message and Offset.
+// skipKnown skips them.
 //
 // A name is a pattern, as for path.Match, so * matches within one level
 // of a test's name. A case's name is its index in its table, which changes
@@ -34,7 +34,7 @@ import (
 // does.
 var knownDiffs = map[string]string{
 	"TestUnmarshal/#03":                  "#128: Value, Offset",
-	"TestUnmarshal/#14":                  "#128: Value, Offset, Struct, Field; #129: decoding stops at the error",
+	"TestUnmarshal/#14":                  "#128: Value, Offset, Struct, Field",
 	"TestUnmarshal/#15":                  "#128: Value, Offset, Struct, Field",
 	"TestUnmarshal/#20":                  "#128: Value, Offset, Struct, Field",
 	"TestUnmarshal/#37":                  "#116: SyntaxError message and Offset",
@@ -52,17 +52,14 @@ var knownDiffs = map[string]string{
 	"TestUnmarshal/#49":                  "#116: SyntaxError message and Offset",
 	"TestUnmarshal/#50":                  "#116: SyntaxError message and Offset",
 	"TestUnmarshal/#51":                  "#116: SyntaxError message and Offset",
-	"TestUnmarshal/#84":                  "#129: the map is left nil, not allocated, when its key fails",
-	"TestUnmarshal/#85":                  "#128: Offset, Field; #129: decoding stops at the error",
-	"TestUnmarshal/#86":                  "#128: Offset, Field; #129: decoding stops at the error",
-	"TestUnmarshal/#87":                  "#128: Offset, Field; #129: decoding stops at the error",
-	"TestUnmarshal/#88":                  "#128: Offset, Field; #129: decoding stops at the error",
-	"TestUnmarshal/#89":                  "#128: Offset, Struct, Field; #129: decoding stops at the error",
-	"TestUnmarshal/#90":                  "#128: Offset, Struct, Field; #129: decoding stops at the error",
-	"TestUnmarshal/#96":                  "#129: decoding stops at the unknown field",
-	"TestUnmarshal/#98":                  "#129: decoding stops at the unknown field",
-	"TestUnmarshal/#108":                 "#128: Offset, Field; #129: the map is left nil",
-	"TestUnmarshal/#109":                 "#128: Offset, Field; #129: the map is left nil",
+	"TestUnmarshal/#85":                  "#128: Offset, Field",
+	"TestUnmarshal/#86":                  "#128: Offset, Field",
+	"TestUnmarshal/#87":                  "#128: Offset, Field",
+	"TestUnmarshal/#88":                  "#128: Offset, Field",
+	"TestUnmarshal/#89":                  "#128: Offset, Struct, Field",
+	"TestUnmarshal/#90":                  "#128: Offset, Struct, Field",
+	"TestUnmarshal/#108":                 "#128: Offset, Field",
+	"TestUnmarshal/#109":                 "#128: Offset, Field",
 	"TestUnmarshal/#133":                 "#128: Value, Offset, Struct, Field",
 	"TestUnmarshal/#134":                 "#128: Value, Offset, Struct, Field",
 	"TestUnmarshal/#135":                 "#128: Value, Offset, Struct, Field",
@@ -71,27 +68,26 @@ var knownDiffs = map[string]string{
 	"TestUnmarshal/#140":                 "#128: Offset, Struct, Field",
 	"TestUnmarshal/#142":                 "#128: Offset, Struct, Field",
 	"TestUnmarshal/#143":                 "#128: Offset, Struct, Field",
-	"TestUnmarshal/#145":                 "#129: decoding stops at the unknown field",
-	"TestUnmarshal/#146":                 "#128: Value, Offset, Struct, Field; #129: decoding stops at the error",
-	"TestUnmarshal/#147":                 "#128: Value, Offset, Struct, Field; #129: decoding stops at the error",
+	"TestUnmarshal/#146":                 "#128: Value, Offset, Struct, Field",
+	"TestUnmarshal/#147":                 "#128: Value, Offset, Struct, Field",
 	"TestUnmarshal/#148":                 "#128: Type, Offset, Err",
 	"TestUnmarshal/#149":                 "#128: Type, Offset, Err",
 	"TestUnmarshal/#150":                 "#128: Value, Offset, Struct, Field",
-	"TestUnmarshal/#151":                 "#128: Value, Offset, Struct, Field; #129: decoding stops at the error",
+	"TestUnmarshal/#151":                 "#128: Value, Offset, Struct, Field",
 	"TestUnmarshal/#152":                 "#116: SyntaxError message and Offset",
 	"TestUnmarshal/#154":                 "#128: Struct, Field",
 	"TestUnmarshal/#155":                 "#128: Struct, Field",
-	"TestUnmarshal/#156":                 "#128: Struct, Field; #129: decoding stops at the error",
+	"TestUnmarshal/#156":                 "#128: Struct, Field",
 	"TestUnmarshal/#161":                 "#128: Struct, Field",
 	"TestUnmarshal/#163":                 "#116: SyntaxError message and Offset",
-	"TestUnmarshal/#164":                 "#128: Value, Offset, Struct, Field; #129: decoding stops at the error",
+	"TestUnmarshal/#164":                 "#128: Value, Offset, Struct, Field",
 	"TestUnmarshal/ErrorForNestedUnamed": "#128: Value, Offset, Struct, Field",
 	"TestUnmarshal/ErrorInterface":       "#128: Value",
 	"TestUnmarshal/ErrorChan":            "#128: Value, Offset",
 	"TestUnmarshal/QuotedInt/Invalid":    "#128: Offset, Struct, Field",
 	"TestUnmarshal/QuotedUint/Invalid":   "#128: Offset, Struct, Field",
 	"TestUnmarshal/QuotedFloat/Invalid":  "#128: Offset, Struct, Field",
-	"TestUnmarshal/UnsupportedTypes":     "#128: Value, Offset, Struct, Field; #129: decoding stops at the error",
+	"TestUnmarshal/UnsupportedTypes":     "#128: Value, Offset, Struct, Field",
 
 	"TestErrorMessageFromMisusedString/#00": "#128: Struct, Field",
 	"TestErrorMessageFromMisusedString/#01": "#128: Struct, Field",
@@ -109,12 +105,12 @@ var knownDiffs = map[string]string{
 	"TestInterfaceSet/#40": "#128: Value, Offset, Struct, Field",
 
 	"TestPrefilled/#06": "#128: Value, Offset",
-	"TestPrefilled/#07": "#128: Value, Offset; #129: the any is set to nil, not to the zero value",
+	"TestPrefilled/#07": "#128: Value, Offset",
 
 	"TestInvalidUnmarshal/#06": "#128: Type, Offset, Err",
 
-	"TestUnmarshalEmbeddedUnexported/#00": "#129: a plain error, not an *UnmarshalTypeError, and decoding stops",
-	"TestUnmarshalEmbeddedUnexported/#04": "#129: a plain error, not an *UnmarshalTypeError, and decoding stops",
+	"TestUnmarshalEmbeddedUnexported/#00": "#128: Offset, Struct, Field",
+	"TestUnmarshalEmbeddedUnexported/#04": "#128: Offset, Struct, Field",
 
 	"TestUnmarshalErrorAfterMultipleJSON/#00": "#116: SyntaxError message and Offset",
 	"TestUnmarshalErrorAfterMultipleJSON/#01": "#116: SyntaxError message and Offset",

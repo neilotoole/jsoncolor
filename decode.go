@@ -469,6 +469,10 @@ func (d decoder) decodeArray(b []byte, p unsafe.Pointer, n int, size uintptr, t 
 	input := b
 	b = b[1:]
 
+	// first is the first error from an element, which doesn't stop the
+	// decoding (see stopsDecoding).
+	var first error
+
 	for i := 0; i < n; i++ {
 		b = skipSpaces(b)
 
@@ -481,31 +485,35 @@ func (d decoder) decodeArray(b []byte, p unsafe.Pointer, n int, size uintptr, t 
 				b = skipSpaces(b[1:])
 			case ']':
 				zeroArrayFrom(p, t, i)
-				return b[1:], nil
+				return b[1:], first
 			default:
 				return b, syntaxError(b, "expected ',' after array element but found '%c'", b[0])
 			}
 		} else if len(b) != 0 && b[0] == ']' {
 			zeroArrayFrom(p, t, 0)
-			return b[1:], nil
+			return b[1:], first
 		}
 
 		b, err = decode(inner, b, unsafe.Pointer(uintptr(p)+(uintptr(i)*size)))
 		if err != nil {
-			// As for a slice, the rest is after the array.
-			var serr error
-			if b, serr = d.afterError(input, b, err); serr != nil {
-				return b, serr
+			if stopsDecoding(err) {
+				// As for a slice, the rest is after the array.
+				var serr error
+				if b, serr = d.afterError(input, b, err); serr != nil {
+					return b, serr
+				}
+				return b, withTypeErrorPath(err, t.String(), "", strconv.Itoa(i))
 			}
-
-			return b, withTypeErrorPath(err, t.String(), "", strconv.Itoa(i))
+			if first == nil {
+				first = withTypeErrorPath(err, t.String(), "", strconv.Itoa(i))
+			}
 		}
 	}
 
 	// The encoding/json package ignores extra elements found when decoding into
 	// array types (which have a fixed size). Each is after a comma, but for
 	// the first of an array of length zero, which is after the bracket.
-	for first := n == 0; ; first = false {
+	for initial := n == 0; ; initial = false {
 		b = skipSpaces(b)
 
 		if len(b) == 0 {
@@ -514,10 +522,10 @@ func (d decoder) decodeArray(b []byte, p unsafe.Pointer, n int, size uintptr, t 
 
 		switch {
 		case b[0] == ']':
-			return b[1:], nil
-		case b[0] == ',' && !first:
+			return b[1:], first
+		case b[0] == ',' && !initial:
 			b = skipSpaces(b[1:])
-		case !first:
+		case !initial:
 			return b, syntaxError(b, "expected ',' after array element but found '%c'", b[0])
 		}
 
@@ -571,6 +579,10 @@ func (d decoder) decodeSlice(b []byte, p unsafe.Pointer, size uintptr, t reflect
 	s := (*slice)(p)
 	s.len = 0
 
+	// first is the first error from an element, which doesn't stop the
+	// decoding (see stopsDecoding).
+	var first error
+
 	for {
 		b = skipSpaces(b)
 
@@ -580,7 +592,7 @@ func (d decoder) decodeSlice(b []byte, p unsafe.Pointer, size uintptr, t reflect
 				// slice, not the old one cut to length 0 (#107).
 				s.data, s.cap = unsafe.Pointer(&empty), 0
 			}
-			return b[1:], nil
+			return b[1:], first
 		}
 
 		if s.len != 0 {
@@ -607,12 +619,17 @@ func (d decoder) decodeSlice(b []byte, p unsafe.Pointer, size uintptr, t reflect
 
 		b, err = decode(inner, b, unsafe.Pointer(uintptr(s.data)+(uintptr(s.len)*size)))
 		if err != nil {
-			var serr error
-			if b, serr = d.afterError(input, b, err); serr != nil {
-				return b, serr
+			if stopsDecoding(err) {
+				var serr error
+				if b, serr = d.afterError(input, b, err); serr != nil {
+					return b, serr
+				}
+				return b, withTypeErrorPath(err, t.String(), "", strconv.Itoa(s.len))
 			}
-
-			return b, withTypeErrorPath(err, t.String(), "", strconv.Itoa(s.len))
+			// The element is kept, as far as its decoding got.
+			if first == nil {
+				first = withTypeErrorPath(err, t.String(), "", strconv.Itoa(s.len))
+			}
 		}
 
 		s.len++
@@ -646,6 +663,10 @@ func (d decoder) decodeMap(b []byte, p unsafe.Pointer, t, kt, vt reflect.Type, d
 		m = reflect.MakeMap(t)
 	}
 
+	// first is the first error from a key or a value, which doesn't stop
+	// the decoding (see stopsDecoding).
+	var first error
+
 	b = b[1:]
 	for {
 		// SetZero rather than Set from a zero Value made in advance,
@@ -656,7 +677,7 @@ func (d decoder) decodeMap(b []byte, p unsafe.Pointer, t, kt, vt reflect.Type, d
 
 		if len(b) != 0 && b[0] == '}' {
 			*(*unsafe.Pointer)(p) = unsafe.Pointer(m.Pointer())
-			return b[1:], nil
+			return b[1:], first
 		}
 
 		if i != 0 {
@@ -669,17 +690,11 @@ func (d decoder) decodeMap(b []byte, p unsafe.Pointer, t, kt, vt reflect.Type, d
 			b = skipSpaces(b[1:])
 		}
 
-		if hasPrefix(b, "null") {
-			return b, syntaxError(b, "cannot decode object key string from 'null' value")
+		if err = mapKeyStart(b); err != nil {
+			return b, err
 		}
-
-		if len(b) == 0 {
-			return b, unexpectedEOF(b)
-		}
-		if b[0] != '"' {
-			return b, syntaxError(b, "invalid character '%c' looking for beginning of object key", b[0])
-		}
-		if b, err = decodeKey(inner, b, kptr); err != nil {
+		b, err = decodeKey(inner, b, kptr)
+		if err != nil && stopsDecoding(err) {
 			// As for a value, below: the rest of the object is skipped, or
 			// a syntax error in it reported instead.
 			var serr error
@@ -688,31 +703,80 @@ func (d decoder) decodeMap(b []byte, p unsafe.Pointer, t, kt, vt reflect.Type, d
 			}
 			return b, err
 		}
-		b = skipSpaces(b)
+		keyErr := err
+		if b, err = mapKeyEnd(b); err != nil {
+			return b, err
+		}
+		i++
 
-		if len(b) == 0 {
-			return b, syntaxError(b, "unexpected end of JSON input after object field key")
+		if keyErr != nil {
+			// As in encoding/json, a key that fails is skipped, and its
+			// value with it.
+			if first == nil {
+				first = keyErr
+			}
+			if _, b, err = inner.parseValue(b); err != nil {
+				return b, err
+			}
+			continue
 		}
-		if b[0] != ':' {
-			return b, syntaxError(b, "expected ':' after object field key but found '%c'", b[0])
-		}
-		b = skipSpaces(b[1:])
 
 		if b, err = decodeValue(inner, b, vptr); err != nil {
-			var serr error
-			if b, serr = d.afterError(input, b, err); serr != nil {
-				return b, serr
+			if stopsDecoding(err) {
+				var serr error
+				if b, serr = d.afterError(input, b, err); serr != nil {
+					return b, serr
+				}
+				return b, d.mapValueError(err, kt, vt, k)
 			}
-			if hasTypeErrorPath(err) {
-				// Only then: formatting the key may call its String method.
-				err = withTypeErrorPath(err, "map["+kt.String()+"]"+vt.String()+"{", "}", fmt.Sprint(k.Interface()))
+			// The value is set, as far as its decoding got.
+			if first == nil {
+				first = d.mapValueError(err, kt, vt, k)
 			}
-			return b, err
 		}
 
 		m.SetMapIndex(k, v)
-		i++
 	}
+}
+
+// mapKeyStart returns the syntax error for b, the input where the key of a
+// map's member is expected, if it doesn't start with one.
+func mapKeyStart(b []byte) error {
+	if hasPrefix(b, "null") {
+		return syntaxError(b, "cannot decode object key string from 'null' value")
+	}
+	if len(b) == 0 {
+		return unexpectedEOF(b)
+	}
+	if b[0] != '"' {
+		return syntaxError(b, "invalid character '%c' looking for beginning of object key", b[0])
+	}
+	return nil
+}
+
+// mapKeyEnd returns the input after the ':' that follows the key of a
+// map's member, b being the input after the key, or the syntax error for
+// b if there is no ':'.
+func mapKeyEnd(b []byte) ([]byte, error) {
+	b = skipSpaces(b)
+	if len(b) == 0 {
+		return b, syntaxError(b, "unexpected end of JSON input after object field key")
+	}
+	if b[0] != ':' {
+		return b, syntaxError(b, "expected ':' after object field key but found '%c'", b[0])
+	}
+	return skipSpaces(b[1:]), nil
+}
+
+// mapValueError returns err, from decoding the value of the key k of a
+// map whose keys are of type kt and values of type vt, with the key added
+// to the path of an *UnmarshalTypeError (see withTypeErrorPath).
+func (d decoder) mapValueError(err error, kt, vt reflect.Type, k reflect.Value) error {
+	if !hasTypeErrorPath(err) {
+		// Only with one: formatting the key may call its String method.
+		return err
+	}
+	return withTypeErrorPath(err, "map["+kt.String()+"]"+vt.String()+"{", "}", fmt.Sprint(k.Interface()))
 }
 
 func (d decoder) decodeMapStringInterface(b []byte, p unsafe.Pointer) ([]byte, error) {
@@ -736,6 +800,11 @@ func (d decoder) decodeMapStringInterface(b []byte, p unsafe.Pointer) ([]byte, e
 
 	input := b
 	b = b[1:]
+
+	// first is the first error from a value, which doesn't stop the
+	// decoding (see stopsDecoding).
+	var first error
+
 	for i := 0; ; i++ {
 		var key string
 		var val interface{}
@@ -743,7 +812,7 @@ func (d decoder) decodeMapStringInterface(b []byte, p unsafe.Pointer) ([]byte, e
 		b = skipSpaces(b)
 		if len(b) != 0 && b[0] == '}' {
 			*(*unsafe.Pointer)(p) = *(*unsafe.Pointer)(unsafe.Pointer(&m))
-			return b[1:], nil
+			return b[1:], first
 		}
 
 		b, err = d.preprocessInput(i, b, &key)
@@ -753,11 +822,17 @@ func (d decoder) decodeMapStringInterface(b []byte, p unsafe.Pointer) ([]byte, e
 
 		b, err = inner.decodeInterface(b, unsafe.Pointer(&val))
 		if err != nil {
-			var serr error
-			if b, serr = d.afterError(input, b, err); serr != nil {
-				return b, serr
+			if stopsDecoding(err) {
+				var serr error
+				if b, serr = d.afterError(input, b, err); serr != nil {
+					return b, serr
+				}
+				return b, withTypeErrorPath(err, mapStringInterfaceType.String(), "", key)
 			}
-			return b, withTypeErrorPath(err, mapStringInterfaceType.String(), "", key)
+			// The value is set, as far as its decoding got.
+			if first == nil {
+				first = withTypeErrorPath(err, mapStringInterfaceType.String(), "", key)
+			}
 		}
 
 		m[key] = val
@@ -857,12 +932,12 @@ func (d decoder) decodeStruct(b []byte, p unsafe.Pointer, st *structType) ([]byt
 	}
 	if st.format != nil {
 		// As in encoding/json, only an object fails, and the decoding
-		// stops there; the object is skipped.
+		// stops there (see formatError); the object is skipped.
 		_, r, err := d.parseValue(b)
 		if err != nil {
 			return r, err
 		}
-		return r, st.format.unmarshalError()
+		return r, &formatError{err: st.format.unmarshalError()}
 	}
 
 	inner, err := d.enter(b)
@@ -878,12 +953,16 @@ func (d decoder) decodeStruct(b []byte, p unsafe.Pointer, st *structType) ([]byt
 	var key []byte
 	input := b
 
+	// first is the first error from a member, which doesn't stop the
+	// decoding (see stopsDecoding).
+	var first error
+
 	b = b[1:]
 	for {
 		b = skipSpaces(b)
 
 		if len(b) != 0 && b[0] == '}' {
-			return b[1:], nil
+			return b[1:], first
 		}
 
 		if i != 0 {
@@ -924,27 +1003,36 @@ func (d decoder) decodeStruct(b []byte, p unsafe.Pointer, st *structType) ([]byt
 			f = st.ficaseIndex[string(key)]
 		}
 
-		if f == nil {
-			if st.fallback != nil {
-				// A member no field matches goes to the struct's catch-all
-				// field, even with DisallowUnknownFields, as in
-				// encoding/json (#103).
-				if b, err = inner.decodeFallbackMember(b, p, st.fallback, k, quoted); err != nil {
-					return d.structMemberError(input, b, st, k, err)
-				}
-				continue
-			}
-			if (d.flags & DisallowUnknownFields) != 0 {
-				return b, fmt.Errorf("json: unknown field %q", k)
-			}
+		value := b
+		switch {
+		case f != nil:
+			b, err = f.codec.decode(inner, b, unsafe.Pointer(uintptr(p)+f.offset))
+		case st.fallback != nil:
+			// A member no field matches goes to the struct's catch-all
+			// field, even with DisallowUnknownFields, as in encoding/json
+			// (#103).
+			b, err = inner.decodeFallbackMember(b, p, st.fallback, k, quoted)
+		default:
 			if _, b, err = inner.parseValue(b); err != nil {
 				return b, err
 			}
+			if (d.flags & DisallowUnknownFields) != 0 {
+				// As in encoding/json, the member is skipped, and the rest
+				// decoded.
+				err = fmt.Errorf("json: unknown field %q", k)
+			}
+		}
+		if err == nil {
 			continue
 		}
-
-		if b, err = f.codec.decode(inner, b, unsafe.Pointer(uintptr(p)+f.offset)); err != nil {
+		if err == errEmbeddedPointer { //nolint:errorlint // never wrapped
+			err = embeddedPointerError(value, st)
+		}
+		if stopsDecoding(err) {
 			return d.structMemberError(input, b, st, k, err)
+		}
+		if first == nil {
+			first = withTypeErrorPath(err, st.typ.String(), "", string(k))
 		}
 	}
 }
@@ -962,12 +1050,20 @@ func (d decoder) structMemberError(input, b []byte, st *structType, k []byte, er
 	return r, withTypeErrorPath(err, st.typ.String(), "", string(k))
 }
 
+// decodeEmbeddedStructPointer decodes b into the field at offset in the
+// struct of type t that p points to the pointer to, which is embedded,
+// allocating it if it's nil. If it's nil and t is unexported, it can't be
+// allocated: the value is skipped, and the error is errEmbeddedPointer.
 func (d decoder) decodeEmbeddedStructPointer(b []byte, p unsafe.Pointer, t reflect.Type, unexported bool, offset uintptr, decode decodeFunc) ([]byte, error) {
 	v := *(*unsafe.Pointer)(p)
 
 	if v == nil {
 		if unexported {
-			return nil, fmt.Errorf("json: cannot set embedded pointer to unexported struct: %s", t)
+			_, r, err := d.parseValue(b)
+			if err != nil {
+				return r, err
+			}
+			return r, errEmbeddedPointer
 		}
 		v = unsafe.Pointer(reflect.New(t).Pointer())
 		*(*unsafe.Pointer)(p) = v
@@ -1074,6 +1170,15 @@ func (d decoder) decodeInterface(b []byte, p unsafe.Pointer) ([]byte, error) {
 	}
 
 	if err != nil {
+		if stopsDecoding(err) {
+			return b, err
+		}
+		// As in encoding/json, the value is set as far as its decoding
+		// got: a number that doesn't fit a float64 is 0.
+		*(*interface{})(p) = val
+		if checked {
+			return v, err
+		}
 		return b, err
 	}
 	if checked {

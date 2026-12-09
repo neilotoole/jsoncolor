@@ -114,7 +114,9 @@ func (d decoder) decodeJSONUnmarshalerFrom(b []byte, p unsafe.Pointer, t reflect
 		// method, it means the value ended early. Its offset there is the
 		// end of the input, which isn't known here, as for jsoncolor's
 		// other syntax errors from decoding (#90).
-		return r, newSyntaxError("unexpected end of JSON input", 0)
+		// It's the method's error, so it doesn't stop the decoding, as a
+		// syntax error in the input does (see stopsDecoding).
+		return r, methodErr(newSyntaxError("unexpected end of JSON input", 0))
 	}
 	return r, methodErr(err)
 }

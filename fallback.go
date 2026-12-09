@@ -1,7 +1,6 @@
 package jsoncolor
 
 import (
-	"fmt"
 	"reflect"
 	"sort"
 	"unsafe"
@@ -87,7 +86,7 @@ func (fb *structFallback) locateAlloc(p unsafe.Pointer) (unsafe.Pointer, error) 
 			q := *(*unsafe.Pointer)(p)
 			if q == nil {
 				if step.unexported {
-					return nil, fmt.Errorf("json: cannot set embedded pointer to unexported struct: %s", step.typ)
+					return nil, errEmbeddedPointer
 				}
 				q = reflect.New(step.typ).UnsafePointer()
 				*(*unsafe.Pointer)(p) = q
@@ -245,7 +244,12 @@ func (e encoder) appendRawFallbackMembers(b, r []byte, n int, ind bool) ([]byte,
 func (d decoder) decodeFallbackMember(b []byte, p unsafe.Pointer, fb *structFallback, name, quoted []byte) ([]byte, error) {
 	q, err := fb.locateAlloc(p)
 	if err != nil {
-		return b, err
+		// The value is skipped (see decodeEmbeddedStructPointer).
+		_, r, perr := d.parseValue(b)
+		if perr != nil {
+			return r, perr
+		}
+		return r, err
 	}
 
 	if fb.raw {

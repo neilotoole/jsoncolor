@@ -29,7 +29,8 @@ func TestUnmarshal_EmbedFallbackRawNotObject(t *testing.T) {
 // TestUnmarshal_EmbedFallbackUnexportedNilPointer verifies that a member
 // for a catch-all field promoted through a nil pointer to an unexported
 // embedded struct fails, as any field there does, rather than panicking as
-// Go 1.27.4's encoding/json does.
+// Go 1.27.4's encoding/json does: with an *UnmarshalTypeError, after which
+// the rest of the object is decoded (#129).
 func TestUnmarshal_EmbedFallbackUnexportedNilPointer(t *testing.T) {
 	type inner struct {
 		M map[string]int `json:",embed"`
@@ -39,8 +40,12 @@ func TestUnmarshal_EmbedFallbackUnexportedNilPointer(t *testing.T) {
 		*inner
 	}
 	var v outer
-	err := jsoncolor.Unmarshal([]byte(`{"X":1,"k":2}`), &v)
+	err := jsoncolor.Unmarshal([]byte(`{"k":2,"X":1}`), &v)
 	require.ErrorContains(t, err, "cannot set embedded pointer to unexported struct")
+	var te *jsoncolor.UnmarshalTypeError
+	require.ErrorAs(t, err, &te)
+	require.Equal(t, 1, v.X)
+	require.Nil(t, v.inner)
 }
 
 // TestUnmarshal_EmbedFallbackRawLinear verifies that decoding many members

@@ -2255,7 +2255,8 @@ func TestUnmarshalEmbeddedUnexported(t *testing.T) {
 		in:  `{"R":2,"Q":1}`,
 		ptr: new(S1),
 		out: &S1{R: 2},
-		err: fmt.Errorf("json: cannot set embedded pointer to unexported struct: jsoncolor.embed1"),
+		// As Go 1.27 returns it, but for Struct and Field (#128).
+		err: errors.New("json: cannot unmarshal number into Go struct field jsoncolor.S1.Q. of type jsoncolor.S1: cannot set embedded pointer to unexported struct type"),
 	}, {
 		// The top level Q field takes precedence.
 		in:  `{"Q":1}`,
@@ -2277,7 +2278,8 @@ func TestUnmarshalEmbeddedUnexported(t *testing.T) {
 		in:  `{"R":2,"Q":1}`,
 		ptr: new(S5),
 		out: &S5{R: 2},
-		err: fmt.Errorf("json: cannot set embedded pointer to unexported struct: jsoncolor.embed3"),
+		// As Go 1.27 returns it, but for Struct and Field (#128).
+		err: errors.New("json: cannot unmarshal number into Go struct field jsoncolor.S5.Q. of type jsoncolor.S5: cannot set embedded pointer to unexported struct type"),
 	}, {
 		// Issue 24152, ensure decodeState.indirect does not panic.
 		in:  `{"embed1": {"Q": 1}}`,
