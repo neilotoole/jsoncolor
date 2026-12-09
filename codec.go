@@ -770,6 +770,8 @@ func appendStructFields(fields []structField, t reflect.Type, offset uintptr, se
 				switch tag {
 				case "omitempty":
 					flags |= fieldOmitEmpty
+				case "omitzero":
+					flags |= fieldOmitZero
 				case "string":
 					stringifyEnabled = true
 				}
@@ -816,10 +818,11 @@ func appendStructFields(fields []structField, t reflect.Type, offset uintptr, se
 			c = stringify(&f, c)
 		}
 
+		empty, flags := omitFuncOf(f.Type, flags)
 		fields = append(fields, structField{
 			codec:  c,
 			offset: offset + f.Offset,
-			empty:  emptyFuncOf(f.Type),
+			empty:  empty,
 			tag:    isTag,
 			flags:  flags,
 			name:   name,
@@ -1313,7 +1316,78 @@ const (
 	// is nil, as encoding/json does, and otherwise encode it at
 	// target+ptrOffset. See issues #56 and #70.
 	fieldViaPointer
+
+	// fieldOmitZero marks a field tagged omitzero while its struct type is
+	// built. omitFuncOf folds it into fieldOmitEmpty and the field's empty
+	// function, so the struct encoders never see it.
+	fieldOmitZero
 )
+
+// omitFuncOf returns the function that decides whether a field of type t,
+// with the tag options in flags, is omitted, and the flags to keep. A field
+// tagged omitzero is omitted when it is zero (see zeroFuncOf), and one
+// tagged omitempty too when it is empty, as in encoding/json since Go 1.24.
+func omitFuncOf(t reflect.Type, flags fieldFlags) (emptyFunc, fieldFlags) {
+	empty := emptyFuncOf(t)
+	if flags&fieldOmitZero == 0 {
+		return empty, flags
+	}
+	isZero := zeroFuncOf(t)
+	if flags&fieldOmitEmpty != 0 {
+		isEmpty := empty
+		empty = func(p unsafe.Pointer) bool { return isEmpty(p) || isZero(p) }
+	} else {
+		empty = isZero
+	}
+	return empty, flags&^fieldOmitZero | fieldOmitEmpty
+}
+
+// isZeroerType is the type of a value with an IsZero method, which the
+// omitzero option calls.
+var isZeroerType = reflect.TypeFor[interface{ IsZero() bool }]()
+
+// zeroFuncOf returns the function that reports whether the value of type t
+// at an address is zero for the omitzero option, as encoding/json does
+// since Go 1.24: by its IsZero method, with a value or a pointer receiver,
+// if t has one, and otherwise if it is its type's zero value. A nil
+// pointer or interface, or an interface holding a nil pointer, is zero
+// without a call of its IsZero method, which could panic.
+//
+// The method is called through the field's address, which jsoncolor always
+// has, even for an unexported field, where encoding/json, before Go 1.27,
+// panics.
+func zeroFuncOf(t reflect.Type) emptyFunc {
+	switch {
+	case t.Kind() == reflect.Interface && t.Implements(isZeroerType):
+		return func(p unsafe.Pointer) bool {
+			v := reflect.NewAt(t, p).Elem()
+			if v.IsNil() || (v.Elem().Kind() == reflect.Pointer && v.Elem().IsNil()) {
+				return true
+			}
+			z, _ := v.Interface().(interface{ IsZero() bool })
+			return z.IsZero()
+		}
+
+	case t.Kind() == reflect.Pointer && t.Implements(isZeroerType):
+		return func(p unsafe.Pointer) bool {
+			if *(*unsafe.Pointer)(p) == nil {
+				return true
+			}
+			z, _ := reflect.NewAt(t, p).Elem().Interface().(interface{ IsZero() bool })
+			return z.IsZero()
+		}
+
+	case reflect.PointerTo(t).Implements(isZeroerType):
+		// A pointer's method set includes the value-receiver methods.
+		return func(p unsafe.Pointer) bool {
+			z, _ := reflect.NewAt(t, p).Interface().(interface{ IsZero() bool })
+			return z.IsZero()
+		}
+
+	default:
+		return func(p unsafe.Pointer) bool { return reflect.NewAt(t, p).Elem().IsZero() }
+	}
+}
 
 func unmarshalTypeError(b []byte, t reflect.Type) error {
 	return &UnmarshalTypeError{Value: strconv.Quote(prefix(b)), Type: t}
