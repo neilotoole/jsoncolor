@@ -10,16 +10,37 @@
 #
 # Usage:
 #
-#   scripts/benchcmp.sh [-b base] [-r regex] [-t benchtime] [-n rounds]
+#   scripts/benchcmp.sh [-b base] [-s suite | -r regex] [-t benchtime]
+#                       [-n rounds] [-c cpu] [-x file,...]
 #
 #   -b  base revision (default: origin/master)
+#   -s  a named suite instead of -r:
+#         short  the end-to-end benchmarks: Code* (the encoding/json test
+#                corpus, encoded and decoded every way), DecoderStream,
+#                DecoderLongString, DecoderToken, UnicodeDecoder, Encode*,
+#                MarshalIndent and UnmarshalMethods; for a change that may
+#                affect speed
+#         long   every benchmark, including the per-type Marshal and
+#                Unmarshal matrix and Cmp; before a release
 #   -r  benchmark regex, passed to -test.bench (default: ^BenchmarkEncodeString$);
 #       the benchmarks must exist in both revisions, or the script stops
 #       with an error
 #   -t  per-benchmark time, passed to -test.benchtime (default: 100ms)
 #   -n  number of rounds; benchstat wants at least 6 (default: 6)
+#   -c  GOMAXPROCS for the benchmarks, passed to -test.cpu (default: 1)
+#   -x  comma-separated test files to leave out of the base build, for a
+#       base whose tests no longer compile, such as v0.10.1 with Go 1.27:
+#       -x golang_decode_test.go,golang_encode_test.go
 #
-# Keep the regex narrow: the full suite has hundreds of benchmarks. Note that
+# With the defaults (100ms, 6 rounds, both sides), on an Apple M-series
+# machine: short about 3 minutes, long about 15. Go's default benchtime of
+# 1s is needlessly slow here: these benchmarks take nanoseconds to
+# microseconds per operation, so 100ms is already hundreds of thousands of
+# iterations, and benchstat gains more from rounds than from longer ones.
+#
+# Each round prints the load average: timings taken under load are rough,
+# though allocation counts aren't affected.
+#
 # Go matches each "/"-separated level of the regex separately and unanchored,
 # so "BenchmarkMarshal/string" also selects "map[string]bool" and the like;
 # anchor each level, e.g. "^BenchmarkMarshal$/^string$".
@@ -46,18 +67,35 @@ base="origin/master"
 bench='^BenchmarkEncodeString$'
 benchtime="100ms"
 rounds=6
+cpu=1
+exclude=""
+
+suite_short='^Benchmark(Code(Encoder|Marshal|Decoder|DecoderReads|Unmarshal|UnmarshalReuse)|DecoderStream|DecoderLongString|DecoderToken|UnicodeDecoder|Encode.*|MarshalIndent|UnmarshalMethods)$'
+suite_long='.'
 
 usage() {
 	sed -n '3,/^$/s/^# \{0,1\}//p' "$0"
 	exit "${1:-0}"
 }
 
-while getopts ':b:r:t:n:h' opt; do
+while getopts ':b:s:r:t:n:c:x:h' opt; do
 	case "$opt" in
 	b) base="$OPTARG" ;;
+	s)
+		case "$OPTARG" in
+		short) bench="$suite_short" ;;
+		long) bench="$suite_long" ;;
+		*)
+			echo "benchcmp: unknown suite '$OPTARG': want short or long" >&2
+			exit 2
+			;;
+		esac
+		;;
 	r) bench="$OPTARG" ;;
 	t) benchtime="$OPTARG" ;;
 	n) rounds="$OPTARG" ;;
+	c) cpu="$OPTARG" ;;
+	x) exclude="$OPTARG" ;;
 	h) usage 0 ;;
 	*) usage 2 >&2 ;;
 	esac
@@ -74,13 +112,24 @@ trap cleanup EXIT
 
 echo "Building base ($base) and head (working tree)..." >&2
 git -C "$root" worktree add --quiet --detach "$tmp/base" "$base"
+if [[ -n "$exclude" ]]; then
+	IFS=',' read -ra files <<<"$exclude"
+	for f in "${files[@]}"; do
+		if [[ "$f" != *_test.go || "$f" == */* || ! -f "$tmp/base/$f" ]]; then
+			echo "benchcmp: -x: '$f' is not a test file in the base's root" >&2
+			exit 2
+		fi
+		rm "$tmp/base/$f"
+	done
+fi
 (cd "$tmp/base" && go test -c -o "$tmp/base.test" .)
 (cd "$root" && go test -c -o "$tmp/head.test" .)
 
 # Each binary runs from its own source tree, so testdata paths resolve.
 run() { # run <side> <dir>
 	(cd "$2" && "$tmp/$1.test" -test.run '^$' -test.bench "$bench" \
-		-test.benchtime "$benchtime" -test.benchmem -test.count 1) >>"$tmp/$1.txt"
+		-test.benchtime "$benchtime" -test.cpu "$cpu" -test.benchmem \
+		-test.count 1) >>"$tmp/$1.txt"
 }
 
 # names <side> prints the sorted, unique benchmark names a side reported.
@@ -113,7 +162,7 @@ check() {
 }
 
 for ((i = 1; i <= rounds; i++)); do
-	echo "Round $i/$rounds" >&2
+	echo "Round $i/$rounds (load: $(uptime | sed 's/.*load averages*: //'))" >&2
 	# Alternate which side goes first, to cancel out ordering effects.
 	if ((i % 2)); then
 		run base "$tmp/base"

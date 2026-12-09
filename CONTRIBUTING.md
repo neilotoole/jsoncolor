@@ -35,15 +35,24 @@ default `-benchtime`, so select the ones you need. To check whether a change
 affects performance, compare the working tree against `master` with
 [`scripts/benchcmp.sh`](scripts/benchcmp.sh). It runs both sides in
 alternating rounds and summarizes them with
-[`benchstat`](https://pkg.go.dev/golang.org/x/perf/cmd/benchstat), in seconds
-rather than minutes. The selected benchmarks must exist in both revisions; if
-none ran on both sides, the script stops with an error:
+[`benchstat`](https://pkg.go.dev/golang.org/x/perf/cmd/benchstat), with a
+100ms benchtime and one CPU. The selected benchmarks must exist in both
+revisions; if none ran on both sides, the script stops with an error. Two
+named suites cover the common cases: `short` (about 3 minutes) for a change
+that may affect speed, and `long`, every benchmark (about 15 minutes), before
+a release:
 
 ```shell
 scripts/benchcmp.sh                     # string encoding (BenchmarkEncodeString)
+scripts/benchcmp.sh -s short            # end-to-end encode and decode benchmarks
+scripts/benchcmp.sh -s long             # every benchmark
 scripts/benchcmp.sh -r '^(BenchmarkEncodeString|BenchmarkCodeEncoder|BenchmarkCodeMarshal)$'
-scripts/benchcmp.sh -h                  # options: base revision, regex, benchtime, rounds
+scripts/benchcmp.sh -b v0.10.1 -s long -x golang_decode_test.go,golang_encode_test.go
+scripts/benchcmp.sh -h                  # options: base, suite, regex, benchtime, rounds, cpu, exclude
 ```
+
+The `-x` option leaves test files out of the base build, for a base whose
+tests no longer compile with the current Go, as v0.10.1's don't with Go 1.27.
 
 ## Submitting a change
 
