@@ -209,10 +209,14 @@ func constructCodec(t reflect.Type, seen structTypeCache, canAddr bool) (c codec
 		c = codec{encode: encoder.encodeUint64, decode: decoder.decodeUint64}
 
 	case reflect.Float32:
-		c = codec{encode: encoder.encodeFloat32, decode: decoder.decodeFloat32}
+		c = codec{encode: constructFloatEncodeFunc(t, encoder.encodeFloat32), decode: decoder.decodeFloat32}
 
 	case reflect.Float64:
-		c = codec{encode: encoder.encodeFloat64, decode: decoder.decodeFloat64}
+		encode := encodeFunc(encoder.encodeFloat64)
+		if t != float64Type {
+			encode = constructFloatEncodeFunc(t, encode)
+		}
+		c = codec{encode: encode, decode: decoder.decodeFloat64}
 
 	case reflect.String:
 		c = codec{encode: encoder.encodeString, decode: decoder.decodeString}
@@ -261,6 +265,21 @@ func constructCodec(t reflect.Type, seen structTypeCache, canAddr bool) (c codec
 	}
 
 	return c
+}
+
+// constructFloatEncodeFunc returns the encoder of a float of type t, other
+// than float64, given encode, its encoder. encode reads the value as a
+// float64, and so its *UnsupportedValueError for NaN or an infinity holds a
+// float64; the encoder returned sets it to the value in its own type, as
+// encoding/json does.
+func constructFloatEncodeFunc(t reflect.Type, encode encodeFunc) encodeFunc {
+	return func(e encoder, b []byte, p unsafe.Pointer) ([]byte, error) {
+		b, err := encode(e, b, p)
+		if uve, ok := err.(*UnsupportedValueError); ok { //nolint:errorlint // the float encoders' own error, never wrapped
+			uve.Value = reflect.ValueOf(reflect.NewAt(t, p).Elem().Interface())
+		}
+		return b, err
+	}
 }
 
 // constructIntKeyEncodeFunc returns the encoder of a map key of integer
@@ -475,7 +494,7 @@ func constructMapCodec(t reflect.Type, seen structTypeCache) codec {
 	}
 
 	if encode == nil {
-		encode = constructMapEncodeFunc(t, mapKeyEncoding{encode: kc.encode, sort: sortKeys, name: keyName}, vc.encode)
+		encode = constructMapEncodeFunc(t, mapKeyEncoding{encode: kc.encode, sort: sortKeys, name: keyName, unequal: mayBeUnequal(k)}, vc.encode)
 	}
 
 	return codec{
@@ -538,6 +557,30 @@ type mapKeyEncoding struct {
 	encode encodeFunc
 	sort   sortFunc
 	name   func(reflect.Value) (string, error)
+	// unequal reports that a key may not be equal to itself, as a NaN
+	// float isn't, so that its value can't be looked up by the key (see
+	// mapKeys).
+	unequal bool
+}
+
+// mayBeUnequal reports whether a value of type t may not be equal to
+// itself: whether it is, holds or may hold a float or a complex number,
+// any of which may be NaN. Go's == ignores blank struct fields, and an
+// array of length zero has no elements to compare.
+func mayBeUnequal(t reflect.Type) bool {
+	switch t.Kind() { //nolint:exhaustive // the other kinds are equal to themselves
+	case reflect.Float32, reflect.Float64, reflect.Complex64, reflect.Complex128, reflect.Interface:
+		return true
+	case reflect.Array:
+		return t.Len() != 0 && mayBeUnequal(t.Elem())
+	case reflect.Struct:
+		for i := range t.NumField() {
+			if f := t.Field(i); f.Name != "_" && mayBeUnequal(f.Type) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func constructMapEncodeFunc(t reflect.Type, keys mapKeyEncoding, encodeValue encodeFunc) encodeFunc {
@@ -1399,19 +1442,22 @@ func sortKeysByName(keys []reflect.Value, name func(reflect.Value) string) {
 }
 
 // sortKeysAndNames sorts map keys and their names together, by name as
-// sortKeysByName does. names keeps each key's name as returned, which the
-// encoder writes; only the comparison uses the U+FFFD form.
-func sortKeysAndNames(keys []reflect.Value, names []string) {
+// sortKeysByName does, and the keys' values with them if vals is set.
+// names keeps each key's name as returned, which the encoder writes; only
+// the comparison uses the U+FFFD form.
+func sortKeysAndNames(keys []reflect.Value, names []string, vals []reflect.Value) {
 	sortNames := make([]string, len(names))
 	for i, n := range names {
 		sortNames[i] = toValidUTF8(n)
 	}
-	sort.Sort(keysAndNamesByName{keys: keys, names: names, sortNames: sortNames})
+	sort.Sort(keysAndNamesByName{keys: keys, names: names, sortNames: sortNames, vals: vals})
 }
 
 type keysAndNamesByName struct {
 	keys             []reflect.Value
 	names, sortNames []string
+	// vals, if set, are the keys' values, which move with them.
+	vals []reflect.Value
 }
 
 func (s keysAndNamesByName) Len() int           { return len(s.keys) }
@@ -1420,6 +1466,9 @@ func (s keysAndNamesByName) Swap(i, j int) {
 	s.keys[i], s.keys[j] = s.keys[j], s.keys[i]
 	s.names[i], s.names[j] = s.names[j], s.names[i]
 	s.sortNames[i], s.sortNames[j] = s.sortNames[j], s.sortNames[i]
+	if s.vals != nil {
+		s.vals[i], s.vals[j] = s.vals[j], s.vals[i]
+	}
 }
 
 type keysByName struct {

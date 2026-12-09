@@ -447,8 +447,11 @@ func (dec *Decoder) readValue() (v []byte, err error) {
 			v, r, err = parseValue(rest)
 			// A number that ends at the end of the buffer may go on in the
 			// input not yet read, so it's taken only at the end of the
-			// input. Any other value is complete when its last byte is.
-			if err == nil && len(r) == 0 && dec.err == nil && isNumberStart(v[0]) {
+			// input: when the reader returned io.EOF itself, as in
+			// encoding/json. With any other error from the reader, the
+			// number may have been cut short, and the error is returned
+			// instead. Any other value is complete when its last byte is.
+			if err == nil && len(r) == 0 && dec.err != io.EOF && isNumberStart(v[0]) { //nolint:errorlint // only io.EOF itself ends the input
 				err = errNeedMore
 			}
 			if err == nil {
@@ -468,7 +471,11 @@ func (dec *Decoder) readValue() (v []byte, err error) {
 		}
 
 		if err = dec.err; err != nil {
-			if len(rest) != 0 && errors.Is(err, io.EOF) {
+			// Only io.EOF itself, which ends the input partway through a
+			// value, is unexpected there: any other error, even one that
+			// wraps io.EOF, is the reader's, returned as it is, as in
+			// encoding/json.
+			if len(rest) != 0 && err == io.EOF { //nolint:errorlint // only io.EOF itself
 				err = io.ErrUnexpectedEOF
 			}
 			return v, err
@@ -505,8 +512,6 @@ func (dec *Decoder) readValue() (v []byte, err error) {
 			if err != nil {
 				err = nil
 			}
-		} else if errors.Is(err, io.ErrUnexpectedEOF) {
-			err = io.EOF
 		}
 		dec.remain = dec.buffer
 		dec.err = err

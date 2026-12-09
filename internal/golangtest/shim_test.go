@@ -4,10 +4,12 @@
 
 //go:build goexperiment.jsonv2
 
-// This file adapts v2_decode_test.go, Go 1.27's encoding/json decode tests
-// for its json/v2 backend, to jsoncolor: it gives the names that file uses
-// from package json, and from Go's internal jsontest package, jsoncolor's
-// meanings. CaseName, Name and CasePos are copied from jsontest.
+// This file adapts the v2_*_test.go files, Go 1.27's encoding/json tests
+// for its json/v2 backend, to jsoncolor: it gives the names they use from
+// package json, and from Go's internal jsontest package, jsoncolor's
+// meanings. CaseName, Name and CasePos are copied from jsontest. The files
+// in package json_test (the examples and v2_diff_test.go) import this
+// package in place of encoding/json.
 
 package json
 
@@ -15,6 +17,7 @@ import (
 	stdjson "encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"path"
 	"reflect"
 	"runtime"
@@ -24,7 +27,6 @@ import (
 )
 
 type (
-	Decoder               = jsoncolor.Decoder
 	Delim                 = jsoncolor.Delim
 	InvalidUnmarshalError = jsoncolor.InvalidUnmarshalError
 	Marshaler             = jsoncolor.Marshaler
@@ -40,9 +42,12 @@ type (
 )
 
 var (
+	Compact       = jsoncolor.Compact
+	HTMLEscape    = jsoncolor.HTMLEscape
+	Indent        = jsoncolor.Indent
 	Marshal       = jsoncolor.Marshal
 	MarshalIndent = jsoncolor.MarshalIndent
-	NewDecoder    = jsoncolor.NewDecoder
+	NewEncoder    = jsoncolor.NewEncoder
 	Unmarshal     = jsoncolor.Unmarshal
 	Valid         = jsoncolor.Valid
 )
@@ -87,6 +92,34 @@ func (pos CasePos) String() string {
 	frames := runtime.CallersFrames(pos.pc[:])
 	frame, _ := frames.Next()
 	return fmt.Sprintf("%s:%d", path.Base(frame.File), frame.Line)
+}
+
+// Decoder is jsoncolor's Decoder, with the Token and More methods it
+// doesn't have yet (#135), which fail, so that the tests that use them
+// build. knownDiffs lists those tests. FuzzDecoderToken, which only calls
+// Token, is skipped until #135 is done.
+type Decoder struct{ *jsoncolor.Decoder }
+
+// NewDecoder returns a Decoder that reads from r.
+func NewDecoder(r io.Reader) *Decoder { return &Decoder{jsoncolor.NewDecoder(r)} }
+
+// errNoToken is Decoder.Token's error.
+var errNoToken = errors.New("jsoncolor: Decoder has no Token method (#135)")
+
+// Token fails with errNoToken.
+func (*Decoder) Token() (Token, error) { return nil, errNoToken }
+
+// More reports false.
+func (*Decoder) More() bool { return false }
+
+// newMarshalerError returns a *MarshalerError for err from a method of t,
+// whose name, sourceFunc, is unexported, as the literals in Go's tests set
+// it.
+func newMarshalerError(t reflect.Type, err error, sourceFunc string) *MarshalerError {
+	e := &MarshalerError{Type: t, Err: err}
+	f := reflect.ValueOf(e).Elem().FieldByName("sourceFunc")
+	reflect.NewAt(f.Type(), unsafe.Pointer(f.UnsafeAddr())).Elem().SetString(sourceFunc)
+	return e
 }
 
 // newSyntaxError returns a *SyntaxError with the message msg, which is

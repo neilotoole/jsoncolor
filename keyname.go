@@ -266,6 +266,11 @@ func keyName(v reflect.Value, addr bool) (string, error) {
 		return strconv.FormatUint(v.Uint(), 10), nil
 	case reflect.Float32, reflect.Float64:
 		b, err := encoder{}.encodeFloat(nil, v.Float(), t.Bits())
+		if uve, ok := err.(*UnsupportedValueError); ok { //nolint:errorlint // encodeFloat's own error, never wrapped
+			// The key, in its own type, as in encoding/json (see
+			// constructFloatEncodeFunc).
+			uve.Value = reflect.ValueOf(v.Interface())
+		}
 		return string(b), err
 	case reflect.Complex64, reflect.Complex128, reflect.Chan, reflect.Func, reflect.UnsafePointer:
 		return "", &UnsupportedTypeError{Type: t}

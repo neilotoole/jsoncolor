@@ -21,8 +21,8 @@ import (
 // knownDiffs maps a test, or a case of one, to why jsoncolor fails it: a
 // known difference from Go 1.27's encoding/json, and the issue that tracks
 // it. For #128, the contents of an *UnmarshalTypeError, the reason names
-// the fields that differ. #116 is a *SyntaxError's message and Offset.
-// skipKnown skips them.
+// the fields that differ. #116 is a *SyntaxError's message and Offset, and
+// #135 the Decoder's missing Token and More methods. skipKnown skips them.
 //
 // A name is a pattern, as for path.Match, so * matches within one level
 // of a test's name. A case's name is its index in its table, which changes
@@ -117,6 +117,11 @@ var knownDiffs = map[string]string{
 	"TestUnmarshalErrorAfterMultipleJSON/#02": "#116: SyntaxError message and Offset",
 	"TestUnmarshalErrorAfterMultipleJSON/#03": "#116: SyntaxError message and Offset",
 	"TestUnmarshalErrorAfterMultipleJSON/#04": "#116: SyntaxError message and Offset",
+
+	// v2_stream_test.go
+	"TestDecodeInStream":     "#135: Decoder has no Token or More method",
+	"TestTokenError":         "#135: Decoder has no Token method",
+	"TestDecoderInputOffset": "#135: Decoder has no More method",
 }
 
 var (
