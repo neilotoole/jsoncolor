@@ -279,10 +279,11 @@ A few things are worth knowing:
   - `json.RawMessage` is an alias of `jsontext.Value` by default, so an error about one
     names `*jsontext.Value` by default and `*json.RawMessage` without the experiment.
   - There's no `jsontext` to read a `RawMessage` catch-all field with, so if it holds
-    invalid JSON, or members nested too deep below the struct, the `*UnsupportedValueError`
-    has jsoncolor's own message, such as `invalid character '}' looking for beginning of
-    object key string` for `{"a":1,}`
-    ([#141](https://github.com/neilotoole/jsoncolor/issues/141)).
+    invalid JSON, the `*UnsupportedValueError` has jsoncolor's own message, such as
+    `invalid character '}' looking for beginning of object key string` for `{"a":1,}`
+    ([#141](https://github.com/neilotoole/jsoncolor/issues/141)). Members nested too deep
+    only below the struct fail with an `*UnsupportedValueError` too, `exceeded max depth`,
+    rather than a `*SyntaxError`.
   - `Compact`, `HTMLEscape` and `Indent` call `encoding/json`'s, and so behave as it does.
   - `json.UnmarshalTypeError`'s message is the older implementation's, though the fields the
     two share are the same: where the last part of the field it names is all digits, as an

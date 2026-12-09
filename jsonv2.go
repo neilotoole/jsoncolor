@@ -353,6 +353,8 @@ func (e encoder) rawFallbackError(b, r []byte, n int) error {
 		// comma if the struct has members already.
 		extra := int(err.Offset) - arrays - 1
 		if extra <= 0 {
+			// Not expected: a member starts with its name, so the bracket
+			// is past it. Should it happen, jsoncolor's own error stands.
 			return nil
 		}
 		if n != 0 {
