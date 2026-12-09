@@ -16,9 +16,10 @@
 #   -b  base revision (default: origin/master)
 #   -s  a named suite instead of -r:
 #         short  the end-to-end benchmarks: Code* (the encoding/json test
-#                corpus, encoded and decoded every way), Decoder*,
-#                UnicodeDecoder, Encode*, MarshalIndent and
-#                UnmarshalMethods; for a change that may affect speed
+#                corpus, encoded and decoded every way), DecoderStream,
+#                DecoderLongString, DecoderToken, UnicodeDecoder, Encode*,
+#                MarshalIndent and UnmarshalMethods; for a change that may
+#                affect speed
 #         long   every benchmark, including the per-type Marshal and
 #                Unmarshal matrix and Cmp; before a release
 #   -r  benchmark regex, passed to -test.bench (default: ^BenchmarkEncodeString$);
@@ -69,7 +70,7 @@ rounds=6
 cpu=1
 exclude=""
 
-suite_short='^Benchmark(Code(Encoder|Marshal|Decoder|DecoderReads|Unmarshal|UnmarshalReuse)|DecoderStream|DecoderLongString|UnicodeDecoder|Encode.*|MarshalIndent|UnmarshalMethods)$'
+suite_short='^Benchmark(Code(Encoder|Marshal|Decoder|DecoderReads|Unmarshal|UnmarshalReuse)|DecoderStream|DecoderLongString|DecoderToken|UnicodeDecoder|Encode.*|MarshalIndent|UnmarshalMethods)$'
 suite_long='.'
 
 usage() {
