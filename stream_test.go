@@ -1,6 +1,7 @@
 package jsoncolor_test
 
 import (
+	"bytes"
 	stdjson "encoding/json"
 	"errors"
 	"fmt"
@@ -198,6 +199,245 @@ func TestDecoder_LongWhitespaceBoundedMemory(t *testing.T) {
 	require.Equal(t, 2.0, v)
 	require.Equal(t, int64(1+run+1), dec.InputOffset())
 	require.Less(t, after.TotalAlloc-before.TotalAlloc, uint64(run/8), "bytes allocated decoding past the whitespace")
+}
+
+// TestDecoder_LongWhitespaceAfterDelimBoundedMemory checks that a long run
+// of whitespace after a comma or colon, within an array or object read with
+// Token, doesn't grow the Decoder's buffer either (#144), while the next
+// token or value, and InputOffset, are as without it.
+func TestDecoder_LongWhitespaceAfterDelimBoundedMemory(t *testing.T) {
+	const run = 64 << 20
+	for _, tt := range []struct {
+		before, after string
+		calls         string // t for Token, m for More, d for Decode
+		want          any
+	}{
+		{`[1,`, `2]`, "t", 2.0},
+		{`[1,`, `2]`, "mt", 2.0},
+		{`[1,`, `2]`, "d", 2.0},
+		{`{"a":`, `1}`, "t", 1.0},
+		{`{"a":`, `1}`, "md", 1.0},
+	} {
+		dec := jsoncolor.NewDecoder(io.MultiReader(strings.NewReader(tt.before), &spaceReader{n: run}, strings.NewReader(tt.after)))
+		for range 2 {
+			_, err := dec.Token()
+			require.NoError(t, err)
+		}
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		var got any
+		for _, call := range tt.calls {
+			switch call {
+			case 't':
+				tok, err := dec.Token()
+				require.NoError(t, err)
+				got = tok
+			case 'm':
+				require.True(t, dec.More())
+				require.Equal(t, int64(len(tt.before)-1), dec.InputOffset(), "%s: InputOffset after More", tt.calls)
+			case 'd':
+				require.NoError(t, dec.Decode(&got))
+			}
+		}
+		runtime.ReadMemStats(&after)
+		require.Equal(t, tt.want, got, tt.calls)
+		require.Equal(t, int64(len(tt.before)+run+1), dec.InputOffset(), tt.calls)
+		require.Less(t, after.TotalAlloc-before.TotalAlloc, uint64(run/8), "%s: bytes allocated reading past the whitespace", tt.calls)
+	}
+}
+
+// TestDecoder_BufferedAfterDroppedDelim checks that Buffered still holds
+// a comma or colon still to be read, when the whitespace after it has been
+// dropped (#144), so that it and the rest of the input go on from where the
+// Decoder is.
+func TestDecoder_BufferedAfterDroppedDelim(t *testing.T) {
+	const run = 70000
+	for _, tt := range []struct{ before, after, want string }{
+		{`[1,`, `2]`, `,2]`},
+		{`{"a":`, `2}`, `:2}`},
+	} {
+		in := tt.before + strings.Repeat(" ", run) + tt.after
+		dec := jsoncolor.NewDecoder(strings.NewReader(in))
+		for range 2 {
+			_, err := dec.Token()
+			require.NoError(t, err)
+		}
+		require.True(t, dec.More())
+		buffered, err := io.ReadAll(dec.Buffered())
+		require.NoError(t, err)
+		rest := in[dec.InputOffset():]
+		require.True(t, strings.HasSuffix(rest, string(buffered[1:])), "Buffered isn't the end of the input")
+		require.Equal(t, tt.want, strings.ReplaceAll(string(buffered), " ", ""))
+		tok, err := dec.Token()
+		require.NoError(t, err)
+		require.Equal(t, 2.0, tok)
+	}
+}
+
+// TestDecoder_BufferedAfterErrorAtDroppedDelim checks that Buffered holds a
+// dropped comma still to be read after an error, io.EOF included, and at
+// the top level, as encoding/json's does.
+func TestDecoder_BufferedAfterErrorAtDroppedDelim(t *testing.T) {
+	sp := strings.Repeat(" ", 70000)
+	tokens := func(n int) func(*testing.T, *jsoncolor.Decoder) error {
+		return func(t *testing.T, dec *jsoncolor.Decoder) error {
+			for range n - 1 {
+				_, err := dec.Token()
+				require.NoError(t, err)
+			}
+			_, err := dec.Token()
+			return err
+		}
+	}
+	for _, tc := range []struct {
+		name  string
+		in    string
+		calls func(*testing.T, *jsoncolor.Decoder) error
+		want  error
+		rest  string
+	}{
+		{name: "token error", in: `[1,` + sp + `]`, calls: tokens(3), rest: `,]`},
+		{name: "token io.EOF", in: `[1,` + sp, calls: tokens(3), want: io.EOF, rest: `,`},
+		{
+			name: "top-level decode",
+			in:   `1,` + sp + `2`,
+			calls: func(t *testing.T, dec *jsoncolor.Decoder) error {
+				var v any
+				require.NoError(t, dec.Decode(&v))
+				return dec.Decode(&v)
+			},
+			rest: `,2`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dec := jsoncolor.NewDecoder(strings.NewReader(tc.in))
+			err := tc.calls(t, dec)
+			if tc.want != nil {
+				require.Equal(t, tc.want, err)
+			} else {
+				var serr *jsoncolor.SyntaxError
+				require.ErrorAs(t, err, &serr)
+			}
+			buffered, err := io.ReadAll(dec.Buffered())
+			require.NoError(t, err)
+			require.Equal(t, tc.rest, strings.ReplaceAll(string(buffered), " ", ""))
+		})
+	}
+}
+
+// TestDecoder_BufferedKeepsDelimAfterLongRunBefore checks that when only the
+// whitespace before a comma fills the Decoder's buffer, the comma isn't
+// dropped with it: Buffered starts at it, as a *bytes.Reader.
+func TestDecoder_BufferedKeepsDelimAfterLongRunBefore(t *testing.T) {
+	for _, run := range []int{65535, 131071} {
+		dec := jsoncolor.NewDecoder(strings.NewReader(`[1` + strings.Repeat(" ", run) + `,2]`))
+		for range 2 {
+			_, err := dec.Token()
+			require.NoError(t, err)
+		}
+		require.True(t, dec.More())
+		require.Equal(t, int64(2+run), dec.InputOffset())
+		r := dec.Buffered()
+		require.IsType(t, (*bytes.Reader)(nil), r, "run %d", run)
+		buffered, err := io.ReadAll(r)
+		require.NoError(t, err)
+		require.Equal(t, `,2]`, strings.TrimLeft(string(buffered), " "), "run %d", run)
+		tok, err := dec.Token()
+		require.NoError(t, err)
+		require.Equal(t, 2.0, tok)
+	}
+}
+
+// A run before a comma or colon is dropped, though it doesn't fill the
+// buffer itself, once it and the comma or colon and the run after them do
+// and more must be read; the comma or colon is kept, as the run after it
+// doesn't fill the buffer.
+func TestDecoder_BufferedDropsShortRunBeforeDelim(t *testing.T) {
+	for _, tc := range []struct {
+		prefix        string
+		before, after int
+		delim, rest   string
+		want          []any
+	}{
+		{prefix: `[1`, before: 30000, delim: ",", after: 10000, rest: `2]`, want: []any{2.0, jsoncolor.Delim(']')}},
+		{prefix: `{"a"`, before: 16000, delim: ":", after: 30000, rest: `1}`, want: []any{1.0, jsoncolor.Delim('}')}},
+	} {
+		run := tc.prefix + strings.Repeat(" ", tc.before) + tc.delim + strings.Repeat(" ", tc.after)
+		dec := jsoncolor.NewDecoder(io.MultiReader(strings.NewReader(run), strings.NewReader(tc.rest)))
+		for range 2 {
+			_, err := dec.Token()
+			require.NoError(t, err)
+		}
+		require.True(t, dec.More())
+		require.Equal(t, int64(len(tc.prefix)+tc.before), dec.InputOffset())
+		r := dec.Buffered()
+		require.IsType(t, (*bytes.Reader)(nil), r, tc.prefix)
+		buffered, err := io.ReadAll(r)
+		require.NoError(t, err)
+		require.Equal(t, tc.delim+strings.Repeat(" ", tc.after)+tc.rest, string(buffered), tc.prefix)
+		for _, want := range tc.want {
+			tok, err := dec.Token()
+			require.NoError(t, err)
+			require.Equal(t, want, tok)
+		}
+	}
+}
+
+// At the 32 KiB boundaries: whitespace, with a comma in it, that fills the
+// buffer exactly is dropped, the comma too if it and the run after it fill
+// it; Buffered then starts with the comma, then the rest. Short of that,
+// only the space before the comma is dropped, and the comma is kept.
+func TestDecoder_BufferedAtBufferBoundary(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		pieces []string
+		offset int64
+		want   string
+		kept   bool
+	}{
+		{
+			name:   "comma first, it and the run after it fill it",
+			pieces: []string{`[1,` + strings.Repeat(" ", 32765), "  ", `2]`},
+			offset: 2,
+			want:   `,2]`,
+		},
+		{
+			name:   "space first, comma and the run after it fill it",
+			pieces: []string{`[1` + strings.Repeat(" ", 100) + `,` + strings.Repeat(" ", 32665), strings.Repeat(" ", 102), `2]`},
+			offset: 102,
+			want:   `,2]`,
+		},
+		{
+			name:   "space first, comma and the run after it one short",
+			pieces: []string{`[1 ,` + strings.Repeat(" ", 32764), "  ", `2]`},
+			offset: 3,
+			want:   `,` + strings.Repeat(" ", 32766) + `2]`,
+			kept:   true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var rs []io.Reader
+			for _, p := range tc.pieces {
+				rs = append(rs, strings.NewReader(p))
+			}
+			dec := jsoncolor.NewDecoder(io.MultiReader(rs...))
+			for range 2 {
+				_, err := dec.Token()
+				require.NoError(t, err)
+			}
+			require.True(t, dec.More())
+			require.Equal(t, tc.offset, dec.InputOffset())
+			r := dec.Buffered()
+			_, isBytesReader := r.(*bytes.Reader)
+			require.Equal(t, tc.kept, isBytesReader, "a dropped comma comes first")
+			buffered, err := io.ReadAll(r)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, string(buffered))
+			tok, err := dec.Token()
+			require.NoError(t, err)
+			require.Equal(t, 2.0, tok)
+		})
+	}
 }
 
 // noRefillReader models an open stream whose next bytes have not arrived.

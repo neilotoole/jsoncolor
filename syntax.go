@@ -64,6 +64,9 @@ type scanError struct {
 	numberStart int
 }
 
+// labelCharacter is scanError's label for an invalid character.
+const labelCharacter = "character"
+
 func scanEOF(pos int) *scanError { return &scanError{pos: pos, eof: true} }
 
 // numberEOF reports the end of input at pos, in the number at start.
@@ -74,7 +77,7 @@ func numberEOF(pos, start int) *scanError {
 // invalidCharAt reports the character at s[pos] as invalid, where it was.
 func invalidCharAt(s []byte, pos int, where string) *scanError {
 	_, n := utf8.DecodeRune(s[pos:])
-	return &scanError{pos: pos, label: "character", what: string(s[pos : pos+n]), where: where}
+	return &scanError{pos: pos, label: labelCharacter, what: string(s[pos : pos+n]), where: where}
 }
 
 // syntaxErrorReplacer is encoding/json's, which rewords jsontext's errors

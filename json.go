@@ -406,6 +406,13 @@ type Decoder struct {
 	// that a long run of it doesn't grow the buffer; dropped counts it.
 	valueEnd, dropped int64
 
+	// delim is a comma or colon before the next token, at offset delimAt,
+	// that has been dropped with the whitespace after it, which filled the
+	// buffer, or 0: next checks it, and InputOffset and Buffered count it,
+	// as if it were still in remain.
+	delim   byte
+	delimAt int64
+
 	// tokens are the objects and arrays that Token has read into, which
 	// aren't closed yet, the innermost last (see stream.go).
 	tokens []tokenState
@@ -420,7 +427,18 @@ type Decoder struct {
 func NewDecoder(r io.Reader) *Decoder { return &Decoder{reader: r} }
 
 // Buffered is documented at https://golang.org/pkg/encoding/json/#Decoder.Buffered
+//
+// Unlike encoding/json's, the reader it returns isn't always a
+// *bytes.Reader: not when a comma or colon still to be read has been
+// dropped with a run of whitespace after it that filled the buffer.
 func (dec *Decoder) Buffered() io.Reader {
+	if dec.delim != 0 {
+		// The comma or colon still to be read, which has been dropped
+		// with the whitespace after it (see delim), goes first, so that
+		// what's buffered, and the rest of the input, go on from where the
+		// Decoder is. remain isn't copied: it may hold much of a value.
+		return io.MultiReader(bytes.NewReader([]byte{dec.delim}), bytes.NewReader(dec.remain))
+	}
 	return bytes.NewReader(dec.remain)
 }
 
@@ -468,14 +486,20 @@ func (dec *Decoder) offsetAt(i int) int64 {
 func (dec *Decoder) advance(i int) {
 	dec.valueEnd = dec.offsetAt(i)
 	dec.dropped = 0
+	dec.delim = 0
 	dec.remain = dec.remain[i:]
 }
 
 // skipSpace returns the offset in remain of the first byte from i that
 // isn't whitespace, reading more input as needed, and false if the input
-// ends first. If drop is set, remain[:i] is whitespace too, and whitespace
-// that fills the buffer is dropped (see valueEnd).
-func (dec *Decoder) skipSpace(i int, drop bool) (int, bool) {
+// ends first. remain[:i] is whitespace too, but for a comma or colon at
+// remain[*delim], if delim isn't nil. Whitespace that fills the buffer,
+// with any comma or colon in it, is dropped when more must be read (see
+// valueEnd). If the comma or colon and the whitespace after it don't fill
+// it, only the whitespace before it is dropped, and *delim is moved with
+// remain; otherwise the comma or colon is dropped too, which dec.delim
+// then records, and *delim is -1.
+func (dec *Decoder) skipSpace(i int, delim *int) (int, bool) {
 	for {
 		for i < len(dec.remain) && spaceTable[dec.remain[i]] {
 			i++
@@ -488,7 +512,19 @@ func (dec *Decoder) skipSpace(i int, drop bool) (int, bool) {
 		}
 		// Keep small whitespace prefixes for Buffered even across short
 		// reads.
-		if drop && len(dec.remain) >= minBufferSize {
+		switch {
+		case len(dec.remain) < minBufferSize:
+		case delim != nil && *delim > 0 && len(dec.remain)-*delim < minBufferSize:
+			d := *delim
+			dec.dropped += int64(d)
+			dec.remain = dec.remain[d:]
+			i -= d
+			*delim = 0
+		default:
+			if delim != nil && *delim >= 0 {
+				dec.delim, dec.delimAt = dec.remain[*delim], dec.offsetAt(*delim)
+				*delim = -1
+			}
 			dec.dropped += int64(len(dec.remain))
 			dec.remain = nil
 			i = 0
@@ -1043,7 +1079,14 @@ func (dec *Decoder) ZeroCopy() { dec.flags |= ZeroCopy }
 // io.EOF counts a comma or colon before it.
 func (dec *Decoder) InputOffset() int64 {
 	offset := dec.valueEnd
-	if dec.hadPeeked || dec.hadEOF {
+	switch {
+	case !dec.hadPeeked && !dec.hadEOF:
+	case dec.delim != 0:
+		offset = dec.delimAt
+		if dec.hadEOF {
+			offset++
+		}
+	default:
 		next := bytes.TrimLeft(dec.remain, " \n\r\t")
 		if len(next) > 0 {
 			offset += dec.dropped + int64(len(dec.remain)-len(next))
