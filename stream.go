@@ -119,7 +119,7 @@ func (dec *Decoder) mismatchWhere() string {
 // the tokens read, not the value being read.
 func (dec *Decoder) valueError(b []byte, depth int) *scanError {
 	_, serr := scanSyntax(b, skipJSONSpace(b, 0), depth+1, maxDepth)
-	if serr != nil && serr.label == "character" && serr.where == whereValueStart {
+	if serr != nil && serr.label == labelCharacter && serr.where == whereValueStart {
 		if t := dec.last(); t != nil && (serr.what == "]" && t.object || serr.what == "}" && !t.object) {
 			serr.where = dec.mismatchWhere()
 		}
@@ -131,31 +131,28 @@ func (dec *Decoder) valueError(b []byte, depth int) *scanError {
 // and the comma or colon before it, which are checked, and the token's
 // kind (see tokenKind), reading more input as needed.
 func (dec *Decoder) next() (i int, kind byte, err error) {
-	i, ok := dec.skipSpace(0, true)
+	i, ok := dec.skipSpace(0, -1)
+	// A comma or colon already read past, with the whitespace after it
+	// that filled the buffer, is no longer in remain (see delim).
+	delim, first := dec.delim, i
+	if ok && delim == 0 {
+		if c := dec.remain[i]; c == ',' || c == ':' {
+			delim = c
+			i, ok = dec.skipSpace(i+1, i)
+		}
+	}
 	if !ok {
 		switch {
+		case delim != 0 && dec.needDelim('"') != delim:
+			// The comma or colon is checked first, as if a string came
+			// next, which always may.
+			return i, 0, dec.delimError(first, '"')
 		case dec.rerr != io.EOF: //nolint:errorlint // only io.EOF itself ends the input
 			return i, 0, dec.rerr
-		case dec.last() == nil:
+		case delim == 0 && dec.last() == nil:
 			return i, 0, io.EOF
 		}
 		return i, 0, &streamEndError{offset: dec.offsetAt(i)}
-	}
-	first := i
-	var delim byte
-	if c := dec.remain[i]; c == ',' || c == ':' {
-		delim = c
-		if i, ok = dec.skipSpace(i+1, false); !ok {
-			// The comma or colon is checked first, as if a string came
-			// next, which always may.
-			if dec.needDelim('"') != delim {
-				return i, 0, dec.delimError(first, '"')
-			}
-			if dec.rerr != io.EOF { //nolint:errorlint // only io.EOF itself ends the input
-				return i, 0, dec.rerr
-			}
-			return i, 0, &streamEndError{offset: dec.offsetAt(i)}
-		}
 	}
 	kind = tokenKind(dec.remain[i])
 	if dec.needDelim(kind) != delim {
@@ -164,9 +161,10 @@ func (dec *Decoder) next() (i int, kind byte, err error) {
 	return i, kind, nil
 }
 
-// delimError returns the *SyntaxError for the comma or colon at remain[i],
-// or the token there if there's neither, which can't come before a token
-// of kind next.
+// delimError returns the *SyntaxError for the comma or colon before the
+// next token, at remain[i] or dropped from it (see delim), or for the token
+// at remain[i] if there's neither, which can't come before a token of kind
+// next.
 func (dec *Decoder) delimError(i int, next byte) error {
 	where := whereValueStart
 	switch dec.needDelim(next) {
@@ -178,6 +176,10 @@ func (dec *Decoder) delimError(i int, next byte) error {
 		} else {
 			where = whereAfterElem
 		}
+	}
+	if dec.delim != 0 {
+		e := scanError{label: labelCharacter, what: string(dec.delim), where: where}
+		return e.decodeSyntaxError(dec.delimAt)
 	}
 	return dec.invalidChar(i, where)
 }
@@ -192,7 +194,7 @@ func (dec *Decoder) readNextValue() ([]byte, error) {
 	for i < len(dec.remain) && spaceTable[dec.remain[i]] {
 		i++
 	}
-	if len(dec.tokens) == 0 && i < len(dec.remain) && dec.remain[i] != ',' && dec.remain[i] != ':' {
+	if len(dec.tokens) == 0 && dec.delim == 0 && i < len(dec.remain) && dec.remain[i] != ',' && dec.remain[i] != ':' {
 		v, end, err := dec.readValue(i, 0)
 		if err != nil {
 			return nil, err

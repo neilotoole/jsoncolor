@@ -200,6 +200,51 @@ func TestDecoder_LongWhitespaceBoundedMemory(t *testing.T) {
 	require.Less(t, after.TotalAlloc-before.TotalAlloc, uint64(run/8), "bytes allocated decoding past the whitespace")
 }
 
+// TestDecoder_LongWhitespaceAfterDelimBoundedMemory checks that a long run
+// of whitespace after a comma or colon, within an array or object read with
+// Token, doesn't grow the Decoder's buffer either (#144), while the next
+// token or value, and InputOffset, are as without it.
+func TestDecoder_LongWhitespaceAfterDelimBoundedMemory(t *testing.T) {
+	const run = 64 << 20
+	for _, tt := range []struct {
+		before, after string
+		calls         string // t for Token, m for More, d for Decode
+		want          any
+	}{
+		{`[1,`, `2]`, "t", 2.0},
+		{`[1,`, `2]`, "mt", 2.0},
+		{`[1,`, `2]`, "d", 2.0},
+		{`{"a":`, `1}`, "t", 1.0},
+		{`{"a":`, `1}`, "md", 1.0},
+	} {
+		dec := jsoncolor.NewDecoder(io.MultiReader(strings.NewReader(tt.before), &spaceReader{n: run}, strings.NewReader(tt.after)))
+		for range 2 {
+			_, err := dec.Token()
+			require.NoError(t, err)
+		}
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		var got any
+		for _, call := range tt.calls {
+			switch call {
+			case 't':
+				tok, err := dec.Token()
+				require.NoError(t, err)
+				got = tok
+			case 'm':
+				require.True(t, dec.More())
+				require.Equal(t, int64(len(tt.before)-1), dec.InputOffset(), "%s: InputOffset after More", tt.calls)
+			case 'd':
+				require.NoError(t, dec.Decode(&got))
+			}
+		}
+		runtime.ReadMemStats(&after)
+		require.Equal(t, tt.want, got, tt.calls)
+		require.Equal(t, int64(len(tt.before)+run+1), dec.InputOffset(), tt.calls)
+		require.Less(t, after.TotalAlloc-before.TotalAlloc, uint64(run/8), "%s: bytes allocated reading past the whitespace", tt.calls)
+	}
+}
+
 // noRefillReader models an open stream whose next bytes have not arrived.
 // Fail instead of blocking if Decode asks for them unnecessarily.
 type noRefillReader struct {

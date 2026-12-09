@@ -219,16 +219,16 @@ A few things are worth knowing:
   `segmentio/encoding` encodes it as a string (`"3s"`) and decodes one too; this package does
   neither.
 - A [`Decoder`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#Decoder) drops a run of
-  whitespace before a value or token, or before the comma or colon before one, once it fills
-  the 32 KiB read buffer, and counts it in
+  whitespace before a value or token, before or after the comma or colon before one, once it
+  fills the 32 KiB read buffer, and counts it in
   [`InputOffset`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#Decoder.InputOffset).
   `encoding/json` buffers all of it until the next value or token: 64 MiB of spaces between
-  two values allocates 256 MiB there, which matters for a stream that sends whitespace as a
-  keep-alive. A run after a comma or colon, within an array or object read with
-  [`Token`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#Decoder.Token), is buffered,
-  as in `encoding/json` ([#144](https://github.com/neilotoole/jsoncolor/issues/144)). The
-  only visible difference: after a run that's dropped, if `Decode` or `Token` returns an
-  error, `io.EOF` included, without reading a value or token, or `More` is called,
+  two values, or after a comma in an array read with
+  [`Token`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#Decoder.Token), allocates
+  256 MiB there, which matters for a stream that sends whitespace as a keep-alive
+  ([#144](https://github.com/neilotoole/jsoncolor/issues/144)). The only visible difference:
+  after a run that's dropped, if `Decode` or `Token` returns an error, `io.EOF` included,
+  without reading a value or token, or `More` is called,
   [`Buffered`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#Decoder.Buffered) starts
   part-way through it, or after it, where `encoding/json`'s starts at its beginning
   ([#109](https://github.com/neilotoole/jsoncolor/issues/109)).

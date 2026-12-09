@@ -406,6 +406,13 @@ type Decoder struct {
 	// that a long run of it doesn't grow the buffer; dropped counts it.
 	valueEnd, dropped int64
 
+	// delim is a comma or colon before the next token, at offset delimAt,
+	// that has been dropped with the whitespace after it, which filled the
+	// buffer, or 0: next checks it, and InputOffset counts it, as if it
+	// were still in remain.
+	delim   byte
+	delimAt int64
+
 	// tokens are the objects and arrays that Token has read into, which
 	// aren't closed yet, the innermost last (see stream.go).
 	tokens []tokenState
@@ -468,14 +475,17 @@ func (dec *Decoder) offsetAt(i int) int64 {
 func (dec *Decoder) advance(i int) {
 	dec.valueEnd = dec.offsetAt(i)
 	dec.dropped = 0
+	dec.delim = 0
 	dec.remain = dec.remain[i:]
 }
 
 // skipSpace returns the offset in remain of the first byte from i that
 // isn't whitespace, reading more input as needed, and false if the input
-// ends first. If drop is set, remain[:i] is whitespace too, and whitespace
-// that fills the buffer is dropped (see valueEnd).
-func (dec *Decoder) skipSpace(i int, drop bool) (int, bool) {
+// ends first. remain[:i] is whitespace too, but for a comma or colon at
+// remain[delim], if delim isn't -1. Whitespace that fills the buffer is
+// dropped (see valueEnd), with the comma or colon, which delim then
+// records.
+func (dec *Decoder) skipSpace(i, delim int) (int, bool) {
 	for {
 		for i < len(dec.remain) && spaceTable[dec.remain[i]] {
 			i++
@@ -488,7 +498,11 @@ func (dec *Decoder) skipSpace(i int, drop bool) (int, bool) {
 		}
 		// Keep small whitespace prefixes for Buffered even across short
 		// reads.
-		if drop && len(dec.remain) >= minBufferSize {
+		if len(dec.remain) >= minBufferSize {
+			if delim >= 0 {
+				dec.delim, dec.delimAt = dec.remain[delim], dec.offsetAt(delim)
+				delim = -1
+			}
 			dec.dropped += int64(len(dec.remain))
 			dec.remain = nil
 			i = 0
@@ -1043,7 +1057,14 @@ func (dec *Decoder) ZeroCopy() { dec.flags |= ZeroCopy }
 // io.EOF counts a comma or colon before it.
 func (dec *Decoder) InputOffset() int64 {
 	offset := dec.valueEnd
-	if dec.hadPeeked || dec.hadEOF {
+	switch {
+	case !dec.hadPeeked && !dec.hadEOF:
+	case dec.delim != 0:
+		offset = dec.delimAt
+		if dec.hadEOF {
+			offset++
+		}
+	default:
 		next := bytes.TrimLeft(dec.remain, " \n\r\t")
 		if len(next) > 0 {
 			offset += dec.dropped + int64(len(dec.remain)-len(next))
