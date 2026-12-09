@@ -432,9 +432,8 @@ func (dec *Decoder) Buffered() io.Reader {
 		// The comma or colon still to be read, which has been dropped
 		// with the whitespace after it (see delim), goes first, so that
 		// what's buffered, and the rest of the input, go on from where the
-		// Decoder is.
-		b := make([]byte, 0, 1+len(dec.remain))
-		return bytes.NewReader(append(append(b, dec.delim), dec.remain...))
+		// Decoder is. remain isn't copied: it may hold much of a value.
+		return io.MultiReader(bytes.NewReader([]byte{dec.delim}), bytes.NewReader(dec.remain))
 	}
 	return bytes.NewReader(dec.remain)
 }
