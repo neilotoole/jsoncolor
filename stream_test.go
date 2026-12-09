@@ -537,3 +537,60 @@ func TestDecoder_ReaderUnexpectedEOF(t *testing.T) {
 		})
 	}
 }
+
+// TestDecoder_ReaderErrorEndsNumber checks that a number at the end of the
+// input read so far is taken as complete only when the reader returns
+// io.EOF itself, as in encoding/json. With any other error the number may
+// have been cut short: Decode returns the error, and decodes nothing. A
+// value cut short by an error that wraps io.EOF returns that error, not
+// io.ErrUnexpectedEOF.
+func TestDecoder_ReaderErrorEndsNumber(t *testing.T) {
+	errDisk := errors.New("disk on fire")
+	wrappedEOF := fmt.Errorf("wrap: %w", io.EOF)
+	wrappedUnexpected := fmt.Errorf("wrap: %w", io.ErrUnexpectedEOF)
+
+	type result struct {
+		v      any
+		err    error
+		offset int64
+	}
+	decode := func(dec interface {
+		Decode(any) error
+		InputOffset() int64
+	},
+	) result {
+		var v any
+		err := dec.Decode(&v)
+		return result{v, err, dec.InputOffset()}
+	}
+
+	for _, tt := range []struct {
+		name string
+		data []string
+		errs []error
+	}{
+		{"number-unexpected", []string{`42`, ``}, []error{nil, io.ErrUnexpectedEOF}},
+		{"number-wrapped-unexpected", []string{`42`, ``}, []error{nil, wrappedUnexpected}},
+		{"number-wrapped-eof", []string{`42`, ``}, []error{nil, wrappedEOF}},
+		{"number-other", []string{`42`, ``}, []error{nil, errDisk}},
+		{"number-eof", []string{`42`, ``}, []error{nil, io.EOF}},
+		{"number-space-unexpected", []string{`42 `, ``}, []error{nil, io.ErrUnexpectedEOF}},
+		{"array-wrapped-eof", []string{`[1,`, ``}, []error{nil, wrappedEOF}},
+		{"array-eof", []string{`[1,`, ``}, []error{nil, io.EOF}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dec := jsoncolor.NewDecoder(&readerSteps{data: tt.data, errs: tt.errs})
+			std := stdjson.NewDecoder(&readerSteps{data: tt.data, errs: tt.errs})
+			for i := range 3 {
+				got, want := decode(dec), decode(std)
+				require.Equal(t, want.v, got.v, "Decode %d", i)
+				if want.err == nil {
+					require.NoError(t, got.err, "Decode %d", i)
+				} else {
+					require.Same(t, want.err, got.err, "Decode %d: %v", i, got.err)
+				}
+				require.Equal(t, want.offset, got.offset, "Decode %d InputOffset", i)
+			}
+		})
+	}
+}
