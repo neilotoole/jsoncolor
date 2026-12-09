@@ -327,7 +327,8 @@ type methodDecoder struct {
 // *UnsupportedValueError: jsontext's message for an error it reads first,
 // with the JSON pointer and offset within r where it gives them, which can
 // blame a different character than jsoncolor's scan (#141), and its own
-// message for a valid first token that doesn't open an object. Members
+// messages for a valid first token that doesn't open an object and for a
+// field of only whitespace. Members
 // nested too deep only in place, below the struct, fail as any output
 // does, with a *SyntaxError at its offset in the output.
 //

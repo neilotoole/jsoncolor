@@ -628,11 +628,13 @@ func TestMarshal_EmbedFallbackDepthMatchesStdlib(t *testing.T) {
 }
 
 // TestMarshal_EmbedFallbackInvalidMatchesStdlib verifies that encoding a
-// RawMessage catch-all field that holds invalid JSON fails as in
-// encoding/json, with jsontext's message, and the pointer and offset within
-// the field where it gives them, which can blame a different character
-// than jsoncolor's scan (#141), and that members nested too deep only below the struct fail with
-// encoding/json's *SyntaxError, at its offset in the output.
+// RawMessage catch-all field that holds invalid JSON, or isn't a JSON
+// object, fails with the error encoding/json returns: for most invalid
+// JSON, jsontext's message, with the pointer and offset within the field
+// where it gives them, which can blame a different character than
+// jsoncolor's scan (#141). It also verifies that members nested too deep
+// only below the struct fail with encoding/json's *SyntaxError, at its
+// offset in the output.
 func TestMarshal_EmbedFallbackInvalidMatchesStdlib(t *testing.T) {
 	type (
 		R struct {
