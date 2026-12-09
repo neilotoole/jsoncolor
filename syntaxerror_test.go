@@ -99,6 +99,15 @@ func TestUnmarshal_MethodEOFOffset(t *testing.T) {
 		require.Equal(t, int64(len(in)), se.Offset, in)
 	}
 
+	// Parse reports it at the end of the value, as a Decoder does, and
+	// not of what follows it.
+	for _, in := range []string{`{} 123`, ` {}  1234567890`, `{}[1,]`, `{}  `} {
+		r, err := jsoncolor.Parse([]byte(in), new(eofMethod), 0)
+		require.ErrorAs(t, err, &se, in)
+		require.Equal(t, int64(len(in)-len(strings.TrimLeft(in, " "))+2), se.Offset, in)
+		require.Equal(t, strings.TrimLeft(strings.TrimLeft(in, " ")[2:], " "), string(r), in)
+	}
+
 	dec := jsoncolor.NewDecoder(strings.NewReader(`7 123 8`))
 	var e eofMethod
 	require.ErrorAs(t, dec.Decode(&e), &se)

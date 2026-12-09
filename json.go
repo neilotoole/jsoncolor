@@ -304,14 +304,19 @@ func parseChecked(b []byte, x interface{}, flags ParseFlags, whole bool) ([]byte
 	// the input, input after the value included. A decoding method's own
 	// *SyntaxError is in a *methodError, and stands, as any other error
 	// does if the input is valid.
-	var serr error
+	// end is where the input checked ends: all of it for Unmarshal, and
+	// the value for Parse, as for a Decoder, whose values Parse decodes.
+	end := len(b)
 	if whole {
-		serr = unmarshalSyntaxError(b)
+		if serr := unmarshalSyntaxError(b); serr != nil {
+			return r, serr
+		}
 	} else {
-		serr = valueSyntaxError(b, 0)
-	}
-	if serr != nil {
-		return r, serr
+		n, serr := scanSyntax(b, skipJSONSpace(b, 0), 1, maxDepth)
+		if serr != nil {
+			return r, serr.decodeSyntaxError(0)
+		}
+		end = n
 	}
 	if e, ok := err.(*stopError); ok { //nolint:errorlint // internal type, never wrapped
 		err = e.err
@@ -320,9 +325,11 @@ func parseChecked(b []byte, x interface{}, flags ParseFlags, whole bool) ([]byte
 	if e, ok := err.(*methodError); ok { //nolint:errorlint // internal type, never wrapped
 		if e.atEnd {
 			// io.EOF from a method: encoding/json gives the end of the
-			// input as the offset, which only here is known (see methodErr).
+			// input checked as the offset, which only here is known (see
+			// methodErr): of all of it for Unmarshal, with any whitespace
+			// after the value, and of the value for a Decoder.
 			if se, ok := e.err.(*SyntaxError); ok { //nolint:errorlint // jsoncolor's own, never wrapped
-				se.Offset = int64(len(b))
+				se.Offset = int64(end)
 			}
 		}
 		err = e.err
