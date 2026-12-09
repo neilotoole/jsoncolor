@@ -25,6 +25,27 @@ type (
 
 func (*uteText) UnmarshalText([]byte) error { return nil }
 
+type (
+	uteByte  uint8
+	uteBytes []uteByte
+	// uteRest's catch-all values are of a named type, and uteRestNum's
+	// are Numbers.
+	uteRest struct {
+		A    int
+		Rest map[string]uteNamedInt `json:",embed"`
+	}
+	uteRestNum struct {
+		Rest map[string]stdjson.Number `json:",embed"`
+	}
+	uteNumInner struct{ Num stdjson.Number }
+	// uteNumEmbed promotes a Number through a nil pointer to an unexported
+	// embedded struct.
+	uteNumEmbed struct {
+		*uteNumInner
+		R int
+	}
+)
+
 type uteT struct {
 	A   int
 	S   []int
@@ -88,6 +109,13 @@ func TestUnmarshal_TypeErrorMatchesStdlib(t *testing.T) {
 		{`"x"`, newOf[uteNamedInt]()},
 		{`"x"`, newOf[int]()},
 		{`[1e1000,2]`, newOf[any]()},
+		{`{"z":"x"}`, newOf[uteRest]()},
+		{`{"A":1,"z":1.5}`, newOf[uteRest]()},
+		{`{"z":true}`, newOf[uteRestNum]()},
+		{`{"z":"x"}`, newOf[uteRestNum]()},
+		{`[1,300]`, newOf[[]uteByte]()},
+		{`[1,"x"]`, newOf[uteBytes]()},
+		{`{"Num":"x","R":1}`, newOf[uteNumEmbed]()},
 		{`{"a":[1,{"b":1e1000}]}`, newOf[any]()},
 	}
 	for _, tc := range tcs {

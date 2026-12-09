@@ -381,7 +381,7 @@ func (d decoder) decodeBytesOf(b []byte, p unsafe.Pointer, t reflect.Type) ([]by
 	if b[0] != '"' {
 		// Go 1.7- behavior: bytes slices may be decoded from array of integers.
 		if len(b) > 0 && b[0] == '[' {
-			return d.decodeSlice(b, p, 1, bytesType, decoder.decodeUint8)
+			return d.decodeSlice(b, p, 1, t, decoder.decodeUint8)
 		}
 		return d.inputError(b, t)
 	}
@@ -1066,13 +1066,15 @@ func (d decoder) decodeStruct(b []byte, p unsafe.Pointer, st *structType) ([]byt
 		if err == nil {
 			continue
 		}
-		if f != nil {
-			err = typedError(err, f.typ)
-		}
 		at := errorAt(value, b)
-		if err == errEmbeddedPointer { //nolint:errorlint // never wrapped
+		switch {
+		case err == errEmbeddedPointer: //nolint:errorlint // never wrapped
 			// encoding/json gives the offset of the value, not past it.
 			err, at = embeddedPointerError(value, st), value
+		case f != nil:
+			err = typedError(err, f.typ)
+		case st.fallback != nil && !st.fallback.raw:
+			err = typedError(err, st.fallback.elemType)
 		}
 		if stopsDecoding(err) {
 			return d.structMemberError(input, b, k, at, err, first)
