@@ -324,17 +324,19 @@ type methodDecoder struct {
 // nests too deep, written after b, the output of the struct and its n
 // members so far, or nil if encoding/json reports none. encoding/json reads
 // r with a jsontext.Decoder of its own and reports its error in an
-// *UnsupportedValueError: for invalid JSON, jsontext's message, with the
-// JSON pointer and offset within r where it gives them, which can blame a
-// different character than jsoncolor's scan (#141). Members nested too
-// deep only in place, below the struct, fail as any output does, with a
-// *SyntaxError at its offset in the output.
+// *UnsupportedValueError: jsontext's message for an error it reads first,
+// with the JSON pointer and offset within r where it gives them, which can
+// blame a different character than jsoncolor's scan (#141), and its own
+// message for a valid first token that doesn't open an object. Members
+// nested too deep only in place, below the struct, fail as any output
+// does, with a *SyntaxError at its offset in the output.
 //
 // Rather than copy jsontext's decoder for an error, r is encoded once more
-// through encoding/json, in a struct nested in as many arrays as the
-// encoder is deep, so that it fails as it would in place (see
-// marshalerToDepthOffset). Without the jsonv2 experiment, encoding/json
-// has no catch-all fields to do that with (see the nojsonv2.go version).
+// through encoding/json, in a struct nested in as many arrays as there are
+// objects and arrays around the struct, so that it fails as it would in
+// place (see marshalerToDepthOffset). Without the jsonv2 experiment,
+// encoding/json has no catch-all fields to do that with (see the
+// nojsonv2.go version).
 func (e encoder) rawFallbackError(b, r []byte, n int) error {
 	arrays := e.depth() - 1 // the struct's own object is counted
 	var x any = struct {
