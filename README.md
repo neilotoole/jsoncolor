@@ -253,6 +253,11 @@ A few things are worth knowing:
   - `json.RawMessage` is an alias of `jsontext.Value` by default, so an error about one
     names `*jsontext.Value` by default and `*json.RawMessage` without the experiment.
   - `Compact`, `HTMLEscape` and `Indent` call `encoding/json`'s, and so behave as it does.
+  - `json.UnmarshalTypeError`'s message is the older implementation's, though its fields are
+    the same: where the field it names ends in an array or slice index, Go 1.27 leaves out
+    "Go struct field", and the older implementation doesn't. Decoding `[1e999]` into an
+    `any` gives `json: cannot unmarshal number 1e999 into .0 of type float64` by default,
+    and `... into Go struct field .0 of type float64` without the experiment.
   - `json.UnmarshalTypeError` has no `Err` field. Where Go 1.27 puts the reason for an
     error there, such as for a struct with a `format` tag option, jsoncolor returns the
     `*UnmarshalTypeError` wrapped in an error whose message adds the reason; `errors.As`
