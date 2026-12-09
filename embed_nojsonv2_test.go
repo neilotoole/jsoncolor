@@ -29,6 +29,7 @@ func TestMarshal_EmbedFallbackInvalidNoJSONv2(t *testing.T) {
 		`{"a":1} x`:          "invalid character 'x' after top-level value",
 		`{"a":` + nest + `}`: "exceeded max depth",
 		`[1]`:                "embedded raw value must be a JSON object",
+		` x`:                 "embedded raw value must be a JSON object",
 		`   `:                "unexpected EOF",
 	} {
 		_, err := jsoncolor.Marshal([]R{{1, stdjson.RawMessage(raw)}})

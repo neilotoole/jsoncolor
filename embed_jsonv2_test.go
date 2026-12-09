@@ -658,8 +658,9 @@ func TestMarshal_EmbedFallbackInvalidMatchesStdlib(t *testing.T) {
 		`{"a":` + nest(9998) + `}`, `{"a":` + nest(9997) + `}`,
 		`{"<":"<","b":` + nest(9998) + `}`, `{"b":` + nest(9998) + `,"a":x}`,
 		`{"b":` + nest(9998) + `x}`,
-		// Not an object.
-		`[1]`, `   `, `"s"`, `[1,}`,
+		// Not an object, and an invalid first token.
+		`[1]`, `   `, `"s"`, `[1,}`, `1 x`, ` x`, `x`, `}`, `"s`, `tru`, `-`,
+		`"\x"`, "\"\t\"",
 		// Valid.
 		`{"a":1}`, "{\"a\":\"\xff\"}", `{"a":1,"a":2}`, `{}`, ` { } `,
 	}

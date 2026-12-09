@@ -178,10 +178,15 @@ func (e encoder) appendRawFallbackMembers(b, r []byte, n int, ind bool) ([]byte,
 		return b, n, &UnsupportedValueError{Str: msg}
 	}
 	s := trimJSONSpace(r)
-	switch {
-	case len(s) == 0:
-		return fail("unexpected EOF")
-	case s[0] != '{':
+	if len(s) == 0 || s[0] != '{' {
+		// encoding/json reads the first token before it checks that it
+		// opens an object, so an invalid one gets jsontext's error.
+		if err := e.rawFallbackError(b, r, n); err != nil {
+			return b, n, err
+		}
+		if len(s) == 0 {
+			return fail("unexpected EOF")
+		}
 		return fail("embedded raw value must be a JSON object")
 	}
 	// Checked by a scan that stops at the depth limit, so that output nested
