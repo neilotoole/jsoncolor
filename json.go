@@ -335,11 +335,11 @@ func Parse(b []byte, x interface{}, flags ParseFlags) ([]byte, error) {
 			err = perr
 		}
 	}
-	err = finishTypeErrorPath(err)
-	switch e := err.(type) { //nolint:errorlint // internal types, never wrapped
-	case *methodError:
+	if e, ok := err.(*stopError); ok { //nolint:errorlint // internal type, never wrapped
 		err = e.err
-	case *formatError:
+	}
+	err = finishTypeErrorPath(err)
+	if e, ok := err.(*methodError); ok { //nolint:errorlint // internal type, never wrapped
 		err = e.err
 	}
 	return r, depthSyntaxError(b, 0, err)

@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"math"
 	"reflect"
 	"strconv"
@@ -502,7 +503,7 @@ func (d decoder) decodeArray(b []byte, p unsafe.Pointer, n int, size uintptr, t 
 				if b, serr = d.afterError(input, b, err); serr != nil {
 					return b, serr
 				}
-				return b, withTypeErrorPath(err, t.String(), "", strconv.Itoa(i))
+				return b, giveWay(withTypeErrorPath(err, t.String(), "", strconv.Itoa(i)), first)
 			}
 			if first == nil {
 				first = withTypeErrorPath(err, t.String(), "", strconv.Itoa(i))
@@ -620,11 +621,15 @@ func (d decoder) decodeSlice(b []byte, p unsafe.Pointer, size uintptr, t reflect
 		b, err = decode(inner, b, unsafe.Pointer(uintptr(s.data)+(uintptr(s.len)*size)))
 		if err != nil {
 			if stopsDecoding(err) {
+				// The element is kept, as far as its decoding got, as in
+				// encoding/json.
+				i := s.len
+				s.len++
 				var serr error
 				if b, serr = d.afterError(input, b, err); serr != nil {
 					return b, serr
 				}
-				return b, withTypeErrorPath(err, t.String(), "", strconv.Itoa(s.len))
+				return b, giveWay(withTypeErrorPath(err, t.String(), "", strconv.Itoa(i)), first)
 			}
 			// The element is kept, as far as its decoding got.
 			if first == nil {
@@ -660,7 +665,10 @@ func (d decoder) decodeMap(b []byte, p unsafe.Pointer, t, kt, vt reflect.Type, d
 	input := b
 
 	if m.IsNil() {
+		// As in encoding/json, the map is made before its first member,
+		// and kept if the decoding stops partway.
 		m = reflect.MakeMap(t)
+		*(*unsafe.Pointer)(p) = unsafe.Pointer(m.Pointer())
 	}
 
 	// first is the first error from a key or a value, which doesn't stop
@@ -676,7 +684,6 @@ func (d decoder) decodeMap(b []byte, p unsafe.Pointer, t, kt, vt reflect.Type, d
 		b = skipSpaces(b)
 
 		if len(b) != 0 && b[0] == '}' {
-			*(*unsafe.Pointer)(p) = unsafe.Pointer(m.Pointer())
 			return b[1:], first
 		}
 
@@ -701,7 +708,7 @@ func (d decoder) decodeMap(b []byte, p unsafe.Pointer, t, kt, vt reflect.Type, d
 			if b, serr = d.afterError(input, b, err); serr != nil {
 				return b, serr
 			}
-			return b, err
+			return b, giveWay(err, first)
 		}
 		keyErr := err
 		if b, err = mapKeyEnd(b); err != nil {
@@ -723,11 +730,14 @@ func (d decoder) decodeMap(b []byte, p unsafe.Pointer, t, kt, vt reflect.Type, d
 
 		if b, err = decodeValue(inner, b, vptr); err != nil {
 			if stopsDecoding(err) {
+				// The value is set, as far as its decoding got, as in
+				// encoding/json.
+				m.SetMapIndex(k, v)
 				var serr error
 				if b, serr = d.afterError(input, b, err); serr != nil {
 					return b, serr
 				}
-				return b, d.mapValueError(err, kt, vt, k)
+				return b, giveWay(d.mapValueError(err, kt, vt, k), first)
 			}
 			// The value is set, as far as its decoding got.
 			if first == nil {
@@ -795,7 +805,10 @@ func (d decoder) decodeMapStringInterface(b []byte, p unsafe.Pointer) ([]byte, e
 
 	m := *(*map[string]interface{})(p)
 	if m == nil {
+		// As for any map (see decodeMap), it's kept if the decoding stops
+		// partway.
 		m = make(map[string]interface{}, 64)
+		*(*map[string]interface{})(p) = m
 	}
 
 	input := b
@@ -811,7 +824,6 @@ func (d decoder) decodeMapStringInterface(b []byte, p unsafe.Pointer) ([]byte, e
 
 		b = skipSpaces(b)
 		if len(b) != 0 && b[0] == '}' {
-			*(*unsafe.Pointer)(p) = *(*unsafe.Pointer)(unsafe.Pointer(&m))
 			return b[1:], first
 		}
 
@@ -827,7 +839,7 @@ func (d decoder) decodeMapStringInterface(b []byte, p unsafe.Pointer) ([]byte, e
 				if b, serr = d.afterError(input, b, err); serr != nil {
 					return b, serr
 				}
-				return b, withTypeErrorPath(err, mapStringInterfaceType.String(), "", key)
+				return b, giveWay(withTypeErrorPath(err, mapStringInterfaceType.String(), "", key), first)
 			}
 			// The value is set, as far as its decoding got.
 			if first == nil {
@@ -932,12 +944,12 @@ func (d decoder) decodeStruct(b []byte, p unsafe.Pointer, st *structType) ([]byt
 	}
 	if st.format != nil {
 		// As in encoding/json, only an object fails, and the decoding
-		// stops there (see formatError); the object is skipped.
+		// stops there (see stopError); the object is skipped.
 		_, r, err := d.parseValue(b)
 		if err != nil {
 			return r, err
 		}
-		return r, &formatError{err: st.format.unmarshalError()}
+		return r, &stopError{err: st.format.unmarshalError()}
 	}
 
 	inner, err := d.enter(b)
@@ -1029,7 +1041,7 @@ func (d decoder) decodeStruct(b []byte, p unsafe.Pointer, st *structType) ([]byt
 			err = embeddedPointerError(value, st)
 		}
 		if stopsDecoding(err) {
-			return d.structMemberError(input, b, st, k, err)
+			return d.structMemberError(input, b, st, k, err, first)
 		}
 		if first == nil {
 			first = withTypeErrorPath(err, st.typ.String(), "", string(k))
@@ -1038,16 +1050,17 @@ func (d decoder) decodeStruct(b []byte, p unsafe.Pointer, st *structType) ([]byt
 }
 
 // structMemberError returns err, from decoding the value of the member
-// named k of the struct st, which starts input, with the input to return
-// (see afterError), and with the member's name added to an
-// *UnmarshalTypeError. b is where decoding stopped.
-func (d decoder) structMemberError(input, b []byte, st *structType, k []byte, err error) ([]byte, error) {
+// named k of the struct st, which starts input, and which stops the
+// decoding, with the input to return (see afterError), and with the
+// member's name added to an *UnmarshalTypeError; or first, the first error
+// from a member before it, if err gives way to it (see giveWay). b is
+// where decoding stopped.
+func (d decoder) structMemberError(input, b []byte, st *structType, k []byte, err, first error) ([]byte, error) {
 	r, serr := d.afterError(input, b, err)
 	if serr != nil {
 		return r, serr
 	}
-
-	return r, withTypeErrorPath(err, st.typ.String(), "", string(k))
+	return r, giveWay(withTypeErrorPath(err, st.typ.String(), "", string(k)), first)
 }
 
 // decodeEmbeddedStructPointer decodes b into the field at offset in the
@@ -1259,8 +1272,9 @@ func (d decoder) decodeJSONUnmarshaler(b []byte, p unsafe.Pointer, t reflect.Typ
 		return b, err
 	}
 
-	um, _ := reflect.NewAt(t, p).Interface().(Unmarshaler)
-	return b, methodErr(um.UnmarshalJSON(v))
+	x := reflect.NewAt(t, p).Interface()
+	um, _ := x.(Unmarshaler)
+	return b, d.methodErr(x, um.UnmarshalJSON(v))
 }
 
 // methodError holds an error that a value's own decoding method returned:
@@ -1274,11 +1288,28 @@ type methodError struct{ err error }
 
 func (e *methodError) Error() string { return e.err.Error() }
 
-// methodErr returns err, an error from a value's decoding method, in a
-// *methodError, or nil if err is nil.
-func methodErr(err error) error {
-	if err == nil {
+// methodErr returns err, an error from the decoding method of x, a pointer
+// to the value being decoded, as the decoders return it, or nil if err is
+// nil. As encoding/json (Go 1.27) treats it:
+//
+//   - io.EOF itself means the value ended early: it's the *SyntaxError for
+//     that, in a *methodError, which doesn't stop the decoding as a syntax
+//     error in the input does (see stopsDecoding).
+//   - A syntax or I/O error from a jsontext.Decoder stops the decoding,
+//     with jsoncolor's own error for it (see methodStopError).
+//   - Any other error is returned as it is, in a *methodError.
+func (d decoder) methodErr(x any, err error) error {
+	switch err {
+	case nil:
 		return nil
+	case io.EOF: //nolint:errorlint // encoding/json converts only io.EOF itself
+		// Its offset there is the end of the input, which isn't known
+		// here, as for jsoncolor's other syntax errors from decoding
+		// (#90).
+		return &methodError{err: newSyntaxError("unexpected end of JSON input", 0)}
+	}
+	if serr := d.methodStopError(x, err); serr != nil {
+		return serr
 	}
 	return &methodError{err: err}
 }
@@ -1306,8 +1337,9 @@ func (d decoder) decodeTextUnmarshaler(b []byte, p unsafe.Pointer, t reflect.Typ
 		if err != nil {
 			return b, err
 		}
-		tu, _ := reflect.NewAt(t, p).Interface().(encoding.TextUnmarshaler)
-		return b, methodErr(tu.UnmarshalText(s))
+		x := reflect.NewAt(t, p).Interface()
+		tu, _ := x.(encoding.TextUnmarshaler)
+		return b, d.methodErr(x, tu.UnmarshalText(s))
 	case '{':
 		value = valueObject
 	case '[':

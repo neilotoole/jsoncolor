@@ -2,6 +2,8 @@ package jsoncolor_test
 
 import (
 	"errors"
+	"fmt"
+	"io"
 	"strings"
 	"testing"
 
@@ -411,4 +413,98 @@ func TestUnmarshal_SyntaxErrorPartial(t *testing.T) {
 		require.ErrorAs(t, err, &se)
 		require.Equal(t, "keep", v)
 	})
+}
+
+type (
+	contEOFJSON struct{}
+	contEOFText struct{}
+)
+
+func (*contEOFJSON) UnmarshalJSON([]byte) error { return io.EOF }
+
+func (*contEOFText) UnmarshalText([]byte) error { return io.EOF }
+
+// TestUnmarshal_ContinueMethodEOF checks that io.EOF from a value's
+// UnmarshalJSON or UnmarshalText method is the *SyntaxError for input that
+// ends early, as in encoding/json, which doesn't stop the decoding, and
+// isn't io.EOF from Decoder.Decode, which would end the stream there.
+func TestUnmarshal_ContinueMethodEOF(t *testing.T) {
+	type W struct {
+		J contEOFJSON
+		T contEOFText
+		Y int
+	}
+	for _, in := range []string{`{"J":1,"Y":9}`, `{"T":"x","Y":9}`} {
+		t.Run(in, func(t *testing.T) {
+			var v W
+			err := jsoncolor.Unmarshal([]byte(in), &v)
+			var se *jsoncolor.SyntaxError
+			require.ErrorAs(t, err, &se)
+			require.EqualError(t, err, "unexpected end of JSON input")
+			require.Equal(t, 9, v.Y)
+		})
+	}
+
+	t.Run("stream", func(t *testing.T) {
+		dec := jsoncolor.NewDecoder(strings.NewReader(`{"J":1} {"Y":2}`))
+		var v W
+		err := dec.Decode(&v)
+		var se *jsoncolor.SyntaxError
+		require.ErrorAs(t, err, &se)
+		require.NoError(t, dec.Decode(&v))
+		require.Equal(t, 2, v.Y)
+	})
+
+	t.Run("wrapped", func(t *testing.T) {
+		// Only io.EOF itself: an error that wraps it is the method's own.
+		var v struct {
+			W contWrappedEOF
+		}
+		err := jsoncolor.Unmarshal([]byte(`{"W":1}`), &v)
+		require.ErrorIs(t, err, io.EOF)
+		var se *jsoncolor.SyntaxError
+		require.False(t, errors.As(err, &se))
+	})
+}
+
+type contWrappedEOF struct{}
+
+func (*contWrappedEOF) UnmarshalJSON([]byte) error { return fmt.Errorf("wrapped: %w", io.EOF) }
+
+// TestUnmarshal_FormatGivesWay checks that the error for an object decoded
+// into a struct with json/v2's format option, which stops the decoding,
+// gives way to an error recorded before it, as in encoding/json.
+func TestUnmarshal_FormatGivesWay(t *testing.T) {
+	type F struct {
+		X int `json:",format:foo"`
+	}
+	type N struct {
+		B int
+		F F
+		C int
+	}
+	type W struct {
+		A int
+		F F
+		N N
+		Y int
+	}
+	tests := []struct {
+		in, field string
+	}{
+		{`{"A":"bad","F":{"X":1},"Y":9}`, "A"},
+		{`{"A":"bad","N":{"B":"bad","F":{"X":1},"C":1},"Y":9}`, "A"},
+		{`{"N":{"B":"bad","F":{"X":1},"C":1},"Y":9}`, "N.B"},
+		{`{"N":{"F":{"X":1},"C":1},"Y":9}`, "N.F"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.in, func(t *testing.T) {
+			var v W
+			err := jsoncolor.Unmarshal([]byte(tt.in), &v)
+			requireTypeError(t, err, tt.field)
+			// The decoding stops all the same.
+			require.Zero(t, v.N.C)
+			require.Zero(t, v.Y)
+		})
+	}
 }

@@ -8,7 +8,6 @@ import (
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
 	"errors"
-	"io"
 	"reflect"
 	"strings"
 	"sync"
@@ -102,24 +101,44 @@ func (d decoder) decodeJSONUnmarshalerFrom(b []byte, p unsafe.Pointer, t reflect
 		}
 		return r, errUnsupportedMutation
 	}
-	switch err.(type) { //nolint:errorlint // encoding/json converts only these, unwrapped
-	case *jsonv2.SemanticError, *jsontext.SyntacticError:
+	if _, ok := err.(*jsonv2.SemanticError); ok { //nolint:errorlint // encoding/json converts only these, unwrapped
 		// A new error, which, like jsoncolor's own, gets the path of the
 		// value: encoding/json's has the path in the document, which the
 		// method's decoder shares there.
 		return r, legacyUnmarshalError(x, err, opts)
 	}
-	if err == io.EOF { //nolint:errorlint // encoding/json converts only io.EOF itself
-		// encoding/json reserves io.EOF for the end of a stream: from a
-		// method, it means the value ended early. Its offset there is the
-		// end of the input, which isn't known here, as for jsoncolor's
-		// other syntax errors from decoding (#90).
-		// It's the method's error, so it doesn't stop the decoding, as a
-		// syntax error in the input does (see stopsDecoding).
-		return r, methodErr(newSyntaxError("unexpected end of JSON input", 0))
-	}
-	return r, methodErr(err)
+	return r, d.methodErr(x, err)
 }
+
+// methodStopError returns the error that stops the decoding for err, from
+// the decoding method of x, if encoding/json (Go 1.27) stops for it, or
+// nil. It stops for a *jsontext.SyntacticError, which it converts to a
+// *SyntaxError (see legacyUnmarshalError), and for an I/O error from a
+// jsontext.Decoder, which it returns as the error that holds, overriding
+// an error recorded before it (see stopError). Neither can come from the
+// input, which jsoncolor has checked: a method gets them from a decoder
+// of its own, or by reading past its value.
+func (d decoder) methodStopError(x any, err error) error {
+	if _, ok := err.(*jsontext.SyntacticError); ok { //nolint:errorlint // encoding/json stops only for the error itself
+		return legacyUnmarshalError(x, err, unmarshalerFromOptions(d.flags, false))
+	}
+	if reflect.TypeOf(err) == jsontextIOErrorType {
+		return &stopError{err: errors.Unwrap(err), override: true}
+	}
+	return nil
+}
+
+// jsontextIOErrorType is the type of a jsontext.Decoder's error for one
+// from its reader, which is unexported.
+var jsontextIOErrorType = func() reflect.Type {
+	_, err := jsontext.NewDecoder(failingReader{}).ReadToken()
+	return reflect.TypeOf(err)
+}()
+
+// failingReader is an io.Reader that always fails.
+type failingReader struct{}
+
+func (failingReader) Read([]byte) (int, error) { return 0, errors.New("failingReader") }
 
 // legacyUnmarshalError returns err, a json/v2 error from the
 // UnmarshalJSONFrom method of the value x points to, as encoding/json

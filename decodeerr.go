@@ -4,13 +4,15 @@ import "errors"
 
 // stopsDecoding reports whether err, from decoding a value, stops the
 // decoding of the input. As in Go 1.27's encoding/json, only a syntax
-// error, a value nested too deeply, and an object decoded into a struct
-// with json/v2's format option (see formatError) do. Any other error, such
-// as an *UnmarshalTypeError, an unknown field with DisallowUnknownFields,
-// or an error from a value's own decoding method, is recorded by the
-// object or array the value is in, which decodes the rest of its members,
-// and returns the first such error once it's done (#129). The value is
-// left as it was, or as far as its decoding got.
+// error, a value nested too deeply, and a *stopError do: an object decoded
+// into a struct with json/v2's format option, or what encoding/json treats
+// as a syntax or I/O error from a value's own decoding method (see
+// methodErr). Any other error, such as an *UnmarshalTypeError, an unknown
+// field with DisallowUnknownFields, or another error from a decoding
+// method, is recorded by the object or array the value is in, which
+// decodes the rest of its members, and returns the first such error once
+// it's done (#129). The value is left as it was, or as far as its decoding
+// got.
 //
 // A decoder that returns such an error returns with it the input after
 // its value, as it does without an error.
@@ -19,26 +21,42 @@ import "errors"
 // method may return a *SyntaxError, in a *methodError, and an
 // *UnmarshalTypeError may wrap one.
 func stopsDecoding(err error) bool {
-	switch e := err.(type) { //nolint:errorlint // only the error itself decides
-	case *SyntaxError, *decodeDepthError, *formatError:
+	switch err.(type) { //nolint:errorlint // only the error itself decides
+	case *SyntaxError, *decodeDepthError, *stopError:
 		return true
-	case *pathTypeError:
-		_, ok := e.outer.(*formatError) //nolint:errorlint // internal type, never wrapped
-		return ok
 	}
 	return false
 }
 
-// formatError holds the error for an object decoded into a struct with
-// json/v2's format option (see unsupportedFormat), which stops the
-// decoding, as in encoding/json (see stopsDecoding). It unwraps to the
-// error, so that the path of the field is added to the
-// *UnmarshalTypeError in it, and Parse returns the error it holds.
-type formatError struct{ err error }
+// stopError holds err, an error that stops the decoding (see
+// stopsDecoding) other than one in the input, which Parse returns. The
+// decoders of objects and arrays add the path of a member to err (see
+// withTypeErrorPath).
+//
+// Unless override is set, err gives way to an error recorded before it,
+// which is returned in its place (see giveWay): encoding/json reports the
+// error for the format option only if there is no earlier one. A syntax or
+// I/O error from a decoding method overrides an earlier error, as one in
+// the input does.
+type stopError struct {
+	err      error
+	override bool
+}
 
-func (e *formatError) Error() string { return e.err.Error() }
+func (e *stopError) Error() string { return e.err.Error() }
 
-func (e *formatError) Unwrap() error { return e.err }
+// giveWay returns err, from a member of an object or array, which stops
+// its decoding, or, if err gives way to an earlier error (see stopError)
+// and first, the first error from a member before it, is set, first in
+// its place, still stopping the decoding. err has the member's part of the
+// path already, which first, with its own, doesn't get.
+func giveWay(err, first error) error {
+	if e, ok := err.(*stopError); ok && !e.override && first != nil { //nolint:errorlint // internal type, never wrapped
+		e.err = first
+		return e
+	}
+	return err
+}
 
 // errEmbeddedPointer is returned, with the input after the value, by the
 // decoder of a field promoted through a nil pointer to an unexported

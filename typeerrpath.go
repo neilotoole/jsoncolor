@@ -33,8 +33,11 @@ func (p *pathTypeError) Error() string { return p.finish().Error() }
 // whether it is or holds an *UnmarshalTypeError of jsoncolor's own, not
 // one a value's decoding method returned, which is in a *methodError.
 func hasTypeErrorPath(err error) bool {
-	if _, ok := err.(*pathTypeError); ok { //nolint:errorlint // internal type, never wrapped
+	switch e := err.(type) { //nolint:errorlint // internal types, never wrapped
+	case *pathTypeError:
 		return true
+	case *stopError:
+		return hasTypeErrorPath(e.err)
 	}
 	var e *UnmarshalTypeError
 	return errors.As(err, &e)
@@ -45,6 +48,10 @@ func hasTypeErrorPath(err error) bool {
 // to an *UnmarshalTypeError (see typeErrorPart), if err has one (see
 // hasTypeErrorPath).
 func withTypeErrorPath(err error, structPrefix, structSuffix, field string) error {
+	if e, ok := err.(*stopError); ok { //nolint:errorlint // internal type, never wrapped
+		e.err = withTypeErrorPath(e.err, structPrefix, structSuffix, field)
+		return e
+	}
 	part := typeErrorPart{structPrefix: structPrefix, structSuffix: structSuffix, field: field}
 	if p, ok := err.(*pathTypeError); ok { //nolint:errorlint // internal type, never wrapped
 		p.parts = append(p.parts, part)
