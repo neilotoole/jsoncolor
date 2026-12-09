@@ -68,6 +68,9 @@ const (
 
 // ParseFlags is a type used to represent configuration options that can be
 // applied when parsing json input.
+//
+// Bits 15 to 30 hold the decoder's own state (see decodeInternalFlags),
+// which Parse ignores in the flags it's given, so new flags go below them.
 type ParseFlags int
 
 const (
@@ -201,7 +204,11 @@ func marshalPooled(x interface{}, indentr *Indenter) ([]byte, error) {
 
 // Unmarshal is documented at https://golang.org/pkg/encoding/json/#Unmarshal
 func Unmarshal(b []byte, x interface{}) error {
-	r, err := Parse(b, x, 0)
+	// As Parse does, without its call.
+	r, err := parse(b, x, 0)
+	if err != nil {
+		err = finishTypeErrorPath(err)
+	}
 	if len(r) != 0 {
 		var e *SyntaxError
 		if !errors.As(err, &e) {
@@ -217,11 +224,23 @@ func Unmarshal(b []byte, x interface{}) error {
 // Parse behaves like Unmarshal but the caller can pass a set of flags to
 // configure the parsing behavior.
 func Parse(b []byte, x interface{}, flags ParseFlags) ([]byte, error) {
+	r, err := parse(b, x, flags&^decodeInternalFlags)
+	if err != nil {
+		err = finishTypeErrorPath(err)
+	}
+	return r, err
+}
+
+// parse is Parse, for a value at the depth that flags holds, which a
+// decoder that decodes into an interface holding a pointer passes on. An
+// *UnmarshalTypeError's path is left in a *pathTypeError, for the decoders
+// around the value to add to.
+func parse(b []byte, x interface{}, flags ParseFlags) ([]byte, error) {
 	t := reflect.TypeOf(x)
 	p := (*iface)(unsafe.Pointer(&x)).ptr
 
 	if t == nil || p == nil || t.Kind() != reflect.Pointer {
-		_, r, err := parseValue(skipSpaces(b))
+		_, r, err := parseValueAt(skipSpaces(b), decoder{flags: flags}.depth())
 		r = skipSpaces(r)
 		if err != nil {
 			return r, err
@@ -274,7 +293,11 @@ func (dec *Decoder) Decode(v interface{}) error {
 	if err != nil {
 		return err
 	}
-	_, err = Parse(raw, v, dec.flags)
+	// As Parse does, without its call: the Decoder's flags are only those
+	// its methods set.
+	if _, err = parse(raw, v, dec.flags); err != nil {
+		err = finishTypeErrorPath(err)
+	}
 	return err
 }
 

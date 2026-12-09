@@ -41,7 +41,10 @@ func skipSpacesN(b []byte) ([]byte, int) {
 //
 // Because it only works with base 10 the function is also significantly faster
 // than strconv.ParseInt.
-func parseInt(b []byte, t reflect.Type) (int64, []byte, error) {
+//
+// depth is that of the value, within objects and arrays, which a value that
+// isn't a number is parsed at for its error (see inputErrorAt).
+func parseInt(b []byte, t reflect.Type, depth int) (int64, []byte, error) {
 	var value int64
 	var count int
 
@@ -64,7 +67,7 @@ func parseInt(b []byte, t reflect.Type) (int64, []byte, error) {
 		for _, d := range b[1:] {
 			if d < '0' || d > '9' {
 				if count == 0 {
-					bs, err := inputError(b, t)
+					bs, err := inputErrorAt(b, t, depth)
 					return 0, bs, err
 				}
 				break
@@ -97,7 +100,7 @@ func parseInt(b []byte, t reflect.Type) (int64, []byte, error) {
 		for _, d := range b {
 			if d < '0' || d > '9' {
 				if count == 0 {
-					bs, err := inputError(b, t)
+					bs, err := inputErrorAt(b, t, depth)
 					return 0, bs, err
 				}
 				break
@@ -131,8 +134,8 @@ func parseInt(b []byte, t reflect.Type) (int64, []byte, error) {
 	return value, b[count:], nil
 }
 
-// parseUint is like parseInt but for unsigned integers.
-func parseUint(b []byte, t reflect.Type) (uint64, []byte, error) {
+// parseUint is like parseInt but for unsigned integers, and depth too.
+func parseUint(b []byte, t reflect.Type, depth int) (uint64, []byte, error) {
 	const maxVal = math.MaxUint64
 	const lim = maxVal / 10
 
@@ -150,7 +153,7 @@ func parseUint(b []byte, t reflect.Type) (uint64, []byte, error) {
 	for _, d := range b {
 		if d < '0' || d > '9' {
 			if count == 0 {
-				bs, err := inputError(b, t)
+				bs, err := inputErrorAt(b, t, depth)
 				return 0, bs, err
 			}
 			break
@@ -529,7 +532,9 @@ func appendCoerceInvalidUTF8(b, s []byte) []byte {
 	return b
 }
 
-func parseObject(b []byte) ([]byte, []byte, error) {
+// parseObject parses the JSON object at the start of b, whose members are
+// depth objects and arrays deep (see parseValueAt).
+func parseObject(b []byte, depth int) ([]byte, []byte, error) {
 	if len(b) < 2 {
 		return nil, b[len(b):], unexpectedEOF(b)
 	}
@@ -586,7 +591,7 @@ func parseObject(b []byte) ([]byte, []byte, error) {
 		}
 		b = skipSpaces(b[1:])
 
-		_, b, err = parseValue(b)
+		_, b, err = parseValueAt(b, depth)
 		if err != nil {
 			return nil, b, err
 		}
@@ -595,7 +600,9 @@ func parseObject(b []byte) ([]byte, []byte, error) {
 	}
 }
 
-func parseArray(b []byte) ([]byte, []byte, error) {
+// parseArray parses the JSON array at the start of b, whose elements are
+// depth objects and arrays deep (see parseValueAt).
+func parseArray(b []byte, depth int) ([]byte, []byte, error) {
 	if len(b) < 2 {
 		return nil, b[len(b):], unexpectedEOF(b)
 	}
@@ -638,7 +645,7 @@ func parseArray(b []byte) ([]byte, []byte, error) {
 			}
 		}
 
-		_, b, err = parseValue(b)
+		_, b, err = parseValueAt(b, depth)
 		if err != nil {
 			return nil, b, err
 		}
@@ -647,13 +654,29 @@ func parseArray(b []byte) ([]byte, []byte, error) {
 	}
 }
 
+// parseValue parses the JSON value at the start of b, a value at the top
+// level: see parseValueAt.
 func parseValue(b []byte) ([]byte, []byte, error) {
+	return parseValueAt(b, 0)
+}
+
+// parseValueAt parses the JSON value at the start of b, returning it and
+// the rest of b. The value is within depth objects and arrays: one that
+// opens more than maxDepth fails with the *SyntaxError of depthError, as
+// encoding/json fails, and so the recursion here is bounded.
+func parseValueAt(b []byte, depth int) ([]byte, []byte, error) {
 	if len(b) != 0 {
 		switch b[0] {
 		case '{':
-			return parseObject(b)
+			if depth >= maxDepth {
+				return nil, b, depthError(b)
+			}
+			return parseObject(b, depth+1)
 		case '[':
-			return parseArray(b)
+			if depth >= maxDepth {
+				return nil, b, depthError(b)
+			}
+			return parseArray(b, depth+1)
 		case '"':
 			return parseString(b)
 		case 'n':
