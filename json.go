@@ -493,11 +493,12 @@ func (dec *Decoder) advance(i int) {
 // skipSpace returns the offset in remain of the first byte from i that
 // isn't whitespace, reading more input as needed, and false if the input
 // ends first. remain[:i] is whitespace too, but for a comma or colon at
-// remain[*delim], if delim isn't nil. Whitespace that fills the buffer is
-// dropped (see valueEnd). If what fills it is the whitespace before the
-// comma or colon, that's all that's dropped, and *delim is moved with
-// remain; otherwise the comma or colon is dropped too, which dec.delim
-// then records, and *delim is -1.
+// remain[*delim], if delim isn't nil. Whitespace that fills the buffer,
+// with any comma or colon in it, is dropped (see valueEnd). If the comma
+// or colon and the whitespace after it don't fill it, only the whitespace
+// before it is dropped, and *delim is moved with remain; otherwise the
+// comma or colon is dropped too, which dec.delim then records, and *delim
+// is -1.
 func (dec *Decoder) skipSpace(i int, delim *int) (int, bool) {
 	for {
 		for i < len(dec.remain) && spaceTable[dec.remain[i]] {
