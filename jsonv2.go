@@ -134,9 +134,11 @@ func (d decoder) decodeJSONUnmarshalerFrom(b []byte, p unsafe.Pointer, t reflect
 	if _, ok := err.(*jsonv2.SemanticError); ok && !shared { //nolint:errorlint // encoding/json converts only these, unwrapped
 		// From a decoder of the value alone, whose path is within the
 		// value: a new error, which, like jsoncolor's own, gets the path
-		// of the value, as encoding/json's has it from the document's
-		// decoder, where the method decoded with that. One the method
-		// built, which encoding/json adds nothing to, gets it too.
+		// of the value, Field and Struct, as encoding/json's has it from
+		// the document's decoder, where the method decoded with that, but
+		// jsoncolor's Offset and Type, as on master. One the method built,
+		// which encoding/json adds nothing to, gets them too: the two
+		// look alike on a decoder of the value alone.
 		return r, legacyUnmarshalError(x, err, opts)
 	}
 	return r, d.methodErr(x, err)
