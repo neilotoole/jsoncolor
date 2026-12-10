@@ -60,3 +60,57 @@ func BenchmarkUnmarshalJSONFrom(b *testing.B) {
 		}
 	}
 }
+
+// ubmItem is a struct without methods, of which BenchmarkUnmarshalJSONFromSparse
+// decodes many before a value with UnmarshalJSONFrom.
+type ubmItem struct {
+	ID   int
+	Name string
+	Tags []string
+	Vals []float64
+}
+
+// BenchmarkUnmarshalJSONFromSparse measures a document with one value
+// decoded through UnmarshalJSONFrom, after 1,000 objects that aren't,
+// against encoding/json, and the same document without the value.
+func BenchmarkUnmarshalJSONFromSparse(b *testing.B) {
+	var sb strings.Builder
+	sb.WriteString(`{"Items":[`)
+	for i := range 1000 {
+		if i > 0 {
+			sb.WriteByte(',')
+		}
+		sb.WriteString(`{"ID":` + strconv.Itoa(i) + `,"Name":"item ` + strconv.Itoa(i) +
+			`","Tags":["a","bb","ccc"],"Vals":[1.5,2.25,3e5,-4]}`)
+	}
+	sb.WriteString(`]`)
+	plain := []byte(sb.String() + `}`)
+	withFrom := []byte(sb.String() + `,"M":{"x":[1,2,3]}}`)
+	type doc struct {
+		Items []ubmItem
+		M     *ubmFrom
+	}
+	for _, in := range []struct {
+		name string
+		in   []byte
+	}{{"method-at-end", withFrom}, {"no-method", plain}} {
+		for _, lib := range []struct {
+			name      string
+			unmarshal func([]byte, any) error
+		}{
+			{"jsoncolor", jsoncolor.Unmarshal},
+			{"stdlib", stdjson.Unmarshal},
+		} {
+			b.Run(in.name+"/"+lib.name, func(b *testing.B) {
+				b.SetBytes(int64(len(in.in)))
+				b.ReportAllocs()
+				for b.Loop() {
+					var d doc
+					if err := lib.unmarshal(in.in, &d); err != nil {
+						b.Fatal(err)
+					}
+				}
+			})
+		}
+	}
+}

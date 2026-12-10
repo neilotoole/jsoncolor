@@ -8,6 +8,7 @@ import (
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -80,41 +81,44 @@ func TestUnmarshal_MethodErrorMatchesStdlib(t *testing.T) {
 	}
 }
 
-// TestUnmarshal_UnmarshalJSONFromErrorPath pins the path in an
-// *UnmarshalTypeError that an UnmarshalJSONFrom method gets from decoding
-// with json/v2 (which, with encoding/json's options, converts its error):
-// the path in the method's decoder. In encoding/json that decoder is the
-// document's, so the path is the value's in the document. In jsoncolor
-// it's the value's own decoder, and the path is within the value, as are
-// its InputOffset and StackPointer. The error is the method's, which
-// jsoncolor returns as it is (#125), and so doesn't add the value's path
-// to. Giving the method's decoder the value's position in the document is
-// tracked in #139.
+// TestUnmarshal_UnmarshalJSONFromErrorPath: an *UnmarshalTypeError that an
+// UnmarshalJSONFrom method gets from decoding with json/v2, on the decoder
+// it's given, has the path and offset in the document, as in encoding/json,
+// whose decoder of the document the method reads there too (#139).
 func TestUnmarshal_UnmarshalJSONFromErrorPath(t *testing.T) {
 	testCases := []struct {
 		name string
 		in   string
 		dst  func() any
-		// The path encoding/json reports.
-		stdField string
 	}{
-		{name: "top", in: `{"N":"s"}`, dst: func() any { return &meFromV2{} }, stdField: "N"},
-		{name: "field", in: `{"X":{"N":"s"}}`, dst: func() any { return &struct{ X meFromV2 }{} }, stdField: "X.N"},
+		{name: "top", in: `{"N":"s"}`, dst: func() any { return &meFromV2{} }},
+		{name: "field", in: `{"X":{"N":"s"}}`, dst: func() any { return &struct{ X meFromV2 }{} }},
 		{name: "nested-field", in: `{"A":{"X":{"N":"s"}}}`, dst: func() any {
 			return &struct{ A struct{ X meFromV2 } }{}
-		}, stdField: "A.X.N"},
-		{name: "pointer-field", in: `{"X":{"N":"s"}}`, dst: func() any { return &struct{ X *meFromV2 }{} }, stdField: "X.N"},
-		{name: "slice", in: `[{"N":"s"}]`, dst: func() any { return &[]meFromV2{} }, stdField: "0.N"},
+		}},
+		{name: "pointer-field", in: `{"X":{"N":"s"}}`, dst: func() any { return &struct{ X *meFromV2 }{} }},
+		{name: "slice", in: `[{"N":"s"}]`, dst: func() any { return &[]meFromV2{} }},
+		{name: "slice-index", in: `[{"N":1}, {"N":2} ,{"N":"s"}]`, dst: func() any { return &[]meFromV2{} }},
+		{name: "map", in: `{"k": {"N":"s"}}`, dst: func() any { return &map[string]meFromV2{} }},
+		{name: "after-unknown", in: `{"U":[1,{"a":[]}],"X":{"N":"s"}}`, dst: func() any { return &struct{ X meFromV2 }{} }},
+		{name: "padded", in: " \n{ \"X\" :\t{ \"N\" : \"s\" } } ", dst: func() any { return &struct{ X meFromV2 }{} }},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			var want, got *json.UnmarshalTypeError
-			require.True(t, errors.As(json.Unmarshal([]byte(tc.in), tc.dst()), &want))
-			require.True(t, errors.As(jsoncolor.Unmarshal([]byte(tc.in), tc.dst()), &got))
-			require.Equal(t, tc.stdField, want.Field)
-			require.Equal(t, "N", got.Field)
-			require.Equal(t, want.Value, got.Value)
-			require.Equal(t, want.Type, got.Type)
+			wantErr := json.Unmarshal([]byte(tc.in), tc.dst())
+			gotErr := jsoncolor.Unmarshal([]byte(tc.in), tc.dst())
+			require.True(t, errors.As(wantErr, &want), "encoding/json: %v", wantErr)
+			require.True(t, errors.As(gotErr, &got), "jsoncolor: %v", gotErr)
+			require.Equal(t, *want, *got)
+			require.Equal(t, wantErr.Error(), gotErr.Error())
+
+			wantErr = json.NewDecoder(strings.NewReader(tc.in)).Decode(tc.dst())
+			gotErr = jsoncolor.NewDecoder(strings.NewReader(tc.in)).Decode(tc.dst())
+			require.True(t, errors.As(wantErr, &want), "encoding/json Decoder: %v", wantErr)
+			require.True(t, errors.As(gotErr, &got), "jsoncolor Decoder: %v", gotErr)
+			require.Equal(t, *want, *got, "Decoder")
+			require.Equal(t, wantErr.Error(), gotErr.Error(), "Decoder")
 		})
 	}
 }

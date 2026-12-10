@@ -577,18 +577,19 @@ func (*ufDeclineEditText) UnmarshalJSONFrom(*jsontext.Decoder) error {
 	return errors.ErrUnsupported
 }
 
-// TestUnmarshal_UnmarshalJSONFromDeclinedEdits pins a difference from
-// encoding/json (#152), as TestUnmarshal_MethodEditsInput does: when an
-// UnmarshalJSONFrom method declines, the UnmarshalText decoding falls back
-// to gets a slice of the input, not a copy, so changing it makes
-// jsoncolor report a *SyntaxError in place of the method's error.
+// TestUnmarshal_UnmarshalJSONFromDeclinedEdits: when an UnmarshalJSONFrom
+// method declines, the UnmarshalText decoding falls back to gets a copy of
+// its bytes, which the document decoder reads (#139), so changing them
+// doesn't change the input, and jsoncolor returns the method's error, as
+// encoding/json does, rather than a *SyntaxError about the changed bytes
+// (#152).
 func TestUnmarshal_UnmarshalJSONFromDeclinedEdits(t *testing.T) {
 	const doc = `"x"`
 	want := stdjson.Unmarshal([]byte(doc), new(ufDeclineEditText))
 	require.ErrorIs(t, want, errUFRejected)
 
-	got := jsoncolor.Unmarshal([]byte(doc), new(ufDeclineEditText))
-	var syntaxErr *stdjson.SyntaxError
-	require.ErrorAs(t, got, &syntaxErr)
-	require.Equal(t, int64(2), syntaxErr.Offset)
+	in := []byte(doc)
+	got := jsoncolor.Unmarshal(in, new(ufDeclineEditText))
+	require.True(t, got == error(errUFRejected), "got %T: %v", got, got) //nolint:errorlint // the same error
+	require.Equal(t, doc, string(in), "input changed")
 }

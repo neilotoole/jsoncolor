@@ -70,3 +70,15 @@ func methodSemanticError(any, error, ParseFlags) error { return nil }
 // invalid RawMessage catch-all's error as Go 1.27 does by default, so
 // jsoncolor reports its own (see the jsonv2.go version).
 func (encoder) rawFallbackError(_, _ []byte, _ int) error { return nil }
+
+// docDecoder is never made without the jsonv2 experiment, where no type
+// has UnmarshalJSONFrom (see the jsonv2.go version).
+type docDecoder struct{}
+
+// newDocDecoder is never called without the jsonv2 experiment (see
+// reachesUnmarshalerFrom).
+func newDocDecoder([]byte, bool) *docDecoder { return nil }
+
+// guardsInput reports false: without the jsonv2 experiment there's no
+// document decoder to guard the input for (see the jsonv2.go version).
+func (*docDecoder) guardsInput() bool { return false }

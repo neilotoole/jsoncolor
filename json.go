@@ -267,7 +267,7 @@ func marshalPooled(x interface{}, indentr *Indenter) ([]byte, error) {
 
 // Unmarshal is documented at https://golang.org/pkg/encoding/json/#Unmarshal
 func Unmarshal(b []byte, x interface{}) error {
-	r, err := parseChecked(b, x, 0, true)
+	r, err := parseChecked(b, x, 0, true, true)
 	if err == nil && len(r) != 0 {
 		// Input after the value, which the check of the whole input
 		// reports, as encoding/json does.
@@ -285,16 +285,18 @@ func validTarget(x interface{}) bool {
 // Parse behaves like Unmarshal but the caller can pass a set of flags to
 // configure the parsing behavior.
 func Parse(b []byte, x interface{}, flags ParseFlags) ([]byte, error) {
-	return parseChecked(b, x, flags, false)
+	return parseChecked(b, x, flags, false, false)
 }
 
 // parseChecked is Parse, and Unmarshal but for input after the value. When
 // decoding fails, it checks the input as encoding/json does before decoding
 // it: all of it if whole is set, as for Unmarshal, and otherwise the value
 // only, as for Parse, which leaves what follows as the rest. The input is
-// scanned only then, once.
-func parseChecked(b []byte, x interface{}, flags ParseFlags, whole bool) ([]byte, error) {
-	r, err := parse(b, x, flags&^decodeInternalFlags)
+// scanned only then, once. bounded is set if b is the value alone, as for
+// a Decoder, or whole is: then an UnmarshalJSONFrom method's decoder needn't
+// find where the value ends (see docDecoder).
+func parseChecked(b []byte, x interface{}, flags ParseFlags, whole, bounded bool) ([]byte, error) {
+	r, err := parse(b, x, flags&^decodeInternalFlags, bounded)
 	if err == nil {
 		return r, nil
 	}
@@ -350,8 +352,20 @@ func parseChecked(b []byte, x interface{}, flags ParseFlags, whole bool) ([]byte
 }
 
 // parse is Parse, but returns an error from a value's decoding method in a
-// *methodError, for a decoder to return as it is.
-func parse(b []byte, x interface{}, flags ParseFlags) ([]byte, error) {
+// *methodError, for a decoder to return as it is. whole is set if b is the
+// whole of the input, as for Unmarshal, rather than a value that input may
+// follow, as for Parse.
+func parse(b []byte, x interface{}, flags ParseFlags, whole bool) ([]byte, error) {
+	return decoder{flags: flags}.parse(b, x, true, whole)
+}
+
+// parse decodes b into the value x points to, as the package-level parse
+// does, with d's state. root is set for the input a decode started with,
+// whose offsets an UnmarshalJSONFrom method's decoder has: only then is a
+// docDecoder made for it, if d has none and the value may need one, of
+// the whole of b if whole is set, and else of its first value. A value
+// parsed within the input, as through an interface, shares d's.
+func (d decoder) parse(b []byte, x interface{}, root, whole bool) ([]byte, error) {
 	t := reflect.TypeOf(x)
 	p := (*iface)(unsafe.Pointer(&x)).ptr
 
@@ -371,8 +385,11 @@ func parse(b []byte, x interface{}, flags ParseFlags) ([]byte, error) {
 		c = constructCachedCodec(t, cache)
 	}
 
+	if root && d.doc == nil && c.reachesFrom {
+		d.doc = newDocDecoder(b, whole)
+	}
 	v := skipSpaces(b)
-	r, err := c.decode(decoder{flags: flags}, v, p)
+	r, err := c.decode(d, v, p)
 	if err != nil {
 		// An *UnmarshalTypeError for the value itself, not one nested in
 		// it, has no object or array to record the input its Offset is at
@@ -472,7 +489,8 @@ func (dec *Decoder) Decode(v interface{}) error {
 		return err
 	}
 	dec.hadPeeked, dec.hadEOF = false, false
-	_, err = Parse(raw, v, dec.flags)
+	// Parse, of raw, which holds only the value.
+	_, err = parseChecked(raw, v, dec.flags, false, true)
 	return err
 }
 
