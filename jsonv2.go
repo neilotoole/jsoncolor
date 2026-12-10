@@ -488,3 +488,24 @@ func (e encoder) rawFallbackError(b, r []byte, n int) error {
 	}
 	return nil
 }
+
+// marshalerToValue returns the value of type t at p, whose reflect.Value is
+// v, as the value for encoding/json to marshal with t's MarshalJSONTo
+// method. For an addressable value (canAddr) whose method has a value
+// receiver (pointer not set), that's a *T pointing to the value: boxing the
+// value itself, as v.Interface() does, copies it, and encoding/json copies
+// it again to make it addressable (#162). *T's method set has the same
+// MarshalJSONTo, which encoding/json calls first; and where the method
+// declines with errors.ErrUnsupported, encoding/json goes on to *T's other
+// methods for an addressable value, as through the pointer, and only to
+// T's for one that isn't, as for the value itself. A pointer or interface
+// type is passed as before, as is a type whose *T lacks the method, as a
+// struct made by reflect.StructOf can (see methodOf).
+func marshalerToValue(v reflect.Value, p unsafe.Pointer, t reflect.Type, pointer, canAddr bool) any {
+	if canAddr && !pointer && t.Kind() != reflect.Pointer && t.Kind() != reflect.Interface {
+		if x, ok := reflect.NewAt(t, p).Interface().(jsonv2.MarshalerTo); ok {
+			return x
+		}
+	}
+	return v.Interface()
+}

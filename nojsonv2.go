@@ -2,7 +2,10 @@
 
 package jsoncolor
 
-import "reflect"
+import (
+	"reflect"
+	"unsafe"
+)
 
 // Without the jsonv2 experiment there are no MarshalJSONTo or
 // UnmarshalJSONFrom methods to recognize; see jsonv2.go. A nil type is
@@ -82,3 +85,9 @@ func newDocDecoder([]byte, bool) *docDecoder { return nil }
 // guardsInput reports false: without the jsonv2 experiment there's no
 // document decoder to guard the input for (see the jsonv2.go version).
 func (*docDecoder) guardsInput() bool { return false }
+
+// marshalerToValue returns v.Interface(): without the jsonv2 experiment, no
+// type has MarshalJSONTo (see the jsonv2.go version).
+func marshalerToValue(v reflect.Value, _ unsafe.Pointer, _ reflect.Type, _, _ bool) any {
+	return v.Interface()
+}
