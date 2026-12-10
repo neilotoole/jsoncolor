@@ -5,6 +5,7 @@ import (
 	"io"
 	"reflect"
 	"strconv"
+	"unsafe"
 )
 
 // This file has the Decoder's Token and More, and the state that they and
@@ -227,7 +228,7 @@ func (dec *Decoder) Token() (Token, error) {
 		return nil, dec.err
 	}
 	dec.rerr = nil
-	tok, err := dec.readToken()
+	tok, num, err := dec.readToken()
 	if err != nil {
 		if _, ok := err.(*streamEndError); ok { //nolint:errorlint // internal type, never wrapped
 			// As in encoding/json, which reports only io.EOF if the input
@@ -242,8 +243,8 @@ func (dec *Decoder) Token() (Token, error) {
 		return nil, err
 	}
 	dec.hadPeeked, dec.hadEOF = false, false
-	if raw, ok := tok.([]byte); ok {
-		return dec.numberToken(raw)
+	if num != nil {
+		return dec.numberToken(num)
 	}
 	return tok, nil
 }
@@ -261,48 +262,49 @@ func (dec *Decoder) numberToken(raw []byte) (Token, error) {
 	return f, nil
 }
 
-// readToken reads the next token, returning a number as its bytes, for
-// Token to convert after the token has been read.
-func (dec *Decoder) readToken() (Token, error) {
+// readToken reads the next token, returning a number as its bytes, num, for
+// Token to convert after the token has been read. (Returned as a Token, the
+// bytes would be boxed, an allocation for every number.)
+func (dec *Decoder) readToken() (tok Token, num []byte, err error) {
 	i, kind, err := dec.next()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	t := dec.last()
 	switch kind {
 	case '{', '[':
 		switch {
 		case dec.needName():
-			return nil, dec.structuralError(i, "object member name must be a string")
+			return nil, nil, dec.structuralError(i, "object member name must be a string")
 		case len(dec.tokens) == maxDepth:
-			return nil, dec.structuralError(i, maxDepthMessage)
+			return nil, nil, dec.structuralError(i, maxDepthMessage)
 		}
 		if t != nil {
 			t.n++
 		}
 		dec.tokens = append(dec.tokens, tokenState{object: kind == '{'})
 		dec.advance(i + 1)
-		return Delim(kind), nil
+		return Delim(kind), nil, nil
 	case '}', ']':
 		switch {
 		case t == nil || t.object != (kind == '}'):
-			return nil, dec.mismatchError(i)
+			return nil, nil, dec.mismatchError(i)
 		case t.object && t.n%2 == 1:
-			return nil, dec.structuralError(i, "missing value after object name")
+			return nil, nil, dec.structuralError(i, "missing value after object name")
 		}
 		dec.tokens = dec.tokens[:len(dec.tokens)-1]
 		dec.advance(i + 1)
-		return Delim(kind), nil
+		return Delim(kind), nil, nil
 	case 0:
-		return nil, dec.invalidChar(i, whereValueStart)
+		return nil, nil, dec.invalidChar(i, whereValueStart)
 	}
 
 	v, end, err := dec.readValue(i, len(dec.tokens))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if kind != '"' && dec.needName() {
-		return nil, dec.structuralError(i, "object member name must be a string")
+		return nil, nil, dec.structuralError(i, "object member name must be a string")
 	}
 	dec.advance(end)
 	if t != nil {
@@ -310,19 +312,25 @@ func (dec *Decoder) readToken() (Token, error) {
 	}
 	switch kind {
 	case 'n':
-		return nil, nil //nolint:nilnil // a JSON null is a nil Token, as in encoding/json
+		return nil, nil, nil // a JSON null is a nil Token, as in encoding/json
 	case 't':
-		return true, nil
+		return true, nil, nil
 	case 'f':
-		return false, nil
+		return false, nil, nil
 	case '0':
-		return v, nil
+		return nil, v, nil
 	}
-	var s string
-	if _, err := parse(v, &s, 0); err != nil {
-		return nil, err
+	// Unquoted as decodeString does, but into a string that doesn't escape,
+	// as it would through parse, an allocation for every string.
+	b, _, isNew, err := parseStringUnquote(v, nil)
+	if err != nil {
+		return nil, nil, err
 	}
-	return s, nil
+	if isNew {
+		// b is a new slice, which the string can share.
+		return unsafe.String(unsafe.SliceData(b), len(b)), nil, nil
+	}
+	return string(b), nil, nil
 }
 
 // More is documented at https://golang.org/pkg/encoding/json/#Decoder.More
