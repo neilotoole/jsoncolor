@@ -1672,7 +1672,9 @@ func (e encoder) encodeRawMessage(b []byte, p unsafe.Pointer) ([]byte, error) {
 		// encoding/json encodes a RawMessage through its MarshalJSON
 		// method, so it is checked as that method's output is.
 		var err error
-		if s, err = e.parseMarshaled(b, v, reflect.ValueOf(v)); err != nil {
+		// The message as a reflect.Value, for an error, in place: boxing
+		// it, as reflect.ValueOf does, would allocate for every message.
+		if s, err = e.parseMarshaled(b, v, reflect.NewAt(rawMessageType, p).Elem()); err != nil {
 			return b, err
 		}
 	}
@@ -1732,6 +1734,12 @@ type rawFrame struct {
 	count    int
 }
 
+// tokenizerPool holds the Tokenizers appendRawMessageTokens reads with: one
+// for each call, for every MarshalJSON output and RawMessage, would be on
+// the heap, since a Tokenizer's stack is in its own memory, which escape
+// analysis takes as the Tokenizer escaping (#99).
+var tokenizerPool = sync.Pool{New: func() any { return new(Tokenizer) }}
+
 // appendRawMessageTokens re-encodes the JSON in s, appending the result to b.
 // It preserves the source ordering of object keys while applying the
 // encoder's colorization and indentation. The output is byte-for-byte
@@ -1759,7 +1767,12 @@ func (e encoder) appendRawMessageTokens(b, s []byte) ([]byte, error) {
 	// one scan of the message spares checking each string for them.
 	lineTerms := bytes.IndexByte(s, 0xE2) >= 0
 
-	tok := NewTokenizer(s)
+	tok, _ := tokenizerPool.Get().(*Tokenizer)
+	tok.Reset(s)
+	defer func() {
+		tok.Reset(nil) // not to keep s
+		tokenizerPool.Put(tok)
+	}()
 	for tok.Next() {
 		d := tok.Delim
 
@@ -1954,7 +1967,7 @@ func (e encoder) encodeJSONMarshaler(b []byte, p unsafe.Pointer, t reflect.Type,
 		}
 	}
 
-	m, _ := v.Interface().(Marshaler)
+	m, _ := methodReceiver(v, p, t, pointer).(Marshaler)
 	j, err := m.MarshalJSON()
 	if err != nil {
 		return b, marshalerError(v, err, "MarshalJSON")
@@ -2107,7 +2120,7 @@ func (e encoder) encodeTextMarshaler(b []byte, p unsafe.Pointer, t reflect.Type,
 		}
 	}
 
-	tm, _ := v.Interface().(encoding.TextMarshaler)
+	tm, _ := methodReceiver(v, p, t, pointer).(encoding.TextMarshaler)
 	s, err := tm.MarshalText()
 	if err != nil {
 		return b, marshalerError(v, err, "MarshalText")
@@ -2130,13 +2143,28 @@ func (e encoder) encodeTextAppender(b []byte, p unsafe.Pointer, t reflect.Type, 
 		}
 	}
 
-	ta, _ := v.Interface().(encoding.TextAppender)
+	ta, _ := methodReceiver(v, p, t, pointer).(encoding.TextAppender)
 	s, err := ta.AppendText(nil)
 	if err != nil {
 		return b, marshalerError(v, err, "AppendText")
 	}
 
 	return e.appendMarshaledText(b, s), nil
+}
+
+// methodReceiver returns the value of type t at p, whose reflect.Value is
+// v, as an interface to call a marshaling method of t's with: v itself, or,
+// for a value whose method has a value receiver (pointer not set), a *T
+// pointing to it, whose method set holds T's value methods. Boxing the value
+// itself, as v.Interface() does, would copy it to memory of its own on
+// every call, where a pointer is held in the interface as it is; the method
+// then gets a copy of its receiver, as it would anyway (#99). A pointer or
+// interface type is held in an interface as it is already.
+func methodReceiver(v reflect.Value, p unsafe.Pointer, t reflect.Type, pointer bool) any {
+	if !pointer && t.Kind() != reflect.Pointer && t.Kind() != reflect.Interface {
+		return reflect.NewAt(t, p).Interface()
+	}
+	return v.Interface()
 }
 
 // appendMarshaledText appends text produced by MarshalText or AppendText as a
