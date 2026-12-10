@@ -498,18 +498,31 @@ var marshalerToOpts = [2]jsonv2.Options{
 }
 
 // marshalTo writes x to buf as encoding/json's Encoder.Encode does, with
-// HTML escaping if escapeHTML is set, but without the newline after it:
-// Encode marshals x with jsonv2.MarshalEncode and the Encoder's options,
-// which MarshalWrite does too, converting the error the same way, without
-// the Encoder each call would need, or the options SetEscapeHTML joins
-// (#162).
+// HTML escaping if escapeHTML is set, but without the newline after it.
+// Encode marshals x with jsonv2.MarshalEncode on a jsontext.Encoder with the
+// Encoder's options; so does marshalTo, on one of its own, from a pool, with
+// those options made once, without the Encoder each call would need, or
+// the options SetEscapeHTML joins (#162). jsonv2.MarshalWrite would differ:
+// it has its encoder leave out the newline, so that a MarshalJSONTo method
+// making an encoder with the options of the one it's given would too.
 func marshalTo(buf *bytes.Buffer, x any, escapeHTML bool) error {
 	i := 0
 	if escapeHTML {
 		i = 1
 	}
-	return jsonv2.MarshalWrite(buf, x, marshalerToOpts[i])
+	enc, _ := marshalerToEncPool.Get().(*jsontext.Encoder)
+	enc.Reset(buf, marshalerToOpts[i])
+	err := jsonv2.MarshalEncode(enc, x)
+	enc.Reset(io.Discard) // not to keep buf
+	marshalerToEncPool.Put(enc)
+	if err == nil && buf.Len() > 0 && buf.Bytes()[buf.Len()-1] == '\n' {
+		buf.Truncate(buf.Len() - 1)
+	}
+	return err
 }
+
+// marshalerToEncPool holds the jsontext.Encoders marshalTo writes with.
+var marshalerToEncPool = sync.Pool{New: func() any { return new(jsontext.Encoder) }}
 
 // marshalerToValue returns the value of type t at p, whose reflect.Value is
 // v, as the value for encoding/json to marshal with t's MarshalJSONTo

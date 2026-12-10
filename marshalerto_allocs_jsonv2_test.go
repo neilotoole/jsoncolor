@@ -8,6 +8,7 @@ import (
 	"encoding/json/jsontext"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -258,5 +259,31 @@ func TestMarshal_MarshalJSONToDeclineAddressable(t *testing.T) {
 			require.Equal(t, wantErr, gotErr)
 			require.Equal(t, string(want), string(got))
 		})
+	}
+}
+
+// mtoSide's MarshalJSONTo writes, as a string, what an encoder made with
+// the options of the one it's given writes for null.
+type mtoSide struct{}
+
+func (mtoSide) MarshalJSONTo(enc *jsontext.Encoder) error {
+	var side bytes.Buffer
+	if err := jsontext.NewEncoder(&side, enc.Options()).WriteToken(jsontext.Null); err != nil {
+		return err
+	}
+	return enc.WriteToken(jsontext.String(side.String()))
+}
+
+// TestMarshal_MarshalJSONToOptions: a MarshalJSONTo method gets an encoder
+// with the options encoding/json's Encoder gives it, which, unlike
+// json/v2's MarshalWrite, don't leave out the newline after a top-level
+// value (#162).
+func TestMarshal_MarshalJSONToOptions(t *testing.T) {
+	for _, v := range []any{mtoSide{}, []mtoSide{{}}, &struct{ F mtoSide }{}} {
+		var want bytes.Buffer
+		require.NoError(t, stdjson.NewEncoder(&want).Encode(v))
+		got, err := jsoncolor.Marshal(v)
+		require.NoError(t, err)
+		require.Equal(t, strings.TrimSuffix(want.String(), "\n"), string(got))
 	}
 }
