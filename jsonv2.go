@@ -195,9 +195,10 @@ func (failingReader) Read([]byte) (int, error) { return 0, errors.New("failingRe
 // in place, such as its Err, and a *SyntacticError that a *SemanticError's
 // Err is. A copy is converted instead, so that an error the method may
 // return again, or to other goroutines, is left as it is (#125); the
-// result is the same. An error the method changes after returning it may
-// be converted differently than in encoding/json, which converts it once
-// decoding is done: such a method breaks the contract of the error.
+// result is the same. The result matches encoding/json's only if the
+// error stays as it was until decoding returns: encoding/json converts it
+// then, and an error the method changes after returning it may be
+// converted differently.
 func legacyUnmarshalError(x any, err error, opts jsonv2.Options) error {
 	conv := err
 	var unsupported error
