@@ -328,9 +328,9 @@ type methodDecoder struct {
 // with the JSON pointer and offset within r where it gives them, which can
 // blame a different character than jsoncolor's scan (#141), and its own
 // messages for a valid first token that doesn't open an object and for a
-// field of only whitespace. Members
-// nested too deep only in place, below the struct, fail as any output
-// does, with a *SyntaxError at its offset in the output.
+// field of only whitespace. Members nested too deep only in place, below
+// the struct, fail as any output does, with a *SyntaxError at its offset
+// in the output.
 //
 // Rather than copy jsontext's decoder for an error, r is encoded once more
 // through encoding/json, in a struct nested in as many arrays as there are
