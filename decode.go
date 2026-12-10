@@ -1336,6 +1336,9 @@ func (d decoder) methodErr(x any, err error) error {
 	if serr := d.methodStopError(x, err); serr != nil {
 		return serr
 	}
+	if conv := methodSemanticError(x, err, d.flags); conv != nil {
+		err = conv
+	}
 	return &methodError{err: err}
 }
 

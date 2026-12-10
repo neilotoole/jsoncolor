@@ -147,6 +147,19 @@ func (d decoder) methodStopError(x any, err error) error {
 	return nil
 }
 
+// methodSemanticError returns err, from the UnmarshalJSON or UnmarshalText
+// method of the value x points to, as encoding/json returns it if it is a
+// *jsonv2.SemanticError, which encoding/json converts as Unmarshal returns
+// (see legacyUnmarshalError), or nil (#154). Like any error from the
+// method, the result is returned as it is (see methodError): encoding/json
+// adds no path to it.
+func methodSemanticError(x any, err error, flags ParseFlags) error {
+	if _, ok := err.(*jsonv2.SemanticError); !ok { //nolint:errorlint // encoding/json converts only these, unwrapped
+		return nil
+	}
+	return legacyUnmarshalError(x, err, unmarshalerFromOptions(flags, false))
+}
+
 // jsontextIOErrorType is the type of a jsontext.Decoder's error for one
 // from its reader, which is unexported.
 var jsontextIOErrorType = func() reflect.Type {
