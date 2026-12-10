@@ -77,7 +77,9 @@ var (
 //   - Its own error is returned as encoding/json returns it: as it is
 //     (see methodError), but for json/v2's errors, which are converted to
 //     encoding/json's as the decoding returns (see methodSemanticError), and
-//     io.EOF, which means the value ended early.
+//     io.EOF, which means the value ended early. From a decoder of the
+//     value alone (below), a json/v2 error is converted at once, so that
+//     it gets the path of the value, as jsoncolor's own errors do.
 //
 // Where there's no document decoder, the method reads a decoder of the
 // value alone, whose state is that of a top-level value: with the string
@@ -94,7 +96,8 @@ func (d decoder) decodeJSONUnmarshalerFrom(b []byte, p unsafe.Pointer, t reflect
 	x := reflect.NewAt(t, p).Interface()
 	u, _ := x.(jsonv2.UnmarshalerFrom)
 	dec := d.doc.at(v, stringTag, opts)
-	if dec == nil {
+	shared := dec != nil
+	if !shared {
 		// A decoder of each value, since a decoder passed to a method
 		// can't be reset for the next (Decoder.Reset panics for it). It
 		// reads a copy of v, since the method may change the memory it
@@ -128,8 +131,22 @@ func (d decoder) decodeJSONUnmarshalerFrom(b []byte, p unsafe.Pointer, t reflect
 		}
 		return r, errUnsupportedMutation
 	}
+	if _, ok := err.(*jsonv2.SemanticError); ok && !shared { //nolint:errorlint // encoding/json converts only these, unwrapped
+		// From a decoder of the value alone, whose path is within the
+		// value: a new error, which, like jsoncolor's own, gets the path
+		// of the value, as encoding/json's has it from the document's
+		// decoder, where the method decoded with that. One the method
+		// built, which encoding/json adds nothing to, gets it too.
+		return r, legacyUnmarshalError(x, err, opts)
+	}
 	return r, d.methodErr(x, err)
 }
+
+// guardsInput reports whether a method that may change the input it gets,
+// UnmarshalJSON or UnmarshalText, gets a copy of it instead: while a
+// document decoder may yet read the input (see docDecoder), which a change
+// would make it fail to.
+func (dd *docDecoder) guardsInput() bool { return dd != nil && !dd.lost }
 
 // docDecoder is the document's own jsontext.Decoder, which the
 // UnmarshalJSONFrom method of each value in a decode reads, as in

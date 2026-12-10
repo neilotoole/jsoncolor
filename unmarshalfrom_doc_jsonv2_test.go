@@ -224,3 +224,82 @@ func TestParse_UnmarshalJSONFromRest(t *testing.T) {
 		require.Equal(t, tc.rest, string(rest))
 	}
 }
+
+// udCompactJSON's UnmarshalJSON compacts the bytes it gets in place, which
+// a method may do (#152).
+type udCompactJSON struct{}
+
+func (*udCompactJSON) UnmarshalJSON(b []byte) error {
+	v := jsontext.Value(b)
+	return v.Compact()
+}
+
+// TestUnmarshal_UnmarshalJSONFromAfterEditingMethod: an UnmarshalJSON
+// method that changes the bytes it gets doesn't change what the document
+// decoder reads, which it hasn't read yet, so that the UnmarshalJSONFrom
+// methods after it still read the document decoder, at their position in
+// the document, as in encoding/json.
+func TestUnmarshal_UnmarshalJSONFromAfterEditingMethod(t *testing.T) {
+	type pair struct {
+		Z udCompactJSON
+		R udPos
+	}
+	tests := []struct {
+		name string
+		in   string
+		new  func() any
+	}{
+		{"field", `{"Z": [1, 2,  3] ,"R":1}`, func() any { return new(pair) }},
+		{"slice", `[{"Z":[1, 2],"R":1},{"Z":[3],"R":4},{"Z":[5 ],"R":6}]`, func() any { return new([]pair) }},
+		{"far", `{"Z": [1,  2],"P":"` + strings.Repeat(" ", 70000) + `","R":1}`, func() any { return new(pair) }},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			want, got := tc.new(), tc.new()
+			require.NoError(t, stdjson.Unmarshal([]byte(tc.in), want))
+			in := []byte(tc.in)
+			require.NoError(t, jsoncolor.Unmarshal(in, got))
+			require.Equal(t, want, got)
+			require.Equal(t, tc.in, string(in), "input changed")
+		})
+	}
+}
+
+// udV2Err's UnmarshalJSONFrom decodes its value into an int with json/v2,
+// with json/v2's own errors, which encoding/json converts.
+type udV2Err int
+
+func (u *udV2Err) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+	var n int
+	err := jsonv2.UnmarshalDecode(dec, &n, stdjson.ReportErrorsWithLegacySemantics(false))
+	*u = udV2Err(n)
+	return err
+}
+
+// TestUnmarshal_UnmarshalJSONFromFallbackErrorPath: where a method reads a
+// decoder of its value alone, with the string option or through an
+// interface, a json/v2 error it gets from decoding is converted at once,
+// and gets the path of the value, as jsoncolor's own errors do, which is
+// the path encoding/json gives it from its decoder of the document.
+func TestUnmarshal_UnmarshalJSONFromFallbackErrorPath(t *testing.T) {
+	type tagged struct {
+		X udV2Err `json:",string"`
+	}
+	tests := []struct {
+		name string
+		new  func() any
+	}{
+		{"string-option", func() any { return new(tagged) }},
+		{"interface", func() any { return &struct{ X any }{X: new(udV2Err)} }},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var want, got *stdjson.UnmarshalTypeError
+			require.ErrorAs(t, stdjson.Unmarshal([]byte(`{"X":true}`), tc.new()), &want)
+			require.ErrorAs(t, jsoncolor.Unmarshal([]byte(`{"X":true}`), tc.new()), &got)
+			require.Equal(t, want.Field, got.Field)
+			require.Equal(t, want.Struct, got.Struct)
+			require.Equal(t, want.Value, got.Value)
+		})
+	}
+}

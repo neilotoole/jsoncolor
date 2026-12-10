@@ -1299,7 +1299,13 @@ func (d decoder) decodeJSONUnmarshaler(b []byte, p unsafe.Pointer, t reflect.Typ
 	um, _ := x.(Unmarshaler)
 	// Capped, as encoding/json's is: a method that appends to v would
 	// otherwise write over the input after it, which is still to decode.
-	return b, d.methodErr(x, unsupportedMethodErr(um.UnmarshalJSON(v[:len(v):len(v)]), "UnmarshalJSON"))
+	in := v[:len(v):len(v)]
+	if d.doc.guardsInput() {
+		// A copy: the method may change what it gets, which a document
+		// decoder may yet read.
+		in = append([]byte(nil), v...)
+	}
+	return b, d.methodErr(x, unsupportedMethodErr(um.UnmarshalJSON(in), "UnmarshalJSON"))
 }
 
 // methodError holds an error that a value's own decoding method returned:
@@ -1388,9 +1394,13 @@ func (d decoder) decodeTextUnmarshaler(b []byte, p unsafe.Pointer, t reflect.Typ
 		_, _, err := parseNull(v)
 		return b, err
 	case '"':
-		s, _, _, err := parseStringUnquote(v, nil)
+		s, _, isNew, err := parseStringUnquote(v, nil)
 		if err != nil {
 			return b, err
+		}
+		if !isNew && d.doc.guardsInput() {
+			// A copy, as for UnmarshalJSON (see decodeJSONUnmarshaler).
+			s = append([]byte(nil), s...)
 		}
 		x := reflect.NewAt(t, p).Interface()
 		tu, _ := x.(encoding.TextUnmarshaler)
