@@ -13,7 +13,7 @@ import (
 
 // TestUnmarshal_EmbedFallbackRawNotObject verifies that decoding into a
 // RawMessage catch-all field whose content does not end with a closing
-// brace fails, rather than panicking as Go 1.27.4's encoding/json does.
+// brace fails, rather than panicking as Go 1.27.5's encoding/json does.
 func TestUnmarshal_EmbedFallbackRawNotObject(t *testing.T) {
 	type R struct {
 		R jsoncolor.RawMessage `json:",embed"`
@@ -29,7 +29,7 @@ func TestUnmarshal_EmbedFallbackRawNotObject(t *testing.T) {
 // TestUnmarshal_EmbedFallbackUnexportedNilPointer verifies that a member
 // for a catch-all field promoted through a nil pointer to an unexported
 // embedded struct fails, as any field there does, rather than panicking as
-// Go 1.27.4's encoding/json does: with an *UnmarshalTypeError, after which
+// Go 1.27.5's encoding/json does: with an *UnmarshalTypeError, after which
 // the rest of the object is decoded (#129).
 func TestUnmarshal_EmbedFallbackUnexportedNilPointer(t *testing.T) {
 	type inner struct {

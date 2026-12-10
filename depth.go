@@ -164,8 +164,13 @@ func (e *depthError) cycleError() error {
 			k.len = v.Len()
 		}
 		if _, ok := seen[k]; ok {
-			// encoding/json leaves Value unset for a cycle.
-			return &UnsupportedValueError{Str: "encountered a cycle via " + v.Type().String()}
+			// As in Go 1.27.5's encoding/json, Value is the pointer, map
+			// or slice found again (golang.org/issue/82079); Go 1.27.0 to
+			// 1.27.4's default encoding/json leaves it unset.
+			return &UnsupportedValueError{
+				Value: reflect.ValueOf(v.Interface()),
+				Str:   "encountered a cycle via " + v.Type().String(),
+			}
 		}
 		seen[k] = struct{}{}
 	}

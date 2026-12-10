@@ -131,7 +131,7 @@ func (MaEmbedAppend) AppendText(b []byte) ([]byte, error) { return append(b, 'a'
 // TestMarshal_MethodStructOf: a struct made by reflect.StructOf can have a
 // method promoted from an embedded field that its pointer doesn't, so the
 // method is called on the value itself, not through a pointer to it (#99),
-// as before. Go 1.27.4's encoding/json calls it through the pointer, and
+// as before. Go 1.27.5's encoding/json calls it through the pointer, and
 // panics.
 func TestMarshal_MethodStructOf(t *testing.T) {
 	tests := []struct {

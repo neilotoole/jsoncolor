@@ -29,6 +29,9 @@ jobs:
     - uses: actions/setup-go@v5
       with:
         go-version: ${{ matrix.go-version }}
+        # The latest patch release, not the runner's cached one: jsoncolor
+        # follows the latest encoding/json, which patch releases change.
+        check-latest: true
 
     - name: Get dependencies
       run: |
@@ -59,6 +62,7 @@ jobs:
     - uses: actions/setup-go@v5
       with:
         go-version: '1.27'
+        check-latest: true
 
     - name: Build
       run: go build -v ./...

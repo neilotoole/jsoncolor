@@ -11,9 +11,11 @@ package json
 
 import (
 	"bytes"
+	"go/version"
 	"math"
 	"math/rand"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -112,6 +114,38 @@ func TestCompactAndIndent(t *testing.T) {
 				t.Errorf("%s: Indent error: %v", tt.Where, err)
 			} else if got := buf.String(); got != strings.TrimRight(tt.indent, " \n\r\t") {
 				t.Errorf("%s: Compact:\n\tgot:  %s\n\twant: %s", tt.Where, indentNewlines(got), indentNewlines(tt.indent))
+			}
+		})
+	}
+}
+
+func TestIndentPrefix(t *testing.T) {
+	skipKnown(t) // jsoncolor: see knownDiffs
+	// jsoncolor: Indent is encoding/json's, which before Go 1.27.5
+	// overwrites trailing whitespace with a non-space prefix or indent, and
+	// with an empty indent loops forever (golang.org/issue/81547). A devel
+	// toolchain, whose version doesn't say whether it has the fix, is
+	// skipped too, rather than risk a test that never ends.
+	if v := runtime.Version(); !version.IsValid(v) || version.Compare(v, "go1.27.5") < 0 {
+		t.Skipf("encoding/json's Indent is fixed in Go 1.27.5; this is %s", v)
+	}
+	tests := []struct {
+		CaseName
+		src, prefix, indent string
+		want                string
+	}{
+		{Name(""), "[1,[2]]", ">", "--", "[\n>--1,\n>--[\n>----2\n>--]\n>]"},
+		{Name(""), "[1,2]\n  ", ">", "--", "[\n>--1,\n>--2\n>]\n  "},
+		{Name(""), "1\n  ", ">", "", "1\n  "}, // See golang.org/issue/81547
+	}
+	for _, tt := range tests {
+		t.Run(tt.Name, func(t *testing.T) {
+			skipKnown(t) // jsoncolor: see knownDiffs
+			var buf bytes.Buffer
+			if err := Indent(&buf, []byte(tt.src), tt.prefix, tt.indent); err != nil {
+				t.Errorf("%s: Indent error: %v", tt.Where, err)
+			} else if got := buf.String(); got != tt.want {
+				t.Errorf("%s: Indent:\n\tgot:  %q\n\twant: %q", tt.Where, got, tt.want)
 			}
 		})
 	}
