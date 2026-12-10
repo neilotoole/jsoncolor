@@ -39,8 +39,10 @@ alternating rounds and summarizes them with
 100ms benchtime and one CPU. The selected benchmarks must exist in both
 revisions; if none ran on both sides, the script stops with an error. Two
 named suites cover the common cases: `short` (about 3 minutes) for a change
-that may affect speed, and `long`, every benchmark (about 15 minutes), before
-a release:
+that may affect speed, and `long` before a release: every benchmark the
+working tree has (about 12 minutes against v0.10.1, 14 against `master`). A
+benchmark only the base has can't be compared, so `long` leaves it out.
+For example:
 
 ```shell
 scripts/benchcmp.sh                     # string encoding (BenchmarkEncodeString)

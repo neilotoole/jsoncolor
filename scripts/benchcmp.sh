@@ -39,9 +39,9 @@
 #       -x golang_decode_test.go,golang_encode_test.go
 #
 # With the defaults (100ms, 6 rounds, both sides), on an Apple M-series
-# machine: short about 3 minutes; long about 12 against v0.10.1 (a round
-# is about 66s for the working tree and 49s for v0.10.1, plus a minute of
-# builds), the release check:
+# machine: short about 3 minutes; long about 12 against v0.10.1 and 14
+# against master (a round is about 66s for the working tree and 49s for
+# v0.10.1, plus a minute of builds). The release check:
 #
 #   scripts/benchcmp.sh -b v0.10.1 -x golang_decode_test.go,golang_encode_test.go -s long
 #
