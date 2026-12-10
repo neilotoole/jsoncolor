@@ -123,7 +123,8 @@ func TestIndentPrefix(t *testing.T) {
 	skipKnown(t) // jsoncolor: see knownDiffs
 	// jsoncolor: Indent is encoding/json's, which before Go 1.27.5
 	// overwrites trailing whitespace with a non-space prefix or indent, and
-	// with an empty indent loops forever (golang.org/issue/81547).
+	// with an empty indent loops forever (golang.org/issue/81547). A devel
+	// toolchain is assumed to have the fix.
 	if v := runtime.Version(); version.IsValid(v) && version.Compare(v, "go1.27.5") < 0 {
 		t.Skipf("encoding/json's Indent is fixed in Go 1.27.5; this is %s", v)
 	}

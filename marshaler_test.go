@@ -396,10 +396,10 @@ func TestMarshal_MethodsMatchStdlib(t *testing.T) {
 
 // requireSameUnsupportedValue requires got's Value to be want's: unset, or
 // the same value, as far as its type and, for a pointer, map or slice, its
-// address and length. For a cycle, it requires Value to be set, to the
-// pointer, map or slice named in the message, as in Go 1.27.5's
-// encoding/json (golang.org/issue/82079), which Go 1.27.0 to 1.27.4 leave
-// unset.
+// address, and for a slice its length and capacity. For a cycle, it requires Value to be set,
+// to the pointer, map or slice named in the message, as in Go 1.27.5's
+// encoding/json (golang.org/issue/82079), which Go 1.27.0 to 1.27.4's
+// default encoding/json leaves unset.
 func requireSameUnsupportedValue(t *testing.T, want, got *stdjson.UnsupportedValueError) {
 	t.Helper()
 	if via, ok := strings.CutPrefix(got.Str, "encountered a cycle via "); ok {
@@ -415,11 +415,12 @@ func requireSameUnsupportedValue(t *testing.T, want, got *stdjson.UnsupportedVal
 	}
 	require.Equal(t, want.Value.Type(), got.Value.Type(), "UnsupportedValueError.Value's type")
 	switch got.Value.Kind() { //nolint:exhaustive // only the kinds a cycle goes through
-	case reflect.Pointer, reflect.Map:
+	case reflect.Pointer, reflect.Map, reflect.Slice:
 		require.Equal(t, want.Value.UnsafePointer(), got.Value.UnsafePointer(), "UnsupportedValueError.Value")
-	case reflect.Slice:
-		require.Equal(t, want.Value.UnsafePointer(), got.Value.UnsafePointer(), "UnsupportedValueError.Value")
-		require.Equal(t, want.Value.Len(), got.Value.Len(), "UnsupportedValueError.Value's length")
+		if got.Value.Kind() == reflect.Slice {
+			require.Equal(t, want.Value.Len(), got.Value.Len(), "UnsupportedValueError.Value's length")
+			require.Equal(t, want.Value.Cap(), got.Value.Cap(), "UnsupportedValueError.Value's capacity")
+		}
 	}
 }
 

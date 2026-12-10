@@ -23,6 +23,7 @@ import (
 	"math/big"
 	"net"
 	"reflect"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -3047,5 +3048,44 @@ func TestUnmarshalMaxDepth(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestUnmarshalRepeatedErrorAllocs(t *testing.T) {
+	skipKnown(t) // jsoncolor: see knownDiffs
+	// jsoncolor: Go skips with internal/race, asan and msan, and
+	// internal/testenv.SkipIfOptimizationOff, which a copy can't import.
+	if raceEnabled {
+		t.Skip("skipping test in race, asan, and msan modes")
+	}
+
+	// <64 KB input: one 32 KB field name, followed by 5000 invalid numbers.
+	var in []byte
+	in = append(in, `{"`...)
+	in = append(in, bytes.Repeat([]byte("a"), 32<<10)...)
+	in = append(in, `":[`...)
+	for i := range 5000 {
+		if i > 0 {
+			in = append(in, ',')
+		}
+		in = append(in, `1e999`...)
+	}
+	in = append(in, `]}`...)
+
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	var v any
+	if err := Unmarshal(in, &v); err == nil {
+		t.Fatal("expected error, got nil")
+	}
+	runtime.ReadMemStats(&after)
+
+	// jsoncolor: Go 1.27.5 wants <1MB. jsoncolor allocates about 1.2MB: it
+	// builds no path for an error that isn't first in its object or array,
+	// which is what CVE-2026-97050 is about, but still makes the error, a
+	// fixed cost of each (#167). See TestUnmarshal_RepeatedErrorAllocs.
+	allocMB := float64(after.TotalAlloc-before.TotalAlloc) / (1 << 20)
+	if allocMB > 2 {
+		t.Errorf("Unmarshal %v-byte input allocated %.1fMB; want <2MB", len(in), allocMB)
 	}
 }
