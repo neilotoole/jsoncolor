@@ -1287,9 +1287,12 @@ func constructTextMarshalerEncodeFunc(t reflect.Type, pointer bool) encodeFunc {
 	}
 }
 
-func constructJSONMarshalerToEncodeFunc(t reflect.Type, pointer bool) encodeFunc {
+// constructJSONMarshalerToEncodeFunc returns the encoder of a value of type
+// t with json/v2's MarshalJSONTo, of *T if pointer is set, of a value that
+// is addressable if canAddr is set (see encodeJSONMarshalerTo).
+func constructJSONMarshalerToEncodeFunc(t reflect.Type, pointer, canAddr bool) encodeFunc {
 	return func(e encoder, b []byte, p unsafe.Pointer) ([]byte, error) {
-		return e.encodeJSONMarshalerTo(b, p, t, pointer)
+		return e.encodeJSONMarshalerTo(b, p, t, pointer, canAddr)
 	}
 }
 
@@ -1310,7 +1313,9 @@ func constructMethodEncodeFunc(t reflect.Type, canAddr bool) encodeFunc {
 		iface     reflect.Type
 		construct func(reflect.Type, bool) encodeFunc
 	}{
-		{jsonMarshalerToType, constructJSONMarshalerToEncodeFunc},
+		{jsonMarshalerToType, func(t reflect.Type, pointer bool) encodeFunc {
+			return constructJSONMarshalerToEncodeFunc(t, pointer, canAddr)
+		}},
 		{jsonMarshalerType, constructJSONMarshalerEncodeFunc},
 		{textAppenderType, constructTextAppenderEncodeFunc},
 		{textMarshalerType, constructTextMarshalerEncodeFunc},

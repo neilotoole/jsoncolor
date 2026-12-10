@@ -2060,7 +2060,7 @@ func (e encoder) firstMarshaledError(b, j []byte, v reflect.Value, derr error) e
 // The method runs in a standalone encoding, not within the enclosing
 // document, so jsontext.Encoder state that depends on position, such as
 // StackPointer, is that of a top-level value (#90).
-func (e encoder) encodeJSONMarshalerTo(b []byte, p unsafe.Pointer, t reflect.Type, pointer bool) ([]byte, error) {
+func (e encoder) encodeJSONMarshalerTo(b []byte, p unsafe.Pointer, t reflect.Type, pointer, canAddr bool) ([]byte, error) {
 	v := reflect.NewAt(t, p)
 
 	if !pointer {
@@ -2074,7 +2074,7 @@ func (e encoder) encodeJSONMarshalerTo(b []byte, p unsafe.Pointer, t reflect.Typ
 		}
 	}
 
-	x := marshalerToValue(v, p, t, pointer)
+	x := marshalerToValue(v, p, t, pointer, canAddr)
 	if t.Kind() == reflect.Interface {
 		// Pass the interface itself, by pointer, so that the standard
 		// library applies its rule for a marshaler interface holding a nil

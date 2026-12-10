@@ -103,6 +103,6 @@ func marshalTo(buf *bytes.Buffer, x any, escapeHTML bool) error {
 
 // marshalerToValue returns v.Interface(): without the jsonv2 experiment, no
 // type has MarshalJSONTo (see the jsonv2.go version).
-func marshalerToValue(v reflect.Value, _ unsafe.Pointer, _ reflect.Type, _ bool) any {
+func marshalerToValue(v reflect.Value, _ unsafe.Pointer, _ reflect.Type, _, _ bool) any {
 	return v.Interface()
 }

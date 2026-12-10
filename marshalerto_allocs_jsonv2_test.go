@@ -210,3 +210,53 @@ func TestAppend_MarshalJSONToAllocs(t *testing.T) {
 		})
 	}
 }
+
+// mtoDeclJSON's and mtoDeclText's MarshalJSONTo methods, with value
+// receivers, decline, and they have a pointer-receiver MarshalJSON and
+// MarshalText for encoding/json to go on to where the value is addressable.
+type (
+	mtoDeclJSON struct{ A int }
+	mtoDeclText struct{ A int }
+)
+
+func (mtoDeclJSON) MarshalJSONTo(*jsontext.Encoder) error { return errors.ErrUnsupported }
+func (*mtoDeclJSON) MarshalJSON() ([]byte, error)         { return []byte(`"ptr"`), nil }
+func (mtoDeclText) MarshalJSONTo(*jsontext.Encoder) error { return errors.ErrUnsupported }
+func (*mtoDeclText) MarshalText() ([]byte, error)         { return []byte("ptr-text"), nil }
+
+// TestMarshal_MarshalJSONToDeclineAddressable: where a value-receiver
+// MarshalJSONTo declines, encoding/json goes on to a pointer-receiver
+// method only for an addressable value, such as one reached through a
+// pointer or in a slice, and otherwise encodes the value itself. jsoncolor
+// does the same (#162): it passes encoding/json a pointer to an addressable
+// value, and the value itself otherwise. Previously it always passed the
+// value, and so never called the pointer method.
+func TestMarshal_MarshalJSONToDeclineAddressable(t *testing.T) {
+	j, x := mtoDeclJSON{1}, mtoDeclText{1}
+	values := map[string]any{
+		"top value":           j,
+		"top pointer":         &j,
+		"field of value":      struct{ F mtoDeclJSON }{j},
+		"field via pointer":   &struct{ F mtoDeclJSON }{j},
+		"slice":               []mtoDeclJSON{j},
+		"array via pointer":   &[1]mtoDeclJSON{j},
+		"array of value":      [1]mtoDeclJSON{j},
+		"map value":           map[string]mtoDeclJSON{"k": j},
+		"any holding value":   []any{j},
+		"any holding pointer": []any{&j},
+		"nested via pointer":  &struct{ A []struct{ F mtoDeclJSON } }{[]struct{ F mtoDeclJSON }{{j}}},
+		"text top value":      x,
+		"text field via ptr":  &struct{ F mtoDeclText }{x},
+		"text field of value": struct{ F mtoDeclText }{x},
+		"text slice":          []mtoDeclText{x},
+		"text map value":      map[string]mtoDeclText{"k": x},
+	}
+	for name, v := range values {
+		t.Run(name, func(t *testing.T) {
+			want, wantErr := stdjson.Marshal(v)
+			got, gotErr := jsoncolor.Marshal(v)
+			require.Equal(t, wantErr, gotErr)
+			require.Equal(t, string(want), string(got))
+		})
+	}
+}
