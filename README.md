@@ -248,6 +248,17 @@ A few things are worth knowing:
   [`Decoder.Decode`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#Decoder.Decode)
   reads a whole value before decoding it, so it leaves the target as it was, as
   `encoding/json` does ([#129](https://github.com/neilotoole/jsoncolor/issues/129)).
+- An `UnmarshalJSON` or `UnmarshalText` method gets a slice of the input, as in
+  `encoding/json`, and so may change it. Because jsoncolor checks the input's syntax only
+  after decoding fails, it may then report a `*SyntaxError` about the changed bytes, where
+  `encoding/json`, having checked the input first, returns the method's error, or the error
+  of a later value. Go's documentation of the two methods doesn't forbid changing the
+  bytes, but a method that leaves them as they are gets the same error from both. Copying
+  the bytes for each call, or checking the input first, would make decoding a type with
+  either method 17–69% or about 40% slower
+  ([#152](https://github.com/neilotoole/jsoncolor/issues/152)). An `UnmarshalJSONFrom`
+  method reads a copy, since `jsontext.Value`'s `Compact` and `Format` change a value in
+  place.
 - jsoncolor follows Go 1.27's default `encoding/json`, which is backed by json/v2. Built
   with `GOEXPERIMENT=nojsonv2`, where `encoding/json` reverts to its older implementation,
   jsoncolor keeps the default behavior rather than the older one: for example, it still
