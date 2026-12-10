@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+	"unsafe"
 )
 
 // This file writes map keys as encoding/json does as of Go 1.27, for every
@@ -65,14 +66,10 @@ func keyNameErrorAt(err error, b []byte) error {
 	return err
 }
 
-// memberToken returns the JSON pointer token of the i-th member of a map
-// being encoded: its name, or for a string or integer key, its decimal or
-// string form.
-func memberToken(keys []reflect.Value, names []string, i int) string {
-	if names != nil {
-		return names[i]
-	}
-	k := keys[i]
+// memberToken returns the JSON pointer token of a member of a map being
+// encoded whose key, k, is written without a name: for a string or integer
+// key, its string or decimal form.
+func memberToken(k reflect.Value) string {
 	switch k.Kind() {
 	case reflect.String:
 		return k.String()
@@ -295,14 +292,14 @@ func timeKeyName(v reflect.Value) (string, error) {
 	if v.Kind() == reflect.Pointer {
 		v = v.Elem()
 	}
-	t, _ := v.Interface().(time.Time)
+	t, _ := keyInterface(v).(time.Time)
 	b, err := appendTime(nil, t)
 	return string(b), err
 }
 
 // callAppendText names a key through its AppendText method.
 func callAppendText(v reflect.Value) (string, error) {
-	ta, _ := v.Interface().(encoding.TextAppender)
+	ta, _ := keyInterface(v).(encoding.TextAppender)
 	b, err := ta.AppendText(nil)
 	if err != nil {
 		return "", marshalerError(v, err, "AppendText")
@@ -312,7 +309,7 @@ func callAppendText(v reflect.Value) (string, error) {
 
 // callMarshalText names a key through its MarshalText method.
 func callMarshalText(v reflect.Value) (string, error) {
-	tm, _ := v.Interface().(encoding.TextMarshaler)
+	tm, _ := keyInterface(v).(encoding.TextMarshaler)
 	b, err := tm.MarshalText()
 	if err != nil {
 		return "", marshalerError(v, err, "MarshalText")
@@ -442,4 +439,31 @@ func compactLen(b []byte, indentr *Indenter) int {
 		}
 	}
 	return n
+}
+
+// keyInterface returns k, a map key, as an interface. Value.Interface copies
+// an addressable value to memory of its own, where it shares that of one
+// that isn't, such as reflect's MapKeys returns; mapIter reads keys into
+// addressable memory, so an interface is made over it instead, without the
+// copy. That memory is the encoder's own, alive while the map is encoded,
+// and a value-receiver method called through the interface gets a copy of
+// its receiver. A pointer-shaped value is held in the interface itself, as
+// Value.Interface holds it, without a copy.
+func keyInterface(k reflect.Value) any {
+	if !k.CanAddr() {
+		return k.Interface()
+	}
+	t := k.Type()
+	switch t.Kind() { //nolint:exhaustive // only these may be pointer-shaped, or are interfaces
+	case reflect.Interface, reflect.Pointer, reflect.Map, reflect.Chan, reflect.Func, reflect.UnsafePointer:
+		return k.Interface()
+	case reflect.Struct, reflect.Array:
+		if inlined(t) {
+			return k.Interface()
+		}
+	}
+	var x any
+	e := (*iface)(unsafe.Pointer(&x))
+	e.typ, e.ptr = typeid(t), k.Addr().UnsafePointer()
+	return x
 }

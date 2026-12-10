@@ -2,7 +2,6 @@ package jsoncolor
 
 import (
 	"reflect"
-	"sort"
 	"unsafe"
 )
 
@@ -31,6 +30,9 @@ type structFallback struct {
 	keyType, elemType reflect.Type
 	encodeElem        encodeFunc
 	decodeElem        decodeFunc
+	// keySlice and elemSlice are the types of slices of keys and values,
+	// which encoding reads entries into (see mapIter).
+	keySlice, elemSlice reflect.Type
 }
 
 // isFallbackType reports whether t, the type of a field tagged with the
@@ -54,6 +56,7 @@ func newStructFallback(c *fieldCandidate, seen structTypeCache) *structFallback 
 		return fb
 	}
 	fb.keyType, fb.elemType = t.Key(), t.Elem()
+	fb.keySlice, fb.elemSlice = reflect.SliceOf(fb.keyType), reflect.SliceOf(fb.elemType)
 	fb.encodeElem = constructCodec(fb.elemType, seen, false).encode
 	fb.decodeElem = constructCodec(fb.elemType, seen, true).decode
 	return fb
@@ -123,23 +126,29 @@ func (e encoder) appendFallbackMembers(b []byte, p unsafe.Pointer, fb *structFal
 	if m.Len() == 0 {
 		return b, n, nil
 	}
-	keys := m.MapKeys()
-	if e.flags&SortMapKeys != 0 {
-		sort.Slice(keys, func(i, j int) bool { return keys[i].String() < keys[j].String() })
-	}
-
-	// Each value is copied into v, writable heap memory, as a map value
-	// read through MapIndex is. As in encoding/json, v is reused for every
-	// member.
+	// The entries are read as a map's are (see mapIter), sorted by key for
+	// SortMapKeys, as the keys are strings. Each value is copied into v,
+	// writable heap memory, as a map's value is. As in encoding/json, v is
+	// reused for every member.
+	var mi mapIter
+	_ = mi.init(e, m, mapKeyEncoding{
+		sort: sortStringKeys,
+		keys: fb.keySlice,
+		vals: fb.elemSlice,
+	}) // only naming a key fails, and these are written as strings
 	ev := e
 	ev.flags |= writableCopy
 	v := reflect.New(fb.elemType)
-	for _, k := range keys {
-		b = e.appendFallbackMemberKey(b, n, ind, k.String())
-		v.Elem().Set(m.MapIndex(k))
+	for {
+		if ok, _ := mi.next(); !ok {
+			break
+		}
+		key := mi.key.String()
+		b = e.appendFallbackMemberKey(b, n, ind, key)
+		v.Elem().Set(mi.val)
 		var err error
 		if b, err = fb.encodeElem(ev, b, v.UnsafePointer()); err != nil {
-			return b, n, withPath(err, k.String())
+			return b, n, withPath(err, key)
 		}
 		n++
 	}

@@ -68,11 +68,11 @@ type (
 
 // emptyFunc reports whether the value at p should be omitted under the
 // omitempty or omitzero tag options; emptyFuncOf and zeroFuncOf build them.
-// sortFunc orders a slice of map keys in place for SortMapKeys;
-// constructMapCodec picks one by key type.
+// sortFunc orders the indices of a slice of map keys, perm, by the keys,
+// for SortMapKeys; constructMapCodec picks one by key type.
 type (
 	emptyFunc func(unsafe.Pointer) bool
-	sortFunc  func([]reflect.Value)
+	sortFunc  func(keys []reflect.Value, perm []int)
 )
 
 // Eventually consistent cache mapping go types to dynamically generated
@@ -494,13 +494,11 @@ func constructMapCodec(t reflect.Type, seen structTypeCache) codec {
 	case kind == reflect.String:
 		kc.encode = encoder.encodeKey
 		if hasMarshalingMethods(k) {
-			sortKeys = func(keys []reflect.Value) {
-				sortKeysByName(keys, func(k reflect.Value) string { return k.String() })
+			sortKeys = func(keys []reflect.Value, perm []int) {
+				sortKeysByName(keys, perm, func(k reflect.Value) string { return k.String() })
 			}
 		} else {
-			sortKeys = func(keys []reflect.Value) {
-				sort.Slice(keys, func(i, j int) bool { return keys[i].String() < keys[j].String() })
-			}
+			sortKeys = sortStringKeys
 		}
 
 	case (isIntKind(kind) || isUintKind(kind)) && !k.Implements(textAppenderType) && !k.Implements(textMarshalerType):
@@ -508,12 +506,12 @@ func constructMapCodec(t reflect.Type, seen structTypeCache) codec {
 		// the key is encoded as its kind's plain type.
 		kc.encode = constructIntKeyEncodeFunc(basicTypeOf(kind), seen)
 		if isIntKind(kind) {
-			sortKeys = func(keys []reflect.Value) {
-				sort.Slice(keys, func(i, j int) bool { return intStringsAreSorted(keys[i].Int(), keys[j].Int()) })
+			sortKeys = func(keys []reflect.Value, perm []int) {
+				sort.Sort(permByLess{keys, perm, func(a, b reflect.Value) bool { return intStringsAreSorted(a.Int(), b.Int()) }})
 			}
 		} else {
-			sortKeys = func(keys []reflect.Value) {
-				sort.Slice(keys, func(i, j int) bool { return uintStringsAreSorted(keys[i].Uint(), keys[j].Uint()) })
+			sortKeys = func(keys []reflect.Value, perm []int) {
+				sort.Sort(permByLess{keys, perm, func(a, b reflect.Value) bool { return uintStringsAreSorted(a.Uint(), b.Uint()) }})
 			}
 		}
 
@@ -532,7 +530,14 @@ func constructMapCodec(t reflect.Type, seen structTypeCache) codec {
 	}
 
 	if encode == nil {
-		encode = constructMapEncodeFunc(t, mapKeyEncoding{encode: kc.encode, sort: sortKeys, name: keyName, unequal: mayBeUnequal(k)}, vc.encode)
+		encode = constructMapEncodeFunc(t, mapKeyEncoding{
+			encode:      kc.encode,
+			sort:        sortKeys,
+			name:        keyName,
+			keys:        reflect.SliceOf(k),
+			vals:        reflect.SliceOf(v),
+			inlineValue: inlined(v),
+		}, vc.encode)
 	}
 
 	return codec{
@@ -587,38 +592,20 @@ func constructMapKeyDecodeFunc(t reflect.Type, seen map[reflect.Type]bool) decod
 	}
 }
 
-// mapKeyEncoding is how a map's keys are written. Either encode writes a key
-// from its address and sort, if set, orders keys for SortMapKeys; or name
-// returns a key's member name from its reflect.Value, computed once per key
-// for both sorting and writing.
+// mapKeyEncoding is how a map's keys are written, with what reading its
+// entries needs. Either encode writes a key from its address and sort, if
+// set, orders them for SortMapKeys; or name returns a key's member name from
+// its reflect.Value, computed once per key for both sorting and writing.
 type mapKeyEncoding struct {
 	encode encodeFunc
 	sort   sortFunc
 	name   func(reflect.Value) (string, error)
-	// unequal reports that a key may not be equal to itself, as a NaN
-	// float isn't, so that its value can't be looked up by the key (see
-	// mapKeys).
-	unequal bool
-}
-
-// mayBeUnequal reports whether a value of type t may not be equal to
-// itself: whether it is, holds or may hold a float or a complex number,
-// any of which may be NaN. Go's == ignores blank struct fields, and an
-// array of length zero has no elements to compare.
-func mayBeUnequal(t reflect.Type) bool {
-	switch t.Kind() { //nolint:exhaustive // the other kinds are equal to themselves
-	case reflect.Float32, reflect.Float64, reflect.Complex64, reflect.Complex128, reflect.Interface:
-		return true
-	case reflect.Array:
-		return t.Len() != 0 && mayBeUnequal(t.Elem())
-	case reflect.Struct:
-		for i := range t.NumField() {
-			if f := t.Field(i); f.Name != "_" && mayBeUnequal(f.Type) {
-				return true
-			}
-		}
-	}
-	return false
+	// keys and vals are the types of slices of the map's keys and values,
+	// which its entries are read into (see mapIter).
+	keys, vals reflect.Type
+	// inlineValue reports that a value is pointer-shaped, so that its
+	// encoder takes the value itself, not its address (see inlined).
+	inlineValue bool
 }
 
 func constructMapEncodeFunc(t reflect.Type, keys mapKeyEncoding, encodeValue encodeFunc) encodeFunc {
@@ -1467,59 +1454,59 @@ func basicTypeOf(kind reflect.Kind) reflect.Type {
 	panic("jsoncolor: basicTypeOf: not an integer kind: " + kind.String())
 }
 
-// sortKeysByName sorts map keys by member name, as encoding/json (Go 1.27)
-// does for keys that are not of a plain string type: by the name as written,
-// in which each invalid UTF-8 byte has become U+FFFD. name returns a key's
-// unescaped name; it is called once per key.
-func sortKeysByName(keys []reflect.Value, name func(reflect.Value) string) {
+// sortKeysByName sorts perm, the indices of map keys, by the keys' member
+// names, as encoding/json (Go 1.27) sorts keys that are not of a plain
+// string type: by the name as written, in which each invalid UTF-8 byte
+// has become U+FFFD. name returns a key's unescaped name; it is called
+// once per key.
+func sortKeysByName(keys []reflect.Value, perm []int, name func(reflect.Value) string) {
 	names := make([]string, len(keys))
 	for i, k := range keys {
 		names[i] = toValidUTF8(name(k))
 	}
-	sort.Sort(keysByName{keys: keys, names: names})
+	sort.Sort(permByName{perm: perm, names: names})
 }
 
-// sortKeysAndNames sorts map keys and their names together, by name as
-// sortKeysByName does, and the keys' values with them if vals is set.
-// names keeps each key's name as returned, which the encoder writes; only
-// the comparison uses the U+FFFD form.
-func sortKeysAndNames(keys []reflect.Value, names []string, vals []reflect.Value) {
+// sortStringKeys sorts perm, the indices of map keys of string kind, by
+// the keys' strings.
+func sortStringKeys(keys []reflect.Value, perm []int) {
+	sort.Sort(permByLess{keys, perm, func(a, b reflect.Value) bool { return a.String() < b.String() }})
+}
+
+// sortByNames sorts perm, the indices of map keys, by the keys' names, as
+// sortKeysByName does. names keeps each key's name as returned, which the
+// encoder writes; only the comparison uses the U+FFFD form.
+func sortByNames(perm []int, names []string) {
 	sortNames := make([]string, len(names))
 	for i, n := range names {
 		sortNames[i] = toValidUTF8(n)
 	}
-	sort.Sort(keysAndNamesByName{keys: keys, names: names, sortNames: sortNames, vals: vals})
+	sort.Sort(permByName{perm: perm, names: sortNames})
 }
 
-type keysAndNamesByName struct {
-	keys             []reflect.Value
-	names, sortNames []string
-	// vals, if set, are the keys' values, which move with them.
-	vals []reflect.Value
-}
-
-func (s keysAndNamesByName) Len() int           { return len(s.keys) }
-func (s keysAndNamesByName) Less(i, j int) bool { return s.sortNames[i] < s.sortNames[j] }
-func (s keysAndNamesByName) Swap(i, j int) {
-	s.keys[i], s.keys[j] = s.keys[j], s.keys[i]
-	s.names[i], s.names[j] = s.names[j], s.names[i]
-	s.sortNames[i], s.sortNames[j] = s.sortNames[j], s.sortNames[i]
-	if s.vals != nil {
-		s.vals[i], s.vals[j] = s.vals[j], s.vals[i]
+// permByLess sorts the indices of map keys by less of the keys, and
+// permByName by the keys' names. Only the indices move, which, unlike
+// moving reflect.Values or strings, holds no pointers for the garbage
+// collector to track; and unlike sort.Slice, they need no reflect.Swapper.
+type (
+	permByLess struct {
+		keys []reflect.Value
+		perm []int
+		less func(a, b reflect.Value) bool
 	}
-}
+	permByName struct {
+		perm  []int
+		names []string
+	}
+)
 
-type keysByName struct {
-	keys  []reflect.Value
-	names []string
-}
+func (s permByLess) Len() int           { return len(s.perm) }
+func (s permByLess) Less(i, j int) bool { return s.less(s.keys[s.perm[i]], s.keys[s.perm[j]]) }
+func (s permByLess) Swap(i, j int)      { s.perm[i], s.perm[j] = s.perm[j], s.perm[i] }
 
-func (s keysByName) Len() int           { return len(s.keys) }
-func (s keysByName) Less(i, j int) bool { return s.names[i] < s.names[j] }
-func (s keysByName) Swap(i, j int) {
-	s.keys[i], s.keys[j] = s.keys[j], s.keys[i]
-	s.names[i], s.names[j] = s.names[j], s.names[i]
-}
+func (s permByName) Len() int           { return len(s.perm) }
+func (s permByName) Less(i, j int) bool { return s.names[s.perm[i]] < s.names[s.perm[j]] }
+func (s permByName) Swap(i, j int)      { s.perm[i], s.perm[j] = s.perm[j], s.perm[i] }
 
 // toValidUTF8 replaces each invalid UTF-8 byte in s with U+FFFD, matching
 // what the encoder writes. Unlike strings.ToValidUTF8, it replaces every
