@@ -175,10 +175,12 @@ type failingReader struct{}
 
 func (failingReader) Read([]byte) (int, error) { return 0, errors.New("failingReader") }
 
-// legacyUnmarshalError returns err, a json/v2 error from the
-// UnmarshalJSONFrom method of the value x points to, as encoding/json
-// reports it, which converts such an error to one of its own as it
-// returns from Unmarshal.
+// legacyUnmarshalError returns err, a json/v2 error from a decoding method,
+// as encoding/json reports it as decoding into the value x points to
+// returns it, which converts such an error to one of its own. For an
+// UnmarshalJSONFrom method, x points to the value it decodes; for an error
+// encoding/json converts as Unmarshal returns it, to the value decoded
+// into (see methodSemanticError).
 //
 // The conversion isn't exported, so err is returned through an unmarshal
 // function, with opts, by json/v2's UnmarshalDecode, which applies it.
@@ -188,18 +190,49 @@ func (failingReader) Read([]byte) (int, error) { return 0, errors.New("failingRe
 // *SyntaxError, an *InvalidUnmarshalError, or the error for an unknown
 // field. If the call ever returns no error, err is returned as it is, so
 // that it isn't lost. TestLegacyUnmarshalError checks the conversions.
+//
+// encoding/json's conversion changes a *SemanticError or *SyntacticError
+// in place, such as its Err. A copy is converted instead, so that an
+// error the method may return again, or to other goroutines, is left as
+// it is (#125); the result is the same.
 func legacyUnmarshalError(x any, err error, opts jsonv2.Options) error {
+	conv := err
+	var unsupported error
+	switch e := err.(type) { //nolint:errorlint // encoding/json converts only these, unwrapped
+	case *jsonv2.SemanticError:
+		if e != nil {
+			c := *e
+			if errors.Is(c.Err, errors.ErrUnsupported) {
+				// UnmarshalDecode would take the function's error as
+				// declining: Err is put back in the *UnmarshalTypeError
+				// the error becomes, as encoding/json has it. Only an error
+				// a method changed after returning it, once checked for
+				// errors.ErrUnsupported (see unsupportedMethodErr), has it.
+				unsupported, c.Err = c.Err, nil
+			}
+			conv = &c
+		}
+	case *jsontext.SyntacticError:
+		if e != nil {
+			c := *e
+			conv = &c
+		}
+	}
 	fn := jsonv2.UnmarshalFromFunc(func(dec *jsontext.Decoder, _ any) error {
 		if serr := dec.SkipValue(); serr != nil {
 			return serr
 		}
-		return err
+		return conv
 	})
 	dec := jsontext.NewDecoder(strings.NewReader("0"), opts)
-	if got := jsonv2.UnmarshalDecode(dec, x, jsonv2.WithUnmarshalers(fn)); got != nil {
-		return got
+	got := jsonv2.UnmarshalDecode(dec, x, jsonv2.WithUnmarshalers(fn))
+	if got == nil {
+		return err
 	}
-	return err
+	if te, ok := got.(*UnmarshalTypeError); ok && unsupported != nil && te.Err == nil { //nolint:errorlint // the conversion's own, unwrapped
+		te.Err = unsupported
+	}
+	return got
 }
 
 // unmarshalerFromOptions returns the options encoding/json passes an

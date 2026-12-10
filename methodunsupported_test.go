@@ -46,6 +46,11 @@ func TestUnmarshal_MethodErrUnsupported(t *testing.T) {
 			err := jsoncolor.Unmarshal([]byte(`"x"`), tc.v)
 			require.EqualError(t, err, tc.want)
 			require.NotErrorIs(t, err, errors.ErrUnsupported)
+			// A new error each time, as in encoding/json.
+			again := jsoncolor.Unmarshal([]byte(`"x"`), tc.v)
+			if tc.want != "other" {
+				require.False(t, err == again, "the same error twice") //nolint:errorlint // its identity
+			}
 		})
 	}
 }

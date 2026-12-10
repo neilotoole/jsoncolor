@@ -9,9 +9,12 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/jsoncolor"
@@ -179,4 +182,118 @@ func requireSameFieldsIfTypeError(t *testing.T, want, got error) {
 		require.True(t, errorsAs(got, &gotTE))
 		require.Equal(t, *wantTE, *gotTE)
 	}
+}
+
+// msLate's UnmarshalJSON returns its *jsonv2.SemanticError for 1, and for
+// 2, having returned it, sets its Err to errors.ErrUnsupported, which
+// encoding/json, having checked the error as the method returned it, keeps
+// in the *UnmarshalTypeError it converts it to.
+type msLate struct{ err jsonv2.SemanticError }
+
+func (m *msLate) UnmarshalJSON(b []byte) error {
+	if string(b) == "2" {
+		m.err.Err = errors.ErrUnsupported
+		return nil
+	}
+	m.err = jsonv2.SemanticError{JSONKind: '0', GoType: reflect.TypeFor[int]()}
+	return &m.err
+}
+
+// msUnsupportedReader is an io.Reader whose error is a *jsonv2.SemanticError
+// holding errors.ErrUnsupported.
+type msUnsupportedReader struct{}
+
+func (msUnsupportedReader) Read([]byte) (int, error) {
+	return 0, &jsonv2.SemanticError{Err: errors.ErrUnsupported}
+}
+
+// msUnsupportedRead's UnmarshalJSON returns the error of a jsontext.Decoder
+// whose reader fails with errors.ErrUnsupported. encoding/json replaces it
+// as for any error that wraps errors.ErrUnsupported, and so doesn't stop
+// for it, as it would for the reader's error.
+type msUnsupportedRead struct{}
+
+func (*msUnsupportedRead) UnmarshalJSON([]byte) error {
+	_, err := jsontext.NewDecoder(msUnsupportedReader{}).ReadToken()
+	return err
+}
+
+// TestUnmarshal_MethodErrorCasesMatchStdlib compares the error and the
+// value decoded with encoding/json's for a method's *SemanticError changed
+// after it was returned, and for a reader's error holding
+// errors.ErrUnsupported, which doesn't stop the decoding, after an earlier
+// error that is reported instead.
+func TestUnmarshal_MethodErrorCasesMatchStdlib(t *testing.T) {
+	type late struct{ X msLate }
+	type reader struct {
+		A    int
+		X    msUnsupportedRead
+		Tail int
+	}
+	tests := []struct {
+		name string
+		in   string
+		new  func() any
+	}{
+		{"late", `{"X":1,"X":2}`, func() any { return new(late) }},
+		{"unsupported-reader", `{"A":"bad","X":1,"Tail":2}`, func() any { return new(reader) }},
+		{"unsupported-reader-alone", `{"X":1,"Tail":2}`, func() any { return new(reader) }},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			wantV, gotV := tc.new(), tc.new()
+			want := stdjson.Unmarshal([]byte(tc.in), wantV)
+			got := jsoncolor.Unmarshal([]byte(tc.in), gotV)
+			require.Error(t, want)
+			require.IsType(t, want, got, "%v", got)
+			require.Equal(t, want.Error(), got.Error())
+			requireSameFieldsIfTypeError(t, want, got)
+			require.Equal(t, errors.Is(want, errors.ErrUnsupported), errors.Is(got, errors.ErrUnsupported))
+			if _, ok := wantV.(*reader); ok {
+				require.Equal(t, wantV, gotV)
+			}
+		})
+	}
+}
+
+// msShared's UnmarshalJSON returns the same *jsonv2.SemanticError each
+// time, one that encoding/json's conversion changes in place.
+type msShared struct{}
+
+var msSharedErr = &jsonv2.SemanticError{
+	JSONKind: '"', JSONValue: jsontext.Value(`"1x"`), GoType: reflect.TypeFor[int](), Err: strconv.ErrSyntax,
+}
+
+func (*msShared) UnmarshalJSON([]byte) error { return msSharedErr }
+
+// TestUnmarshal_MethodSemanticErrorShared: converting a *SemanticError a
+// method returns doesn't change it, as encoding/json's conversion does, so
+// that a method may return the same error again, or to other goroutines
+// (#125). Each conversion gives the error encoding/json gives the first
+// time, and concurrent decodes don't race.
+func TestUnmarshal_MethodSemanticErrorShared(t *testing.T) {
+	orig := *msSharedErr
+	var want error
+	func() {
+		defer func() { *msSharedErr = orig }()
+		want = stdjson.Unmarshal([]byte(`0`), new(msShared))
+	}()
+	require.IsType(t, &stdjson.UnmarshalTypeError{}, want)
+
+	for range 2 {
+		got := jsoncolor.Unmarshal([]byte(`0`), new(msShared))
+		require.Equal(t, want.Error(), got.Error())
+		requireSameFieldsIfTypeError(t, want, got)
+		require.Equal(t, orig, *msSharedErr, "the method's error changed")
+	}
+
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			got := jsoncolor.Unmarshal([]byte(`0`), new(msShared))
+			assert.Equal(t, want.Error(), got.Error())
+		})
+	}
+	wg.Wait()
+	require.Equal(t, orig, *msSharedErr, "the method's error changed")
 }
