@@ -568,3 +568,27 @@ func TestUnmarshal_UnmarshalJSONFromEditsValue(t *testing.T) {
 		})
 	}
 }
+
+// ufDeclineEditText declines in UnmarshalJSONFrom, so that ufEditText's
+// UnmarshalText decodes it.
+type ufDeclineEditText struct{ ufEditText }
+
+func (*ufDeclineEditText) UnmarshalJSONFrom(*jsontext.Decoder) error {
+	return errors.ErrUnsupported
+}
+
+// TestUnmarshal_UnmarshalJSONFromDeclinedEdits pins a difference from
+// encoding/json (#152), as TestUnmarshal_MethodEditsInput does: when an
+// UnmarshalJSONFrom method declines, the UnmarshalText decoding falls back
+// to gets a slice of the input, not a copy, so changing it makes
+// jsoncolor report a *SyntaxError in place of the method's error.
+func TestUnmarshal_UnmarshalJSONFromDeclinedEdits(t *testing.T) {
+	const doc = `"x"`
+	want := stdjson.Unmarshal([]byte(doc), new(ufDeclineEditText))
+	require.ErrorIs(t, want, errUFRejected)
+
+	got := jsoncolor.Unmarshal([]byte(doc), new(ufDeclineEditText))
+	var syntaxErr *stdjson.SyntaxError
+	require.ErrorAs(t, got, &syntaxErr)
+	require.Equal(t, int64(2), syntaxErr.Offset)
+}

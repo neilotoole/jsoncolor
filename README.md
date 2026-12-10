@@ -248,6 +248,22 @@ A few things are worth knowing:
   [`Decoder.Decode`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#Decoder.Decode)
   reads a whole value before decoding it, so it leaves the target as it was, as
   `encoding/json` does ([#129](https://github.com/neilotoole/jsoncolor/issues/129)).
+- An `UnmarshalJSON` method, or an `UnmarshalText` method for a string of printable ASCII
+  without escape sequences, gets a slice of the input, as in `encoding/json`, and so may change it.
+  Because jsoncolor checks the input's syntax after decoding fails (a `Decoder` checks it
+  again then), after a method changed the input it may report a `*SyntaxError` about the
+  changed bytes in place of `encoding/json`'s error: the method's own, a later value's, or
+  a syntax error later in the input, since `encoding/json` checks the input first. This
+  applies too to the `UnmarshalJSON` or `UnmarshalText` an `UnmarshalJSONFrom` method falls
+  back to when it declines with `errors.ErrUnsupported`. `encoding/json`'s documentation of
+  the two methods doesn't forbid changing the bytes, though json/v2's does for
+  `UnmarshalJSON`, and a method that leaves them as they are gets the same error from both.
+  Of the two fixes, copying the bytes for each call made `BenchmarkUnmarshalMethods` 17–69%
+  slower, and checking the input first would add a scan that takes about 40% of the time
+  to decode `BenchmarkCodeUnmarshal`'s corpus
+  ([#152](https://github.com/neilotoole/jsoncolor/issues/152)). An `UnmarshalJSONFrom`
+  method that doesn't decline reads a copy of its value, since it may compact or format
+  the value it reads in place with `jsontext.Value`'s methods.
 - jsoncolor follows Go 1.27's default `encoding/json`, which is backed by json/v2. Built
   with `GOEXPERIMENT=nojsonv2`, where `encoding/json` reverts to its older implementation,
   jsoncolor keeps the default behavior rather than the older one: for example, it still
@@ -409,6 +425,7 @@ The following changes bring the encoder's handling of marshaling methods in line
 
 #### Fixed
 
+- [#152](https://github.com/neilotoole/jsoncolor/issues/152): A value's `UnmarshalJSON` or `UnmarshalText` method gets a slice whose capacity is its length, so that, as in Go 1.27's `encoding/json`, appending to it can't reach the input after the value. Previously the capacity reached the end of the input, so a method that appended to the slice wrote over the input after its value, which jsoncolor then decoded: `{"A":1,"B":2}` could decode with a different `B`, or fail with a `*SyntaxError`.
 - Encoding a map whose keys may not be equal to themselves, such as NaN floats behind a `MarshalText` method (`map[K]V` where `K` is a float type with `MarshalText`), writes each key with its value, as `encoding/json` does. Previously jsoncolor looked each value up by its key, which finds nothing for a NaN, and crashed with a nil pointer dereference. Only key types that can hold a NaN (floats, complex numbers, interfaces, and arrays or structs containing them) read the values with the keys, which costs an allocation per map; other maps are unchanged.
 - The `*UnsupportedValueError` for encoding NaN or an infinity holds the value in its own type, such as `float32` or a named float type, as `encoding/json` does, also for a map key. Previously its `Value` was always a `float64`.
 - `Decoder.Decode` returns an error from its reader as it is, as `encoding/json` does. Previously `io.ErrUnexpectedEOF`, or an error wrapping it, became `io.EOF`, which a loop that decodes until `io.EOF` takes for the end of a stream that ended cleanly; and an error wrapping `io.EOF` partway through a value became `io.ErrUnexpectedEOF`. Only `io.EOF` itself now ends the input: a number at the end of what has been read, such as `42` when the reader then fails, was decoded as if the stream had ended, and may have been cut short. `Decode` now returns the reader's error instead, as `encoding/json` does.
