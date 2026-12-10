@@ -664,66 +664,140 @@ func (e encoder) encodeSlice(b []byte, p unsafe.Pointer, size uintptr, t reflect
 	return b, err
 }
 
-// mapKeys returns the keys of m in the order they are written and, when the
-// keys are written by name (kenc.name), each key's name. Names are computed
-// once per key, for sorting and for writing, so a failing method is reported
-// before anything is written.
-func (e encoder) mapKeys(m reflect.Value, kenc mapKeyEncoding) (keys []reflect.Value, names []string, vals []reflect.Value, err error) {
-	sorted := (e.flags & SortMapKeys) != 0
+// mapIter yields the entries of a map being encoded, in the order they are
+// written, with each key's name when keys are written by name (kenc.name).
+// It reads each key and value into memory of its own, made once for the
+// map, rather than with reflect's MapKeys and MapIndex, which copy each key
+// and value that isn't pointer-shaped to memory of its own (#100). Each
+// value is read with its key, so one that may not be equal to itself, such
+// as a NaN float, needs no lookup. The memory is fresh heap memory, written
+// to only here: writable, so no struct in it needs to copy itself again
+// (see writableCopy).
+//
+// Unsorted, the entries are read one at a time, into one key and one value
+// that are reused, as encoding/json reuses one value for every entry, and
+// each key's name is computed as it's written. Sorted (SortMapKeys), every
+// entry is read first, into a slice of keys and one of values, and names
+// are computed once per key for both sorting and writing, so that a
+// failing method is reported before anything is written.
+type mapIter struct {
+	kenc mapKeyEncoding
 
-	if kenc.unequal {
-		// A key that may not be equal to itself, such as a NaN float, or
-		// an interface or a type with MarshalText holding one, can't be
-		// used to look its value up, which is read with it instead. Only
-		// such key types pay for that.
-		n := m.Len()
-		keys = make([]reflect.Value, 0, n)
-		vals = make([]reflect.Value, 0, n)
-		for it := m.MapRange(); it.Next(); {
-			keys = append(keys, it.Key())
-			vals = append(vals, it.Value())
-		}
-	} else {
-		keys = m.MapKeys()
+	// key, val and name are those of the current entry.
+	key, val reflect.Value
+	name     string
+
+	// sorted reports that the entries are in keys, with names, and vs, a
+	// slice of their values, all in the order they were read, and that
+	// perm holds their indices in the order they are written, of which i
+	// is the next.
+	sorted bool
+	keys   []reflect.Value
+	names  []string
+	perm   []int
+	i      int
+	vs     reflect.Value
+	it     reflect.MapIter
+	slot   reflect.Value
+	vslot  reflect.Value
+}
+
+// init readies mi for the entries of m, a map with at least one entry. An
+// error is from naming a key for sorting.
+func (mi *mapIter) init(e encoder, m reflect.Value, kenc mapKeyEncoding) error {
+	mi.kenc = kenc
+	mi.sorted = (e.flags&SortMapKeys) != 0 && (kenc.name != nil || kenc.sort != nil)
+	if !mi.sorted {
+		mi.it.Reset(m)
+		mi.slot = reflect.New(kenc.keys.Elem()).Elem()
+		mi.vslot = reflect.New(kenc.vals.Elem()).Elem()
+		return nil
 	}
 
+	n := m.Len()
+	ks := reflect.MakeSlice(kenc.keys, n, n)
+	mi.vs = reflect.MakeSlice(kenc.vals, n, n)
+	mi.keys = make([]reflect.Value, n)
+	mi.perm = make([]int, n)
+	mi.it.Reset(m)
+	for i := 0; i < n && mi.it.Next(); i++ {
+		mi.keys[i] = ks.Index(i)
+		mi.keys[i].SetIterKey(&mi.it)
+		mi.vs.Index(i).SetIterValue(&mi.it)
+		mi.perm[i] = i
+	}
 	if kenc.name == nil {
-		// Only strings and integers, which are equal to themselves, are
-		// sorted by kenc.sort, so vals is nil here.
-		if sorted && kenc.sort != nil {
-			kenc.sort(keys)
-		}
-		return keys, nil, vals, nil
+		kenc.sort(mi.keys, mi.perm)
+		return nil
 	}
-
-	names = make([]string, len(keys))
-	for i, k := range keys {
-		if names[i], err = kenc.name(k); err != nil {
-			return nil, nil, nil, err
+	mi.names = make([]string, n)
+	for i, k := range mi.keys {
+		var err error
+		if mi.names[i], err = kenc.name(k); err != nil {
+			return err
 		}
 	}
-	if sorted {
-		sortKeysAndNames(keys, names, vals)
-	}
-	return keys, names, vals, nil
+	sortByNames(mi.perm, mi.names)
+	return nil
 }
 
-// mapValue returns the value of the i-th of keys, from vals, which
-// mapKeys returns with them, or else from m, by the key.
-func mapValue(m reflect.Value, keys, vals []reflect.Value, i int) reflect.Value {
-	if vals != nil {
-		return vals[i]
+// next makes the next entry current, and reports whether there was one. An
+// error is from naming its key.
+func (mi *mapIter) next() (bool, error) {
+	if mi.sorted {
+		if mi.i == len(mi.perm) {
+			return false, nil
+		}
+		j := mi.perm[mi.i]
+		mi.key, mi.val = mi.keys[j], mi.vs.Index(j)
+		if mi.names != nil {
+			mi.name = mi.names[j]
+		}
+		mi.i++
+		return true, nil
 	}
-	return m.MapIndex(keys[i])
+	if !mi.it.Next() {
+		return false, nil
+	}
+	mi.slot.SetIterKey(&mi.it)
+	mi.vslot.SetIterValue(&mi.it)
+	mi.key, mi.val = mi.slot, mi.vslot
+	if mi.kenc.name != nil {
+		var err error
+		if mi.name, err = mi.kenc.name(mi.key); err != nil {
+			return false, err
+		}
+	}
+	return true, nil
 }
 
-// encodeMapKey writes the i-th key: by name when the keys have names, else
-// through the key codec, from the key's address.
-func (e encoder) encodeMapKey(b []byte, keys []reflect.Value, names []string, i int, encodeKey encodeFunc) ([]byte, error) {
-	if names != nil {
-		return e.appendKey(b, names[i]), nil
+// valuePointer returns the pointer to pass the encoder of the current
+// entry's value: its address, or the value itself if it's pointer-shaped
+// (see inlined).
+func (mi *mapIter) valuePointer() unsafe.Pointer {
+	p := mi.val.Addr().UnsafePointer()
+	if mi.kenc.inlineValue {
+		return *(*unsafe.Pointer)(p)
 	}
-	return encodeKey(e, b, (*iface)(unsafe.Pointer(&keys[i])).ptr)
+	return p
+}
+
+// token returns the JSON pointer token of the current entry: its name, or
+// for a string or integer key, its string or decimal form.
+func (mi *mapIter) token() string {
+	if mi.kenc.name != nil {
+		return mi.name
+	}
+	return memberToken(mi.key)
+}
+
+// encodeKey writes the current entry's key: by name when the keys have
+// names, else through the key codec, from the key's address.
+func (mi *mapIter) encodeKey(e encoder, b []byte) ([]byte, error) {
+	if mi.kenc.name != nil {
+		return e.appendKey(b, mi.name), nil
+	}
+	return mi.kenc.encode(e, b, mi.key.Addr().UnsafePointer())
 }
 
 func (e encoder) encodeMap(b []byte, p unsafe.Pointer, t reflect.Type, kenc mapKeyEncoding, encodeValue encodeFunc) ([]byte, error) {
@@ -736,48 +810,54 @@ func (e encoder) encodeMap(b []byte, p unsafe.Pointer, t reflect.Type, kenc mapK
 		return e.clrs.appendNull(b), nil
 	}
 
-	if derr := e.enterMaybeEmpty(b, m.Len()); derr != nil {
+	n := m.Len()
+	if derr := e.enterMaybeEmpty(b, n); derr != nil {
 		return b, derr
 	}
-	keys, names, vals, err := e.mapKeys(m, kenc)
-	if err != nil {
-		return b, keyNameErrorAt(err, b)
+	var mi mapIter
+	if n != 0 {
+		if err := mi.init(e, m, kenc); err != nil {
+			return b, keyNameErrorAt(err, b)
+		}
 	}
 
-	// Each value is read through reflect's MapIndex or a MapIter (see
-	// mapValue), which copies it out of the map into fresh heap memory:
-	// writable, so no struct in it needs
-	// to copy itself again. A pointer-shaped value is the exception: it is
-	// passed as itself, and its encoder (constructInlineValueEncodeFunc)
-	// clears the flag.
+	// Each value is read into fresh heap memory (see mapIter): writable,
+	// so no struct in it needs to copy itself again. A pointer-shaped
+	// value is the exception: it is passed as itself, and its encoder
+	// (constructInlineValueEncodeFunc) clears the flag.
 	ev := e
 	ev.flags |= writableCopy
 
 	start := len(b)
 	b = e.clrs.appendPunc(b, '{')
 
-	if len(keys) != 0 {
+	if n != 0 {
 		b = e.indentr.appendByte(b, '\n')
 
 		e.indentr.push()
-		for i := range keys {
-			v := mapValue(m, keys, vals, i)
-
+		for i := 0; ; i++ {
+			ok, err := mi.next()
+			if err != nil {
+				return b[:start], keyNameErrorAt(err, b[:start])
+			}
+			if !ok {
+				break
+			}
 			if i != 0 {
 				b = e.clrs.appendPunc(b, ',')
 				b = e.indentr.appendByte(b, '\n')
 			}
 
 			b = e.indentr.appendIndent(b)
-			if b, err = e.encodeMapKey(b, keys, names, i, kenc.encode); err != nil {
+			if b, err = mi.encodeKey(e, b); err != nil {
 				return b[:start], err
 			}
 
 			b = e.clrs.appendPunc(b, ':')
 			b = e.indentr.appendByte(b, ' ')
 
-			if b, err = encodeValue(ev, b, (*iface)(unsafe.Pointer(&v)).ptr); err != nil {
-				return b[:start], withPath(err, memberToken(keys, names, i))
+			if b, err = encodeValue(ev, b, mi.valuePointer()); err != nil {
+				return b[:start], withPath(err, mi.token())
 			}
 		}
 		b = e.indentr.appendByte(b, '\n')
@@ -797,20 +877,21 @@ func (e encoder) encodeMapFast(b []byte, p unsafe.Pointer, t reflect.Type, kenc 
 		return e.clrs.appendNull(b), nil
 	}
 
-	if derr := e.enterMaybeEmpty(b, m.Len()); derr != nil {
+	n := m.Len()
+	if derr := e.enterMaybeEmpty(b, n); derr != nil {
 		return b, derr
 	}
-	keys, names, vals, err := e.mapKeys(m, kenc)
-	if err != nil {
-		return b, keyNameErrorAt(err, b)
+	var mi mapIter
+	if n != 0 {
+		if err := mi.init(e, m, kenc); err != nil {
+			return b, keyNameErrorAt(err, b)
+		}
 	}
 
-	// Each value is read through reflect's MapIndex or a MapIter (see
-	// mapValue), which copies it out of the map into fresh heap memory:
-	// writable, so no struct in it needs
-	// to copy itself again. A pointer-shaped value is the exception: it is
-	// passed as itself, and its encoder (constructInlineValueEncodeFunc)
-	// clears the flag.
+	// Each value is read into fresh heap memory (see mapIter): writable,
+	// so no struct in it needs to copy itself again. A pointer-shaped
+	// value is the exception: it is passed as itself, and its encoder
+	// (constructInlineValueEncodeFunc) clears the flag.
 	ev := e
 	ev.flags |= writableCopy
 
@@ -822,9 +903,14 @@ func (e encoder) encodeMapFast(b []byte, p unsafe.Pointer, t reflect.Type, kenc 
 		e.indentr.depth++
 	}
 
-	for i := range keys {
-		v := mapValue(m, keys, vals, i)
-
+	for i := 0; n != 0; i++ {
+		ok, err := mi.next()
+		if err != nil {
+			return b[:start], keyNameErrorAt(err, b[:start])
+		}
+		if !ok {
+			break
+		}
 		if i != 0 {
 			b = append(b, ',')
 		}
@@ -833,21 +919,21 @@ func (e encoder) encodeMapFast(b []byte, p unsafe.Pointer, t reflect.Type, kenc 
 			b = e.indentr.appendIndentFast(b)
 		}
 
-		if b, err = e.encodeMapKey(b, keys, names, i, kenc.encode); err != nil {
+		if b, err = mi.encodeKey(e, b); err != nil {
 			return b[:start], err
 		}
 		b = append(b, ':')
 		if ind {
 			b = append(b, ' ')
 		}
-		if b, err = encodeValue(ev, b, (*iface)(unsafe.Pointer(&v)).ptr); err != nil {
-			return b[:start], withPath(err, memberToken(keys, names, i))
+		if b, err = encodeValue(ev, b, mi.valuePointer()); err != nil {
+			return b[:start], withPath(err, mi.token())
 		}
 	}
 
 	if ind {
 		e.indentr.depth--
-		if len(keys) > 0 {
+		if n > 0 {
 			b = append(b, '\n')
 			b = e.indentr.appendIndentFast(b)
 		}
