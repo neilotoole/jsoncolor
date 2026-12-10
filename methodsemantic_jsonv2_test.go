@@ -8,6 +8,7 @@ import (
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
+	"io"
 	"reflect"
 	"strconv"
 	"strings"
@@ -266,34 +267,67 @@ var msSharedErr = &jsonv2.SemanticError{
 
 func (*msShared) UnmarshalJSON([]byte) error { return msSharedErr }
 
+// msSharedSyntax is as msShared, with a *SemanticError whose Err is a
+// *jsontext.SyntacticError, which encoding/json's conversion changes too.
+type msSharedSyntax struct{}
+
+var msSharedSyntaxErr = &jsonv2.SemanticError{
+	JSONKind: '0', GoType: reflect.TypeFor[int](), Err: &jsontext.SyntacticError{Err: io.ErrUnexpectedEOF},
+}
+
+func (*msSharedSyntax) UnmarshalJSON([]byte) error { return msSharedSyntaxErr }
+
 // TestUnmarshal_MethodSemanticErrorShared: converting a *SemanticError a
 // method returns doesn't change it, as encoding/json's conversion does, so
 // that a method may return the same error again, or to other goroutines
 // (#125). Each conversion gives the error encoding/json gives the first
 // time, and concurrent decodes don't race.
 func TestUnmarshal_MethodSemanticErrorShared(t *testing.T) {
-	orig := *msSharedErr
-	var want error
-	func() {
-		defer func() { *msSharedErr = orig }()
-		want = stdjson.Unmarshal([]byte(`0`), new(msShared))
-	}()
-	require.IsType(t, &stdjson.UnmarshalTypeError{}, want)
-
-	for range 2 {
-		got := jsoncolor.Unmarshal([]byte(`0`), new(msShared))
-		require.Equal(t, want.Error(), got.Error())
-		requireSameFieldsIfTypeError(t, want, got)
-		require.Equal(t, orig, *msSharedErr, "the method's error changed")
+	syntaxErr, _ := msSharedSyntaxErr.Err.(*jsontext.SyntacticError)
+	tests := []struct {
+		name string
+		new  func() any
+		// snapshot returns a copy of what the conversion may change.
+		snapshot func() any
+		restore  func(any)
+	}{
+		{"semantic", func() any { return new(msShared) },
+			func() any { return *msSharedErr },
+			func(v any) { *msSharedErr, _ = v.(jsonv2.SemanticError) }},
+		{"nested-syntactic", func() any { return new(msSharedSyntax) },
+			func() any { return [2]any{*msSharedSyntaxErr, *syntaxErr} },
+			func(v any) {
+				a, _ := v.([2]any)
+				*msSharedSyntaxErr, _ = a[0].(jsonv2.SemanticError)
+				*syntaxErr, _ = a[1].(jsontext.SyntacticError)
+			}},
 	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			orig := tc.snapshot()
+			var want error
+			func() {
+				defer tc.restore(orig)
+				want = stdjson.Unmarshal([]byte(`0`), tc.new())
+			}()
+			require.IsType(t, &stdjson.UnmarshalTypeError{}, want)
 
-	var wg sync.WaitGroup
-	for range 8 {
-		wg.Go(func() {
-			got := jsoncolor.Unmarshal([]byte(`0`), new(msShared))
-			assert.Equal(t, want.Error(), got.Error())
+			for range 2 {
+				got := jsoncolor.Unmarshal([]byte(`0`), tc.new())
+				require.Equal(t, want.Error(), got.Error())
+				requireSameFieldsIfTypeError(t, want, got)
+				require.Equal(t, orig, tc.snapshot(), "the method's error changed")
+			}
+
+			var wg sync.WaitGroup
+			for range 8 {
+				wg.Go(func() {
+					got := jsoncolor.Unmarshal([]byte(`0`), tc.new())
+					assert.Equal(t, want.Error(), got.Error())
+				})
+			}
+			wg.Wait()
+			require.Equal(t, orig, tc.snapshot(), "the method's error changed")
 		})
 	}
-	wg.Wait()
-	require.Equal(t, orig, *msSharedErr, "the method's error changed")
 }

@@ -192,9 +192,12 @@ func (failingReader) Read([]byte) (int, error) { return 0, errors.New("failingRe
 // that it isn't lost. TestLegacyUnmarshalError checks the conversions.
 //
 // encoding/json's conversion changes a *SemanticError or *SyntacticError
-// in place, such as its Err. A copy is converted instead, so that an
-// error the method may return again, or to other goroutines, is left as
-// it is (#125); the result is the same.
+// in place, such as its Err, and a *SyntacticError that a *SemanticError's
+// Err is. A copy is converted instead, so that an error the method may
+// return again, or to other goroutines, is left as it is (#125); the
+// result is the same. An error the method changes after returning it may
+// be converted differently than in encoding/json, which converts it once
+// decoding is done: such a method breaks the contract of the error.
 func legacyUnmarshalError(x any, err error, opts jsonv2.Options) error {
 	conv := err
 	var unsupported error
@@ -209,6 +212,11 @@ func legacyUnmarshalError(x any, err error, opts jsonv2.Options) error {
 				// a method changed after returning it, once checked for
 				// errors.ErrUnsupported (see unsupportedMethodErr), has it.
 				unsupported, c.Err = c.Err, nil
+			}
+			if se, ok := c.Err.(*jsontext.SyntacticError); ok && se != nil { //nolint:errorlint // encoding/json converts only this, unwrapped
+				// Converted too, in place, as the *UnmarshalTypeError's Err.
+				sc := *se
+				c.Err = &sc
 			}
 			conv = &c
 		}
