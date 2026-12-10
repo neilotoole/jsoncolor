@@ -20,17 +20,22 @@
 #                DecoderLongString, DecoderToken, UnicodeDecoder, Encode*,
 #                MarshalIndent and UnmarshalMethods; for a change that may
 #                affect speed
-#         long   every benchmark the working tree has, including the
-#                per-type Marshal and Unmarshal matrix and Cmp; before a
-#                release. A benchmark only the base has is left out: it
+#         long   every top-level benchmark the working tree has, with
+#                all its sub-benchmarks, including the per-type Marshal
+#                and Unmarshal matrix and Cmp; before a release. A
+#                top-level benchmark only the base has is left out: it
 #                can't be compared, and some cost far more than they
 #                measure, such as v0.10.1's TypeFieldsCache, which leaves
 #                a million reflect types on the heap, so each later
 #                benchmark's garbage collections slow the base's whole
-#                run about fivefold
-#   -r  benchmark regex, passed to -test.bench (default: ^BenchmarkEncodeString$);
-#       the benchmarks must exist in both revisions, or the script stops
-#       with an error
+#                run about fivefold. Benchmarks only the working tree has
+#                still run, on its side alone, so against an older base
+#                the script warns of them
+#   -r  benchmark regex, passed to -test.bench (default: ^BenchmarkEncodeString$)
+#
+# The last -s or -r wins. At least one selected benchmark must run on both
+# sides, or the script stops with an error; it warns of any that ran on only
+# one side.
 #   -t  per-benchmark time, passed to -test.benchtime (default: 100ms)
 #   -n  number of rounds; benchstat wants at least 6 (default: 6)
 #   -c  GOMAXPROCS for the benchmarks, passed to -test.cpu (default: 1)
@@ -41,7 +46,7 @@
 # With the defaults (100ms, 6 rounds, both sides), on an Apple M-series
 # machine: short about 3 minutes; long about 12 against v0.10.1 and 14
 # against master (a round is about 66s for the working tree and 49s for
-# v0.10.1, plus a minute of builds). The release check:
+# v0.10.1, plus up to a minute of builds). The release check:
 #
 #   scripts/benchcmp.sh -b v0.10.1 -x golang_decode_test.go,golang_encode_test.go -s long
 #
@@ -82,9 +87,9 @@ rounds=6
 cpu=1
 exclude=""
 long=""
+sel="-r '$bench'" # the selector, for messages
 
 suite_short='^Benchmark(Code(Encoder|Marshal|Decoder|DecoderReads|Unmarshal|UnmarshalReuse)|DecoderStream|DecoderLongString|DecoderToken|UnicodeDecoder|Encode.*|MarshalIndent|UnmarshalMethods)$'
-suite_long='.'
 
 usage() {
 	sed -n '3,/^$/s/^# \{0,1\}//p' "$0"
@@ -96,18 +101,23 @@ while getopts ':b:s:r:t:n:c:x:h' opt; do
 	b) base="$OPTARG" ;;
 	s)
 		case "$OPTARG" in
-		short) bench="$suite_short" ;;
-		long)
-			bench="$suite_long"
-			long=1
+		short)
+			bench="$suite_short"
+			long=""
 			;;
+		long) long=1 ;;
 		*)
 			echo "benchcmp: unknown suite '$OPTARG': want short or long" >&2
 			exit 2
 			;;
 		esac
+		sel="-s $OPTARG"
 		;;
-	r) bench="$OPTARG" ;;
+	r)
+		bench="$OPTARG"
+		long=""
+		sel="-r '$OPTARG'"
+		;;
 	t) benchtime="$OPTARG" ;;
 	n) rounds="$OPTARG" ;;
 	c) cpu="$OPTARG" ;;
@@ -144,7 +154,12 @@ fi
 # long names each of the working tree's top-level benchmarks, so the base
 # runs none of its own.
 if [[ -n "$long" ]]; then
-	bench="^($("$tmp/head.test" -test.list '^Benchmark' | paste -sd '|' -))\$"
+	list="$("$tmp/head.test" -test.list '^Benchmark' | paste -sd '|' -)"
+	if [[ -z "$list" ]]; then
+		echo "benchcmp: -s long: the working tree has no benchmarks" >&2
+		exit 1
+	fi
+	bench="^($list)\$"
 fi
 
 # Each binary runs from its own source tree, so testdata paths resolve.
@@ -167,13 +182,13 @@ check() {
 	base_names="$(names base)"
 	head_names="$(names head)"
 	if [[ -z "$base_names" && -z "$head_names" ]]; then
-		echo "benchcmp: no benchmark matches -r '$bench' on either side" >&2
+		echo "benchcmp: no benchmark matches $sel on either side" >&2
 		exit 1
 	fi
 	shared="$(comm -12 <(echo "$base_names") <(echo "$head_names"))"
 	if [[ -z "$shared" ]]; then
-		echo "benchcmp: no benchmark matching -r '$bench' ran on both sides;" \
-			"base ($base) may predate it, so pick a benchmark both revisions have" >&2
+		echo "benchcmp: no benchmark selected by $sel ran on both sides;" \
+			"base ($base) may predate them, so select benchmarks both revisions have" >&2
 		exit 1
 	fi
 	local only

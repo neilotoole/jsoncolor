@@ -36,18 +36,20 @@ affects performance, compare the working tree against `master` with
 [`scripts/benchcmp.sh`](scripts/benchcmp.sh). It runs both sides in
 alternating rounds and summarizes them with
 [`benchstat`](https://pkg.go.dev/golang.org/x/perf/cmd/benchstat), with a
-100ms benchtime and one CPU. The selected benchmarks must exist in both
-revisions; if none ran on both sides, the script stops with an error. Two
+100ms benchtime and one CPU. At least one selected benchmark must run on both
+sides, or the script stops with an error; it warns of any that ran on only
+one side. Two
 named suites cover the common cases: `short` (about 3 minutes) for a change
-that may affect speed, and `long` before a release: every benchmark the
-working tree has (about 12 minutes against v0.10.1, 14 against `master`). A
-benchmark only the base has can't be compared, so `long` leaves it out.
-For example:
+that may affect speed, and `long` before a release: every top-level benchmark
+the working tree has, with its sub-benchmarks (about 12 minutes against
+v0.10.1, 14 against `master`). A top-level benchmark only the base has can't
+be compared, so `long` leaves it out; against v0.10.1, the script warns of
+the benchmarks only the working tree has. For example:
 
 ```shell
 scripts/benchcmp.sh                     # string encoding (BenchmarkEncodeString)
 scripts/benchcmp.sh -s short            # end-to-end encode and decode benchmarks
-scripts/benchcmp.sh -s long             # every benchmark
+scripts/benchcmp.sh -s long             # every benchmark the working tree has
 scripts/benchcmp.sh -r '^(BenchmarkEncodeString|BenchmarkCodeEncoder|BenchmarkCodeMarshal)$'
 scripts/benchcmp.sh -b v0.10.1 -s long -x golang_decode_test.go,golang_encode_test.go
 scripts/benchcmp.sh -h                  # options: base, suite, regex, benchtime, rounds, cpu, exclude
