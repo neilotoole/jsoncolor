@@ -48,8 +48,9 @@ type Tokenizer struct {
 	// When Delim is not zero, this field is a single-element byte slice
 	// continaing the delimiter value. Otherwise, this field holds values like
 	// null, true, false, numbers, or quoted strings. It points into the
-	// tokenizer's input, whose bytes it shares; appending to it allocates,
-	// leaving the input as it is.
+	// tokenizer's input, whose bytes it shares. Its capacity is its length,
+	// so that appending to it at its full length allocates, and doesn't
+	// write over the tokens after it.
 	Value RawValue
 
 	// When the tokenizer has encountered invalid content this field is not nil.
