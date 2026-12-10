@@ -60,3 +60,7 @@ func (decoder) methodStopError(any, error) error { return nil }
 func constructJSONUnmarshalerFromDecodeFunc(_ reflect.Type, next decodeFunc, _ bool) decodeFunc {
 	return next
 }
+
+// methodSemanticError returns nil: without the jsonv2 experiment there's no
+// *jsonv2.SemanticError to convert.
+func methodSemanticError(any, error, ParseFlags) error { return nil }

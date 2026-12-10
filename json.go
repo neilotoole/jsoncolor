@@ -333,6 +333,11 @@ func parseChecked(b []byte, x interface{}, flags ParseFlags, whole bool) ([]byte
 			}
 		}
 		err = e.err
+		if e.returned {
+			if conv := methodSemanticError(x, err, flags); conv != nil {
+				err = conv
+			}
+		}
 	}
 	return r, depthSyntaxError(b, 0, err)
 }
