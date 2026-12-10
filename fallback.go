@@ -325,7 +325,7 @@ func trimRightJSONSpace(b []byte) []byte {
 
 // rawFallbackNotObjectError returns the error for decoding a member into a
 // RawMessage catch-all field that holds something other than a JSON object.
-// (Go 1.27.4's encoding/json panics there instead.) It is a new error each
+// (Go 1.27.5's encoding/json panics there instead.) It is a new error each
 // time, since decodeStruct adds the member's name to it.
 func rawFallbackNotObjectError() error {
 	return &UnmarshalTypeError{Value: valueObject, Type: rawMessageType}

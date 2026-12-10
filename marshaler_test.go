@@ -12,7 +12,9 @@ import (
 	stdjson "encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"regexp"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -392,6 +394,35 @@ func TestMarshal_MethodsMatchStdlib(t *testing.T) {
 	}
 }
 
+// requireSameUnsupportedValue requires got's Value to be want's: unset, or
+// the same value, as far as its type and, for a pointer, map or slice, its
+// address and length. For a cycle, it requires Value to be set, to the
+// pointer, map or slice named in the message, as in Go 1.27.5's
+// encoding/json (golang.org/issue/82079), which Go 1.27.0 to 1.27.4 leave
+// unset.
+func requireSameUnsupportedValue(t *testing.T, want, got *stdjson.UnsupportedValueError) {
+	t.Helper()
+	if via, ok := strings.CutPrefix(got.Str, "encountered a cycle via "); ok {
+		require.True(t, got.Value.IsValid(), "UnsupportedValueError.Value set for a cycle")
+		require.Equal(t, via, got.Value.Type().String(), "UnsupportedValueError.Value's type")
+		if !want.Value.IsValid() {
+			return // Go 1.27.0 to 1.27.4.
+		}
+	}
+	require.Equal(t, want.Value.IsValid(), got.Value.IsValid(), "UnsupportedValueError.Value set")
+	if !want.Value.IsValid() {
+		return
+	}
+	require.Equal(t, want.Value.Type(), got.Value.Type(), "UnsupportedValueError.Value's type")
+	switch got.Value.Kind() { //nolint:exhaustive // only the kinds a cycle goes through
+	case reflect.Pointer, reflect.Map:
+		require.Equal(t, want.Value.UnsafePointer(), got.Value.UnsafePointer(), "UnsupportedValueError.Value")
+	case reflect.Slice:
+		require.Equal(t, want.Value.UnsafePointer(), got.Value.UnsafePointer(), "UnsupportedValueError.Value")
+		require.Equal(t, want.Value.Len(), got.Value.Len(), "UnsupportedValueError.Value's length")
+	}
+}
+
 // methodANSI matches the ANSI color sequences the Encoder emits.
 var methodANSI = regexp.MustCompile("\x1b\\[[0-9;]*m")
 
@@ -411,7 +442,7 @@ func requireSameResult(t *testing.T, want []byte, wantErr error, got []byte, got
 		var wantUV, gotUV *stdjson.UnsupportedValueError
 		if errorsAs(wantErr, &wantUV) {
 			require.True(t, errorsAs(gotErr, &gotUV))
-			require.Equal(t, wantUV.Value.IsValid(), gotUV.Value.IsValid(), "UnsupportedValueError.Value set")
+			requireSameUnsupportedValue(t, wantUV, gotUV)
 		}
 		var wantSE, gotSE *stdjson.SyntaxError
 		if errorsAs(wantErr, &wantSE) {
@@ -546,10 +577,17 @@ func TestUnmarshal_MethodsMatchStdlib(t *testing.T) {
 		require.Equal(t, want, got)
 	})
 	t.Run("key/struct_MarshalText_only", func(t *testing.T) {
-		// encoding/json returns an *UnmarshalTypeError; matching the error
-		// type is part of decoder parity (#90). It must not panic.
-		var got map[mTextKey]int
-		require.Error(t, jsoncolor.Unmarshal([]byte(`{"a":1}`), &got))
+		// A key type with MarshalText but no UnmarshalText can't be
+		// decoded: the *UnmarshalTypeError encoding/json returns. It
+		// once panicked.
+		var want, got map[mTextKey]int
+		wantErr := stdjson.Unmarshal([]byte(`{"a":1}`), &want)
+		gotErr := jsoncolor.Unmarshal([]byte(`{"a":1}`), &got)
+		require.Equal(t, want, got)
+		var wantTE, gotTE *stdjson.UnmarshalTypeError
+		require.ErrorAs(t, wantErr, &wantTE)
+		require.ErrorAs(t, gotErr, &gotTE)
+		require.Equal(t, *wantTE, *gotTE)
 	})
 	t.Run("string_option/UnmarshalText", func(t *testing.T) {
 		var want, got struct {

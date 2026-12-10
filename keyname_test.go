@@ -227,19 +227,19 @@ func (k *kUnTextErr) UnmarshalText(b []byte) error {
 	return nil
 }
 
-// requireSameDecodeError requires that, where encoding/json fails with a
-// syntax error, so does jsoncolor (its messages differ, #90), and that
-// other errors are the same.
+// requireSameDecodeError requires that jsoncolor fails as encoding/json
+// does: with the same message, and for a *SyntaxError the same offset.
 func requireSameDecodeError(t *testing.T, wantErr, gotErr error) {
 	t.Helper()
 	require.Equal(t, wantErr == nil, gotErr == nil, "want %v, got %v", wantErr, gotErr)
-	var se *stdjson.SyntaxError
-	if errorsAs(wantErr, &se) {
-		require.True(t, errorsAs(gotErr, &se), "got %T %v, want a *SyntaxError", gotErr, gotErr)
+	if wantErr == nil {
 		return
 	}
-	if wantErr != nil {
-		require.EqualError(t, gotErr, wantErr.Error())
+	require.EqualError(t, gotErr, wantErr.Error())
+	var wantSE, gotSE *stdjson.SyntaxError
+	if errorsAs(wantErr, &wantSE) {
+		require.True(t, errorsAs(gotErr, &gotSE), "got %T %v, want a *SyntaxError", gotErr, gotErr)
+		require.Equal(t, wantSE.Offset, gotSE.Offset, "SyntaxError.Offset")
 	}
 }
 

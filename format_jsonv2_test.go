@@ -121,8 +121,7 @@ func TestMarshal_FormatOptionMatchesStdlib(t *testing.T) {
 // TestMarshal_FormatOptionNestedMatchesStdlib checks a struct with a
 // format option reached through other values, including one whose
 // pointer-receiver MarshalJSON is used only where it is addressable. The
-// error is the same, but for where it is: jsoncolor's Struct and Field
-// differ for a member (#90).
+// error is the same, including where it is: Struct, Field and Offset.
 func TestMarshal_FormatOptionNestedMatchesStdlib(t *testing.T) {
 	type holder struct {
 		A int
@@ -157,8 +156,12 @@ func TestMarshal_FormatOptionNestedMatchesStdlib(t *testing.T) {
 	var wantTE, gotTE *stdjson.UnmarshalTypeError
 	require.ErrorAs(t, wantErr, &wantTE)
 	require.ErrorAs(t, gotErr, &gotTE)
+	require.Equal(t, wantErr.Error(), gotErr.Error())
 	require.Equal(t, wantTE.Value, gotTE.Value)
 	require.Equal(t, wantTE.Type, gotTE.Type)
+	require.Equal(t, wantTE.Offset, gotTE.Offset)
+	require.Equal(t, wantTE.Struct, gotTE.Struct)
+	require.Equal(t, wantTE.Field, gotTE.Field)
 	require.Equal(t, wantTE.Err.Error(), gotTE.Err.Error())
 
 	var o omitted
