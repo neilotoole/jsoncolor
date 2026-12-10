@@ -10,11 +10,11 @@
 #
 # Usage:
 #
-#   scripts/benchcmp.sh [-b base] [-s suite | -r regex] [-t benchtime]
+#   scripts/benchcmp.sh [-b base] [-s suite] [-r regex] [-t benchtime]
 #                       [-n rounds] [-c cpu] [-x file,...]
 #
 #   -b  base revision (default: origin/master)
-#   -s  a named suite instead of -r:
+#   -s  a named suite of benchmarks:
 #         short  the end-to-end benchmarks: Code* (the encoding/json test
 #                corpus, encoded and decoded every way), DecoderStream,
 #                DecoderLongString, DecoderToken, UnicodeDecoder, Encode*,
@@ -32,16 +32,16 @@
 #                still run, on its side alone, so against an older base
 #                the script warns of them
 #   -r  benchmark regex, passed to -test.bench (default: ^BenchmarkEncodeString$)
-#
-# The last -s or -r wins. At least one selected benchmark must run on both
-# sides, or the script stops with an error; it warns of any that ran on only
-# one side.
 #   -t  per-benchmark time, passed to -test.benchtime (default: 100ms)
 #   -n  number of rounds; benchstat wants at least 6 (default: 6)
 #   -c  GOMAXPROCS for the benchmarks, passed to -test.cpu (default: 1)
 #   -x  comma-separated test files to leave out of the base build, for a
 #       base whose tests no longer compile, such as v0.10.1 with Go 1.27:
 #       -x golang_decode_test.go,golang_encode_test.go
+#
+# The last -s or -r wins. At least one selected benchmark must run on both
+# sides, or the script stops with an error; if some do, it warns of any that
+# ran on only one side.
 #
 # With the defaults (100ms, 6 rounds, both sides), on an Apple M-series
 # machine: short about 3 minutes; long about 12 against v0.10.1 and 14
