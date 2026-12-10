@@ -33,9 +33,9 @@ func TestMarshal_CycleValue(t *testing.T) {
 		{"map", m, reflect.ValueOf(m)},
 		{"slice", s, reflect.ValueOf(s[:1:1])},
 	}
-	// Cycles are looked for only past depth 1000. At one of these depths,
-	// s itself, of capacity 4, is the first slice looked at, and the alias
-	// of capacity 1 in it the one found again.
+	// Cycles are looked for only past depth 1000. At the depths from where
+	// that starts, s itself, of capacity 4, is the first of its aliases
+	// looked at, and the alias of capacity 1 in it the one found again.
 	for depth := 998; depth <= 1002; depth++ {
 		var v any = s
 		for range depth {
