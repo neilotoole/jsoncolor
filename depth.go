@@ -262,8 +262,10 @@ func (e encoder) marshalerToDepthOffset(err error, x any) error {
 	}
 	enc := stdjson.NewEncoder(io.Discard)
 	enc.SetEscapeHTML(e.flags&EscapeHTML != 0)
+	// Only the depth error is the one to take the offset of: a method
+	// whose output varies with where it is can fail otherwise in place.
 	var se *SyntaxError
-	if errors.As(enc.Encode(x), &se) && se.Offset > int64(n) {
+	if errors.As(enc.Encode(x), &se) && se.Error() == maxDepthMessage && se.Offset > int64(n) {
 		de.extra = int(se.Offset) - n
 	}
 	return de

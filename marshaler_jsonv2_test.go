@@ -199,6 +199,33 @@ func TestMarshal_MarshalJSONToDepthMatchesStdlib(t *testing.T) {
 	}
 }
 
+// mToWhere writes 10000 nested arrays when called at the top level, and
+// invalid JSON anywhere else.
+type mToWhere struct{}
+
+func (mToWhere) MarshalJSONTo(e *jsontext.Encoder) error {
+	if e.StackDepth() > 0 {
+		return e.WriteValue(jsontext.Value("!"))
+	}
+	return mToDeep(10000).MarshalJSONTo(e)
+}
+
+// TestMarshal_MarshalJSONToDepthOffsetKept verifies that a method whose
+// output is too deep where jsoncolor runs it, but invalid where encoding/json
+// runs it, keeps the offset jsoncolor scanned rather than taking the offset of
+// encoding/json's different error. jsoncolor runs the method at the top level
+// (see #90), so the error itself differs from encoding/json's.
+func TestMarshal_MarshalJSONToDepthOffsetKept(t *testing.T) {
+	_, wantErr := stdjson.Marshal([]mToWhere{{}})
+	require.ErrorContains(t, wantErr, "invalid character '!'")
+
+	_, err := jsoncolor.Marshal([]mToWhere{{}})
+	var se *jsoncolor.SyntaxError
+	require.ErrorAs(t, err, &se)
+	require.Equal(t, "exceeded max depth", se.Error())
+	require.Greater(t, se.Offset, int64(10000))
+}
+
 // TestUnmarshal_UnmarshalJSONFromStringOption verifies that a ",string" field
 // whose type has only UnmarshalJSONFrom is decoded with the method, which
 // takes precedence over the option, as in encoding/json (#90).
