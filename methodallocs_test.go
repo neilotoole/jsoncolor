@@ -59,6 +59,7 @@ func TestAppend_MethodAllocs(t *testing.T) {
 			{"plain", 0, nil, false},
 			{"color", 0, jsoncolor.DefaultColors(), false},
 			{"indent", 0, nil, true},
+			{"trusted", jsoncolor.TrustRawMessage, nil, false},
 		} {
 			t.Run(tc.name+"/"+f.name, func(t *testing.T) {
 				var ind *jsoncolor.Indenter

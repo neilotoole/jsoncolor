@@ -1665,35 +1665,46 @@ func (e encoder) encodeRawMessage(b []byte, p unsafe.Pointer) ([]byte, error) {
 		return e.clrs.appendNull(b), nil
 	}
 
-	trusted := (e.flags & TrustRawMessage) != 0
-
-	s := []byte(v)
-	if !trusted {
-		// encoding/json encodes a RawMessage through its MarshalJSON
-		// method, so it is checked as that method's output is.
-		var err error
-		// The message as a reflect.Value, for an error, in place: boxing
-		// it, as reflect.ValueOf does, would allocate for every message.
-		if s, err = e.parseMarshaled(b, v, reflect.NewAt(rawMessageType, p).Elem()); err != nil {
-			return b, err
-		}
+	if (e.flags & TrustRawMessage) != 0 {
+		return e.appendTrustedRaw(b, v)
 	}
 
+	// encoding/json encodes a RawMessage through its MarshalJSON method,
+	// so it is checked as that method's output is. The message as a
+	// reflect.Value, for an error, is made in place: boxing it, as
+	// reflect.ValueOf does, would allocate for every message.
+	s, err := e.parseMarshaled(b, v, reflect.NewAt(rawMessageType, p).Elem())
+	if err != nil {
+		return b, err
+	}
 	if spareOverlaps(b, s) {
 		// The message is in b's spare capacity, as when the caller appends
 		// to the buffer that holds it: writing would overwrite what is
 		// still to be read, as soon as the output grows past the input.
 		s = bytes.Clone(s)
 	}
+	return e.appendRawMessageTokens(b, s)
+}
 
+// appendTrustedRaw appends s, a RawMessage or MarshalJSON output trusted
+// with TrustRawMessage, without checking it first: null if s is nil, and
+// otherwise re-encoded, or, if it can't be tokenized, written verbatim, as
+// the TrustRawMessage contract says.
+func (e encoder) appendTrustedRaw(b, s []byte) ([]byte, error) {
+	if s == nil {
+		return e.clrs.appendNull(b), nil
+	}
+	if spareOverlaps(b, s) {
+		// As in encodeRawMessage: writing would overwrite s.
+		s = bytes.Clone(s)
+	}
 	b, err := e.appendRawMessageTokens(b, s)
-	if err != nil && trusted {
-		// The message was trusted but is not well-formed JSON. Per the
-		// TrustRawMessage contract, emit the bytes without validation or
+	if err != nil {
+		// Not well-formed JSON: emit the bytes without validation or
 		// colorization, escaped as appendRawMessageVerbatim describes.
 		return e.appendRawMessageVerbatim(b, s)
 	}
-	return b, err
+	return b, nil
 }
 
 // appendRawMessageVerbatim appends a (possibly malformed) trusted RawMessage to
@@ -1975,8 +1986,10 @@ func (e encoder) encodeJSONMarshaler(b []byte, p unsafe.Pointer, t reflect.Type,
 
 	if e.flags&TrustRawMessage != 0 {
 		// The output is trusted like a RawMessage: written as given, without
-		// validation, as before TrustRawMessage was extended to it.
-		return appendValue(b, RawMessage(j), e)
+		// validation, as before TrustRawMessage was extended to it. Written
+		// directly, not as a RawMessage through appendValue, which would
+		// box it in an interface (#99).
+		return e.appendTrustedRaw(b, j)
 	}
 
 	s, err := e.parseMarshaled(b, j, v)
