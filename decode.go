@@ -4,6 +4,7 @@ import (
 	"encoding"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -1294,7 +1295,7 @@ func (d decoder) decodeJSONUnmarshaler(b []byte, p unsafe.Pointer, t reflect.Typ
 	um, _ := x.(Unmarshaler)
 	// Capped, as encoding/json's is: a method that appends to v would
 	// otherwise write over the input after it, which is still to decode.
-	return b, d.methodErr(x, um.UnmarshalJSON(v[:len(v):len(v)]))
+	return b, d.methodErr(x, unsupportedMethodErr(um.UnmarshalJSON(v[:len(v):len(v)]), errUnmarshalJSONUnsupported))
 }
 
 // methodError holds an error that a value's own decoding method returned:
@@ -1313,6 +1314,26 @@ type methodError struct {
 }
 
 func (e *methodError) Error() string { return e.err.Error() }
+
+// The errors encoding/json (Go 1.27) returns in place of one from an
+// UnmarshalJSON or UnmarshalText method that is errors.ErrUnsupported, or
+// wraps it (see unsupportedMethodErr). Its messages are json/v2's.
+var (
+	errUnmarshalJSONUnsupported = errors.New("UnmarshalJSON method may not return errors.ErrUnsupported")
+	errUnmarshalTextUnsupported = errors.New("UnmarshalText method may not return errors.ErrUnsupported")
+)
+
+// unsupportedMethodErr returns err, from an UnmarshalJSON or UnmarshalText
+// method, or instead, if it is errors.ErrUnsupported or wraps it, as one
+// a *jsonv2.SemanticError's Err may, the method's error for that, which
+// encoding/json returns in its place, before any conversion (#154). Only
+// UnmarshalJSONFrom may decline with errors.ErrUnsupported.
+func unsupportedMethodErr(err, unsupported error) error {
+	if err != nil && errors.Is(err, errors.ErrUnsupported) {
+		return unsupported
+	}
+	return err
+}
 
 // methodErr returns err, an error from the decoding method of x, a pointer
 // to the value being decoded, as the decoders return it, or nil if err is
@@ -1335,9 +1356,6 @@ func (d decoder) methodErr(x any, err error) error {
 	}
 	if serr := d.methodStopError(x, err); serr != nil {
 		return serr
-	}
-	if conv := methodSemanticError(x, err, d.flags); conv != nil {
-		err = conv
 	}
 	return &methodError{err: err}
 }
@@ -1366,7 +1384,7 @@ func (d decoder) decodeTextUnmarshaler(b []byte, p unsafe.Pointer, t reflect.Typ
 		x := reflect.NewAt(t, p).Interface()
 		tu, _ := x.(encoding.TextUnmarshaler)
 		// Capped, as for UnmarshalJSON (see decodeJSONUnmarshaler).
-		return b, d.methodErr(x, tu.UnmarshalText(s[:len(s):len(s)]))
+		return b, d.methodErr(x, unsupportedMethodErr(tu.UnmarshalText(s[:len(s):len(s)]), errUnmarshalTextUnsupported))
 	}
 
 	// As encoding/json reports it: the type itself, with the reason.

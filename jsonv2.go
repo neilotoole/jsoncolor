@@ -147,12 +147,15 @@ func (d decoder) methodStopError(x any, err error) error {
 	return nil
 }
 
-// methodSemanticError returns err, from the UnmarshalJSON or UnmarshalText
-// method of the value x points to, as encoding/json returns it if it is a
-// *jsonv2.SemanticError, which encoding/json converts as Unmarshal returns
-// (see legacyUnmarshalError), or nil (#154). Like any error from the
-// method, the result is returned as it is (see methodError): encoding/json
-// adds no path to it.
+// methodSemanticError returns err, the error from a value's UnmarshalJSON or
+// UnmarshalText method that decoding into x returns, as encoding/json
+// returns it if it is a *jsonv2.SemanticError, or nil (#154).
+// encoding/json converts such an error as Unmarshal returns it (see
+// legacyUnmarshalError), with x, the value decoded into, as the root of
+// its path: Struct names x's type if the error has a JSON pointer. It
+// converts only the error it returns, so this is called only for that,
+// and adds nothing else to it, as for any error from a method (see
+// methodError).
 func methodSemanticError(x any, err error, flags ParseFlags) error {
 	if _, ok := err.(*jsonv2.SemanticError); !ok { //nolint:errorlint // encoding/json converts only these, unwrapped
 		return nil
