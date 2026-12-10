@@ -85,7 +85,17 @@ func (d decoder) decodeJSONUnmarshalerFrom(b []byte, p unsafe.Pointer, t reflect
 		return r, err
 	}
 	opts := unmarshalerFromOptions(d.flags, stringTag)
-	dec := jsontext.NewDecoder(bytes.NewReader(v), opts)
+	// A decoder of each value, since a decoder passed to a method can't be
+	// reset for the next (Decoder.Reset panics for it). It reads a copy of
+	// v, since the method may change the memory it reads, as
+	// jsontext.Value.Compact does, and jsoncolor reads the input again to
+	// check its syntax after an error. jsontext parses a bytes.Buffer in
+	// place, so the copy is all it reads; a small one is in the decoder's
+	// own allocation.
+	md := new(methodDecoder)
+	md.buf = *bytes.NewBuffer(append(md.small[:0], v...))
+	md.dec.Reset(&md.buf, opts)
+	dec := &md.dec
 	x := reflect.NewAt(t, p).Interface()
 	u, _ := x.(jsonv2.UnmarshalerFrom)
 	err = u.UnmarshalJSONFrom(dec)
@@ -239,4 +249,13 @@ func (o *optionsProbe) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	// A copy: the decoder's options change once the method returns.
 	o.opts = jsonv2.JoinOptions(dec.Options())
 	return dec.SkipValue()
+}
+
+// methodDecoder is the jsontext.Decoder an UnmarshalJSONFrom method reads
+// (see decodeJSONUnmarshalerFrom), allocated with the bytes.Buffer it reads
+// and the memory of a value of up to 64 bytes.
+type methodDecoder struct {
+	dec   jsontext.Decoder
+	buf   bytes.Buffer
+	small [64]byte
 }

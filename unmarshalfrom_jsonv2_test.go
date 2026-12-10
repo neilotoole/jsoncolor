@@ -499,3 +499,72 @@ func TestUnmarshal_UnmarshalJSONFromEOFTrailing(t *testing.T) {
 		}
 	}
 }
+
+// ufCompact compacts the value it reads, which jsontext.Value.Compact
+// does in place.
+type ufCompact struct{}
+
+func (*ufCompact) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+	v, err := dec.ReadValue()
+	if err != nil {
+		return err
+	}
+	return v.Compact()
+}
+
+var errUFRejected = errors.New("rejected")
+
+// ufEditText overwrites the bytes it is given, then fails.
+type ufEditText struct{}
+
+func (*ufEditText) UnmarshalText(b []byte) error {
+	b[0] = '\n'
+	return errUFRejected
+}
+
+// ufNestedText decodes its value with ufEditText's UnmarshalText.
+type ufNestedText struct{}
+
+func (*ufNestedText) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+	return jsonv2.UnmarshalDecode(dec, new(ufEditText))
+}
+
+// TestUnmarshal_UnmarshalJSONFromEditsValue: a method that changes the
+// memory of the value it reads, as jsontext.Value.Compact does, or a
+// method it calls, gets the error encoding/json gives, and leaves
+// jsoncolor's input as it was. jsoncolor checks the input's syntax after
+// an error, so a method changing the input made that check fail.
+func TestUnmarshal_UnmarshalJSONFromEditsValue(t *testing.T) {
+	type compactField struct {
+		A ufCompact
+		B int
+	}
+	tests := []struct {
+		name string
+		doc  string
+		new  func() any
+	}{
+		{"field", `{"A": { "a" : 1 }, "B": "x"}`, func() any { return new(compactField) }},
+		{"element", `[{"A": { "a" : 1 }, "B": "x"}]`, func() any { return new([]compactField) }},
+		// Over the 64 bytes held in the method's decoder.
+		{"field-long", `{"A": { "a" : 1, "b" : "` + strings.Repeat("y", 80) + `" }, "B": "x"}`, func() any { return new(compactField) }},
+		{"nested-text", `"x"`, func() any { return new(ufNestedText) }},
+		{"nested-text-field", `{"X": "x", "Y": 1}`, func() any { return new(struct{ X ufNestedText }) }},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			want := stdjson.Unmarshal([]byte(tc.doc), tc.new())
+			require.Error(t, want)
+
+			in := []byte(tc.doc)
+			got := jsoncolor.Unmarshal(in, tc.new())
+			require.IsType(t, want, got)
+			require.Equal(t, want.Error(), got.Error())
+			require.Equal(t, tc.doc, string(in), "input changed")
+
+			got = jsoncolor.NewDecoder(strings.NewReader(tc.doc)).Decode(tc.new())
+			require.IsType(t, want, got)
+			require.Equal(t, want.Error(), got.Error())
+		})
+	}
+}
