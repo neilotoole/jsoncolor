@@ -174,13 +174,19 @@ func (e encoder) appendRawFallbackMembers(b, r []byte, n int, ind bool) ([]byte,
 		return b, n, nil
 	}
 	fail := func(msg string) ([]byte, int, error) {
-		return b, n, &UnsupportedValueError{Value: reflect.ValueOf(RawMessage(r)), Str: msg}
+		// encoding/json leaves Value unset.
+		return b, n, &UnsupportedValueError{Str: msg}
 	}
 	s := trimJSONSpace(r)
-	switch {
-	case len(s) == 0:
-		return fail("unexpected EOF")
-	case s[0] != '{':
+	if len(s) == 0 || s[0] != '{' {
+		// encoding/json reads the first token before it checks that it
+		// opens an object, so an invalid one gets jsontext's error.
+		if err := e.rawFallbackError(b, r, n); err != nil {
+			return b, n, err
+		}
+		if len(s) == 0 {
+			return fail("unexpected EOF")
+		}
 		return fail("embedded raw value must be a JSON object")
 	}
 	// Checked by a scan that stops at the depth limit, so that output nested
@@ -190,6 +196,9 @@ func (e encoder) appendRawFallbackMembers(b, r []byte, n int, ind bool) ([]byte,
 	// struct's own object, already counted in e.depth(), takes the place of
 	// r's, which the scan counts too, so it is allowed one more level.
 	if serr := scanJSON(s, maxDepth-e.depth()+1); serr != nil {
+		if err := e.rawFallbackError(b, r, n); err != nil {
+			return b, n, err
+		}
 		return fail(serr.syntaxError().Error())
 	}
 

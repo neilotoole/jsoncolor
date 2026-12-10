@@ -64,3 +64,9 @@ func constructJSONUnmarshalerFromDecodeFunc(_ reflect.Type, next decodeFunc, _ b
 // methodSemanticError returns nil: without the jsonv2 experiment there's no
 // *jsonv2.SemanticError to convert.
 func methodSemanticError(any, error, ParseFlags) error { return nil }
+
+// rawFallbackError returns nil: without the jsonv2 experiment,
+// encoding/json has no catch-all fields, nor jsontext, to report an
+// invalid RawMessage catch-all's error as Go 1.27 does by default, so
+// jsoncolor reports its own (see the jsonv2.go version).
+func (encoder) rawFallbackError(_, _ []byte, _ int) error { return nil }
