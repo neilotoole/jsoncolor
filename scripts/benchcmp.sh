@@ -20,8 +20,14 @@
 #                DecoderLongString, DecoderToken, UnicodeDecoder, Encode*,
 #                MarshalIndent and UnmarshalMethods; for a change that may
 #                affect speed
-#         long   every benchmark, including the per-type Marshal and
-#                Unmarshal matrix and Cmp; before a release
+#         long   every benchmark the working tree has, including the
+#                per-type Marshal and Unmarshal matrix and Cmp; before a
+#                release. A benchmark only the base has is left out: it
+#                can't be compared, and some cost far more than they
+#                measure, such as v0.10.1's TypeFieldsCache, which leaves
+#                a million reflect types on the heap, so each later
+#                benchmark's garbage collections slow the base's whole
+#                run about fivefold
 #   -r  benchmark regex, passed to -test.bench (default: ^BenchmarkEncodeString$);
 #       the benchmarks must exist in both revisions, or the script stops
 #       with an error
@@ -33,10 +39,16 @@
 #       -x golang_decode_test.go,golang_encode_test.go
 #
 # With the defaults (100ms, 6 rounds, both sides), on an Apple M-series
-# machine: short about 3 minutes, long about 15. Go's default benchtime of
-# 1s is needlessly slow here: these benchmarks take nanoseconds to
-# microseconds per operation, so 100ms is already hundreds of thousands of
-# iterations, and benchstat gains more from rounds than from longer ones.
+# machine: short about 3 minutes; long about 12 against v0.10.1 (a round
+# is about 66s for the working tree and 49s for v0.10.1, plus a minute of
+# builds), the release check:
+#
+#   scripts/benchcmp.sh -b v0.10.1 -x golang_decode_test.go,golang_encode_test.go -s long
+#
+# Go's default benchtime of 1s is needlessly slow here: these benchmarks
+# take nanoseconds to microseconds per operation, so 100ms is already
+# hundreds of thousands of iterations, and benchstat gains more from rounds
+# than from longer ones. The run's length scales with -t and -n.
 #
 # Each round prints the load average: timings taken under load are rough,
 # though allocation counts aren't affected.
@@ -69,6 +81,7 @@ benchtime="100ms"
 rounds=6
 cpu=1
 exclude=""
+long=""
 
 suite_short='^Benchmark(Code(Encoder|Marshal|Decoder|DecoderReads|Unmarshal|UnmarshalReuse)|DecoderStream|DecoderLongString|DecoderToken|UnicodeDecoder|Encode.*|MarshalIndent|UnmarshalMethods)$'
 suite_long='.'
@@ -84,7 +97,10 @@ while getopts ':b:s:r:t:n:c:x:h' opt; do
 	s)
 		case "$OPTARG" in
 		short) bench="$suite_short" ;;
-		long) bench="$suite_long" ;;
+		long)
+			bench="$suite_long"
+			long=1
+			;;
 		*)
 			echo "benchcmp: unknown suite '$OPTARG': want short or long" >&2
 			exit 2
@@ -124,6 +140,12 @@ if [[ -n "$exclude" ]]; then
 fi
 (cd "$tmp/base" && go test -c -o "$tmp/base.test" .)
 (cd "$root" && go test -c -o "$tmp/head.test" .)
+
+# long names each of the working tree's top-level benchmarks, so the base
+# runs none of its own.
+if [[ -n "$long" ]]; then
+	bench="^($("$tmp/head.test" -test.list '^Benchmark' | paste -sd '|' -))\$"
+fi
 
 # Each binary runs from its own source tree, so testdata paths resolve.
 run() { # run <side> <dir>
