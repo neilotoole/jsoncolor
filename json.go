@@ -294,7 +294,7 @@ func Parse(b []byte, x interface{}, flags ParseFlags) ([]byte, error) {
 // only, as for Parse, which leaves what follows as the rest. The input is
 // scanned only then, once.
 func parseChecked(b []byte, x interface{}, flags ParseFlags, whole bool) ([]byte, error) {
-	r, err := parse(b, x, flags&^decodeInternalFlags)
+	r, err := parse(b, x, flags&^decodeInternalFlags, whole)
 	if err == nil {
 		return r, nil
 	}
@@ -350,17 +350,20 @@ func parseChecked(b []byte, x interface{}, flags ParseFlags, whole bool) ([]byte
 }
 
 // parse is Parse, but returns an error from a value's decoding method in a
-// *methodError, for a decoder to return as it is.
-func parse(b []byte, x interface{}, flags ParseFlags) ([]byte, error) {
-	return decoder{flags: flags}.parse(b, x, true)
+// *methodError, for a decoder to return as it is. whole is set if b is the
+// whole of the input, as for Unmarshal, rather than a value that input may
+// follow, as for Parse.
+func parse(b []byte, x interface{}, flags ParseFlags, whole bool) ([]byte, error) {
+	return decoder{flags: flags}.parse(b, x, true, whole)
 }
 
 // parse decodes b into the value x points to, as the package-level parse
 // does, with d's state. root is set for the input a decode started with,
 // whose offsets an UnmarshalJSONFrom method's decoder has: only then is a
-// docDecoder made for it, if d has none and the value may need one. A
-// value parsed within the input, as through an interface, shares d's.
-func (d decoder) parse(b []byte, x interface{}, root bool) ([]byte, error) {
+// docDecoder made for it, if d has none and the value may need one, of
+// the whole of b if whole is set, and else of its first value. A value
+// parsed within the input, as through an interface, shares d's.
+func (d decoder) parse(b []byte, x interface{}, root, whole bool) ([]byte, error) {
 	t := reflect.TypeOf(x)
 	p := (*iface)(unsafe.Pointer(&x)).ptr
 
@@ -381,7 +384,7 @@ func (d decoder) parse(b []byte, x interface{}, root bool) ([]byte, error) {
 	}
 
 	if root && d.doc == nil && c.reachesFrom {
-		d.doc = newDocDecoder(b)
+		d.doc = newDocDecoder(b, whole)
 	}
 	v := skipSpaces(b)
 	r, err := c.decode(d, v, p)

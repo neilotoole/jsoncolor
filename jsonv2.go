@@ -79,10 +79,12 @@ var (
 //     encoding/json's as the decoding returns (see methodSemanticError), and
 //     io.EOF, which means the value ended early.
 //
-// Where there's no document decoder, as for a value decoded through an
-// interface that holds a pointer to it or with the string option, or once
-// the document decoder can't follow jsoncolor's decoding, the method reads
-// a decoder of the value alone, whose state is that of a top-level value.
+// Where there's no document decoder, the method reads a decoder of the
+// value alone, whose state is that of a top-level value: with the string
+// option; for a value decoded through an interface that holds a pointer to
+// it, if the type decoded into doesn't otherwise hold a value with the
+// method (see reachesUnmarshalerFrom); for a value a method read past; and
+// once the document decoder fails to read the input.
 func (d decoder) decodeJSONUnmarshalerFrom(b []byte, p unsafe.Pointer, t reflect.Type, next decodeFunc, stringTag bool) ([]byte, error) {
 	v, r, err := d.parseValue(b)
 	if err != nil {
@@ -138,28 +140,37 @@ func (d decoder) decodeJSONUnmarshalerFrom(b []byte, p unsafe.Pointer, t reflect
 // jsoncolor decodes values in the order they are in the input, so the
 // decoder only goes forward: before a method is called, it reads the
 // tokens up to the method's value (see at). Each token is read once at
-// most, whatever the number of methods called. The decoder is made when
-// the first method is called, with that call's options, which are the same
-// for every call but one with the string option. jsontext clears that
-// option's flag in an object or array, and a decoder's options can't
-// change once it's made, so such a call reads a decoder of its value
-// alone.
+// most, whatever the number of methods called, as encoding/json reads
+// them too: a document whose methods' values are few, and late in a long
+// input, takes longer to decode than it did with a decoder of each value
+// alone. A docDecoder is made for each decode whose type may hold a value
+// with the method, but its jsontext.Decoder only when the first method is
+// called, with that call's options, which are the same for every call but
+// one with the string option. jsontext clears that option's flag in an
+// object or array, and a decoder's options can't change once it's made, so
+// such a call reads a decoder of its value alone.
 type docDecoder struct {
 	input []byte
 	dec   *jsontext.Decoder
-	// lost is set once the decoder can't be at the next method's value:
-	// a method read past it, or the decoder failed to read the input.
+	// whole is set if input is the whole of the input, as for Unmarshal.
+	// Otherwise the decoder reads only the first value in it, as for
+	// Parse, whose rest a method mustn't read.
+	whole bool
+	// lost is set once the decoder failed to read the input.
 	lost bool
 }
 
 // newDocDecoder returns a docDecoder of input, the input a decode starts
-// with, which has the offsets encoding/json gives.
-func newDocDecoder(input []byte) *docDecoder { return &docDecoder{input: input} }
+// with, which has the offsets encoding/json gives: all of it if whole is
+// set, and else its first value.
+func newDocDecoder(input []byte, whole bool) *docDecoder {
+	return &docDecoder{input: input, whole: whole}
+}
 
 // at returns the document decoder, made with opts, having read up to v,
 // the value of a method with the string option if stringTag is set, or nil
 // if there's none for the method: if dd is nil, stringTag is set, v isn't
-// in the input, or the decoder can't get to v.
+// in the input the decoder reads, the decoder is past v, or it failed.
 func (dd *docDecoder) at(v []byte, stringTag bool, opts jsonv2.Options) *jsontext.Decoder {
 	if dd == nil || dd.lost || stringTag || len(v) == 0 {
 		return nil
@@ -171,7 +182,14 @@ func (dd *docDecoder) at(v []byte, stringTag bool, opts jsonv2.Options) *jsontex
 	}
 	pos := int64(len(dd.input)) - int64(len(dd.input[at-start:])) // at-start, in range
 	if dd.dec == nil {
-		dd.dec = jsontext.NewDecoder(bytes.NewReader(dd.input), opts)
+		input := dd.input
+		if !dd.whole {
+			// The first value, with the whitespace before it.
+			if _, rest, err := parseValue(skipSpaces(input)); err == nil {
+				input = input[:len(input)-len(rest)]
+			}
+		}
+		dd.dec = jsontext.NewDecoder(bytes.NewReader(input), opts)
 	}
 	for {
 		if dd.dec.PeekKind() == 0 {
@@ -191,7 +209,9 @@ func (dd *docDecoder) at(v []byte, stringTag bool, opts jsonv2.Options) *jsontex
 		case next == pos:
 			return dd.dec
 		case next > pos:
-			dd.lost = true
+			// A method read past v, as encoding/json lets it, but for an
+			// error: v's method reads a decoder of v alone, and the next
+			// method's value, past where the decoder is, finds it again.
 			return nil
 		}
 		if _, err := dd.dec.ReadToken(); err != nil {

@@ -77,4 +77,4 @@ type docDecoder struct{}
 
 // newDocDecoder is never called without the jsonv2 experiment (see
 // reachesUnmarshalerFrom).
-func newDocDecoder([]byte) *docDecoder { return nil }
+func newDocDecoder([]byte, bool) *docDecoder { return nil }

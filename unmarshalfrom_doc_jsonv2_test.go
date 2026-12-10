@@ -67,7 +67,7 @@ func TestUnmarshal_UnmarshalJSONFromPosition(t *testing.T) {
 		}},
 		{"declined", `{"A":1,"B":[2,{"c":3}]}`, func() any { return new(udDecline) }},
 		{"declined-in-slice", `[{"A":1,"B":[2]},{"B":[3,4],"A":5}]`, func() any { return new([]udDecline) }},
-		{"escaped-names", `{"A":1,"N":2,"B":3}`, func() any { return new(pos2) }},
+		{"escaped-names", `{"\u0041":1,"N":2,"\u0042":3}`, func() any { return new(pos2) }},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -153,5 +153,74 @@ func TestUnmarshal_UnmarshalJSONFromOwnErrorMatchesStdlib(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// udOverread's UnmarshalJSONFrom reads its value and the next member of the
+// object it's in, which encoding/json reports as not reading exactly one
+// value, and doesn't decode again.
+type udOverread struct{}
+
+func (*udOverread) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+	for range 3 { // its value, the next name, and that member's value
+		if _, err := dec.ReadToken(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// TestUnmarshal_UnmarshalJSONFromAfterOverread: after a method reads past
+// its value, the methods of the values past where it read still read the
+// document decoder, as in encoding/json, so their position is that in the
+// document. jsoncolor decodes a value the method read past, which
+// encoding/json skips, with a decoder of the value alone; decoding fails
+// with the same error either way.
+func TestUnmarshal_UnmarshalJSONFromAfterOverread(t *testing.T) {
+	type doc struct {
+		A    udOverread
+		B, C udPos
+	}
+	const in = `{"A":1,"B":2,"C":3}`
+	var want, got doc
+	wantErr := stdjson.Unmarshal([]byte(in), &want)
+	gotErr := jsoncolor.Unmarshal([]byte(in), &got)
+	require.Error(t, wantErr)
+	require.Equal(t, wantErr.Error(), gotErr.Error())
+	require.Equal(t, want.C, got.C)
+	require.Equal(t, udPos{}, want.B, "encoding/json decoded B")
+	require.Equal(t, udPos{Offset: 0, Pointer: "", Depth: 0}, got.B, "B's own decoder")
+}
+
+// udTwo's UnmarshalJSONFrom reads two values.
+type udTwo struct{}
+
+func (*udTwo) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+	if err := dec.SkipValue(); err != nil {
+		return err
+	}
+	return dec.SkipValue()
+}
+
+// TestParse_UnmarshalJSONFromRest: through Parse, an UnmarshalJSONFrom
+// method's decoder reads only the value Parse decodes, not the input after
+// it, which Parse returns as the rest. A method that reads past the value
+// fails as in encoding/json for that value alone.
+func TestParse_UnmarshalJSONFromRest(t *testing.T) {
+	tests := []struct {
+		first, rest string
+		new         func() any
+	}{
+		{`1`, `2`, func() any { return new(udTwo) }},
+		{`{"X":1}`, `{"X":2}`, func() any { return new(struct{ X udTwo }) }},
+		{`[1]`, `[2]`, func() any { return new([]udTwo) }},
+	}
+	for _, tc := range tests {
+		want := stdjson.Unmarshal([]byte(tc.first), tc.new())
+		require.Error(t, want)
+		rest, got := jsoncolor.Parse([]byte(tc.first+" "+tc.rest), tc.new(), 0)
+		require.IsType(t, want, got, tc.first)
+		require.Equal(t, want.Error(), got.Error(), tc.first)
+		require.Equal(t, tc.rest, string(rest))
 	}
 }
