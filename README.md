@@ -265,12 +265,15 @@ A few things are worth knowing:
   ([#152](https://github.com/neilotoole/jsoncolor/issues/152)). An `UnmarshalJSONFrom`
   method that doesn't decline reads a copy of its value, since it may compact or format
   the value it reads in place with `jsontext.Value`'s methods.
-- Encoding a map with `SortMapKeys` (the default) reads its values before calling any of
-  their methods, so that the map costs a few allocations rather than one per entry
-  ([#100](https://github.com/neilotoole/jsoncolor/issues/100)). A method that changes the
-  map it's in while the map is encoded, such as a value's `MarshalJSON` setting another
-  entry, isn't reflected in the output, where `encoding/json`, which reads each value as
-  it writes it, writes the changed value.
+- Encoding a map with `SortMapKeys` (the default for `Marshal` and an `Encoder`) reads its
+  values before calling any of their methods, so that the map costs a few allocations
+  rather than one per entry ([#100](https://github.com/neilotoole/jsoncolor/issues/100)). A
+  method that changes the map it's in while the map is encoded, such as a value's
+  `MarshalJSON` setting another entry, isn't reflected in the output, where
+  `encoding/json`, which reads each value as it writes it, writes the changed value. One
+  that deletes an entry no longer panics, as it does in `encoding/json`: the entry is
+  written as it was. Without `SortMapKeys`, entries are read as the map is iterated, so such
+  a change may or may not be reflected, as in a `range` over the map.
 - jsoncolor follows Go 1.27's default `encoding/json`, which is backed by json/v2. Built
   with `GOEXPERIMENT=nojsonv2`, where `encoding/json` reverts to its older implementation,
   jsoncolor keeps the default behavior rather than the older one: for example, it still
