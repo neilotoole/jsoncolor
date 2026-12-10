@@ -3,6 +3,7 @@ package jsoncolor_test
 import (
 	stdjson "encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -103,6 +104,9 @@ func TestUnmarshal_MethodEditsInput(t *testing.T) {
 type appendJSON struct{ N int }
 
 func (a *appendJSON) UnmarshalJSON(b []byte) error {
+	if cap(b) != len(b) {
+		return fmt.Errorf("cap %d, len %d", cap(b), len(b))
+	}
 	a.N = len(b)
 	_ = append(b, `,"B":9`...)
 	return nil
@@ -112,6 +116,9 @@ func (a *appendJSON) UnmarshalJSON(b []byte) error {
 type appendText string
 
 func (a *appendText) UnmarshalText(b []byte) error {
+	if cap(b) != len(b) {
+		return fmt.Errorf("cap %d, len %d", cap(b), len(b))
+	}
 	*a = appendText(b)
 	_ = append(b, `ZZZ"`...)
 	return nil
@@ -119,8 +126,8 @@ func (a *appendText) UnmarshalText(b []byte) error {
 
 // TestUnmarshal_MethodAppends: an UnmarshalJSON or UnmarshalText method
 // that appends to the slice it gets doesn't change the input that follows
-// its value, since the slice's capacity is its length, as in Go 1.27's
-// encoding/json. With GOEXPERIMENT=nojsonv2, encoding/json's older
+// its value, since the slice's capacity is its length. In Go 1.27's
+// encoding/json, too, appending can't reach that input. With GOEXPERIMENT=nojsonv2, encoding/json's older
 // implementation doesn't cap it, and decodes these differently, or panics.
 func TestUnmarshal_MethodAppends(t *testing.T) {
 	type jsonField struct {
