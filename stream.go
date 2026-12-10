@@ -326,8 +326,11 @@ func (dec *Decoder) readToken() (tok Token, num []byte, err error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	if isNew {
-		// b is a new slice, which the string can share.
+	if isNew && cap(b) <= 2*len(b) {
+		// b is a new slice, which the string can share, saving a copy. Its
+		// capacity is the length of the quoted input, so a string written
+		// mostly as escapes, such as \u0041, is copied instead, so that
+		// it doesn't keep up to six times its length alive.
 		return unsafe.String(unsafe.SliceData(b), len(b)), nil, nil
 	}
 	return string(b), nil, nil

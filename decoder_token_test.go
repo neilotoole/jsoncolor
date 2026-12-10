@@ -321,7 +321,8 @@ func TestDecoder_Token(t *testing.T) {
 // than encoding/json does: only for the string or number a Token holds,
 // not for the bytes of a number on its way to being converted, nor for a
 // string while it's unquoted. An escaped string costs no more than one
-// without escapes: it shares the bytes unescaping made.
+// without escapes: it shares the bytes unescaping made, unless it's
+// written mostly as escapes.
 func TestDecoder_TokenAllocs(t *testing.T) {
 	allocs := func(in string, useNumber bool, newDecoder func(io.Reader) tokenDecoder) float64 {
 		return testing.AllocsPerRun(20, func() {
@@ -344,11 +345,12 @@ func TestDecoder_TokenAllocs(t *testing.T) {
 	std := func(r io.Reader) tokenDecoder { return stdjson.NewDecoder(r) }
 
 	const mixed = `{"a":"xyz","b\u00e9":"esc\n","c":[1,2.5,-3e2,true,false,null],"d":{"e":"\ud83d\ude00"}}`
-	numbers, strs, escaped := make([]string, 100), make([]string, 100), make([]string, 100)
+	numbers, strs, escaped, mostlyEscapes := make([]string, 100), make([]string, 100), make([]string, 100), make([]string, 100)
 	for i := range 100 {
 		numbers[i] = fmt.Sprint(i*7919 + 1)
 		strs[i] = fmt.Sprintf(`"s%d"`, i)
 		escaped[i] = fmt.Sprintf(`"s%d\t"`, i)
+		mostlyEscapes[i] = fmt.Sprintf(`"%d\u0041\u0042\u0043"`, i%10)
 	}
 	array := func(elems []string) string { return "[" + strings.Join(elems, ",") + "]" }
 	for _, tc := range []struct {
@@ -366,4 +368,7 @@ func TestDecoder_TokenAllocs(t *testing.T) {
 		require.LessOrEqual(t, got, want, "UseNumber=%t: %.40s", tc.useNumber, tc.in)
 	}
 	require.Equal(t, allocs(array(strs), false, jc), allocs(array(escaped), false, jc))
+	// A string written mostly as escapes is copied, one more allocation,
+	// rather than keep alive what unescaping it made, six times as long.
+	require.Equal(t, allocs(array(strs), false, jc)+100, allocs(array(mostlyEscapes), false, jc))
 }
