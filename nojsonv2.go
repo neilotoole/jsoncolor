@@ -3,8 +3,6 @@
 package jsoncolor
 
 import (
-	"bytes"
-	stdjson "encoding/json"
 	"reflect"
 	"unsafe"
 )
@@ -87,19 +85,6 @@ func newDocDecoder([]byte, bool) *docDecoder { return nil }
 // guardsInput reports false: without the jsonv2 experiment there's no
 // document decoder to guard the input for (see the jsonv2.go version).
 func (*docDecoder) guardsInput() bool { return false }
-
-// marshalTo is never called without the jsonv2 experiment, where no type
-// has MarshalJSONTo (see the jsonv2.go version); it writes x as
-// encoding/json's Encoder does.
-func marshalTo(buf *bytes.Buffer, x any, escapeHTML bool) error {
-	enc := stdjson.NewEncoder(buf)
-	enc.SetEscapeHTML(escapeHTML)
-	if err := enc.Encode(x); err != nil {
-		return err
-	}
-	buf.Truncate(buf.Len() - 1) // the newline
-	return nil
-}
 
 // marshalerToValue returns v.Interface(): without the jsonv2 experiment, no
 // type has MarshalJSONTo (see the jsonv2.go version).

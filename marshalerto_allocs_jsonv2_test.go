@@ -287,3 +287,24 @@ func TestMarshal_MarshalJSONToOptions(t *testing.T) {
 		require.Equal(t, strings.TrimSuffix(want.String(), "\n"), string(got))
 	}
 }
+
+// mtoOffset's MarshalJSONTo writes null, then fails with the encoder's
+// OutputOffset.
+type mtoOffset struct{}
+
+func (mtoOffset) MarshalJSONTo(enc *jsontext.Encoder) error {
+	if err := enc.WriteToken(jsontext.Null); err != nil {
+		return err
+	}
+	return fmt.Errorf("offset=%d", enc.OutputOffset())
+}
+
+// TestMarshal_MarshalJSONToEncoderState: the encoder a MarshalJSONTo method
+// gets is encoding/json's Encoder's own, so that what it reports, such as
+// OutputOffset, is what encoding/json's does (#162).
+func TestMarshal_MarshalJSONToEncoderState(t *testing.T) {
+	_, want := stdjson.Marshal(mtoOffset{})
+	_, got := jsoncolor.Marshal(mtoOffset{})
+	require.Error(t, want)
+	require.Equal(t, want.Error(), got.Error())
+}

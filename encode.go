@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding"
 	"encoding/base64"
+	stdjson "encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -2085,10 +2086,9 @@ func (e encoder) encodeJSONMarshalerTo(b []byte, p unsafe.Pointer, t reflect.Typ
 	// Only HTML escaping is passed on: the output is compact, and it is
 	// indented and colored below like any other value, so that a prefix or
 	// indent that is not whitespace cannot leave it unparsable.
-	buf, _ := marshalerToBufPool.Get().(*bytes.Buffer)
-	buf.Reset()
-	defer putMarshalerToBuf(buf)
-	if err := marshalTo(buf, x, e.flags&EscapeHTML != 0); err != nil {
+	me := getMarshalerToEncoder(e.flags&EscapeHTML != 0)
+	defer putMarshalerToEncoder(me)
+	if err := me.enc.Encode(x); err != nil {
 		// Output too deep on its own fails standalone, at its offset from
 		// the top level; encoding/json reports it in place, past the
 		// output before it, and sooner by the depth around it.
@@ -2099,24 +2099,63 @@ func (e encoder) encodeJSONMarshalerTo(b []byte, p unsafe.Pointer, t reflect.Typ
 		}
 		return b, err
 	}
-	out := buf.Bytes()
+	out := bytes.TrimSuffix(me.buf.Bytes(), []byte{'\n'})
 	if err := e.rawDepthError(b, out, v, "MarshalJSONTo", false); err != nil {
 		return b, e.marshalerToDepthOffset(err, x)
 	}
 	return e.appendRawMessageTokens(b, out)
 }
 
-// marshalerToBufPool holds the buffers encodeJSONMarshalerTo has the
-// standard library write a MarshalJSONTo method's output to (see
-// marshalTo), rather than one for each call (#162).
-var marshalerToBufPool = sync.Pool{New: func() any { return new(bytes.Buffer) }}
+// marshalerToEncoder is an encoding/json Encoder writing to its own buffer,
+// with which encodeJSONMarshalerTo has the standard library call a
+// MarshalJSONTo method. They are pooled, one pool for each HTML escaping
+// setting, rather than made for each call, with the options SetEscapeHTML
+// joins and the buffer's growth (#162). It is encoding/json's own Encoder,
+// so that the method gets exactly the encoder it gets from Encode.
+type marshalerToEncoder struct {
+	buf  bytes.Buffer
+	enc  *stdjson.Encoder
+	html bool // HTML escaping, as for its pool
+}
 
-// putMarshalerToBuf puts buf back in marshalerToBufPool, unless it has
-// grown large, which the pool would keep alive.
-func putMarshalerToBuf(buf *bytes.Buffer) {
-	if buf.Cap() <= 64<<10 {
-		marshalerToBufPool.Put(buf)
+// marshalerToEncoders holds marshalerToEncoders without and with HTML
+// escaping.
+var marshalerToEncoders = [2]sync.Pool{
+	{New: func() any { return newMarshalerToEncoder(false) }},
+	{New: func() any { return newMarshalerToEncoder(true) }},
+}
+
+func newMarshalerToEncoder(escapeHTML bool) *marshalerToEncoder {
+	me := &marshalerToEncoder{html: escapeHTML}
+	me.enc = stdjson.NewEncoder(&me.buf)
+	me.enc.SetEscapeHTML(escapeHTML)
+	return me
+}
+
+// getMarshalerToEncoder returns a marshalerToEncoder, with HTML escaping if
+// escapeHTML is set, and an empty buffer.
+func getMarshalerToEncoder(escapeHTML bool) *marshalerToEncoder {
+	i := 0
+	if escapeHTML {
+		i = 1
 	}
+	me, _ := marshalerToEncoders[i].Get().(*marshalerToEncoder)
+	me.buf.Reset()
+	return me
+}
+
+// putMarshalerToEncoder puts me back in its pool, unless its buffer has
+// grown large, which the pool would keep alive.
+func putMarshalerToEncoder(me *marshalerToEncoder) {
+	if me.buf.Cap() > 64<<10 {
+		return
+	}
+	i := 0
+	if me.html {
+		i = 1
+	}
+	me.buf.Reset()
+	marshalerToEncoders[i].Put(me)
 }
 
 // trimJSONSpace trims JSON whitespace from both ends of b.
