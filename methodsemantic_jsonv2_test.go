@@ -4,6 +4,7 @@ package jsoncolor_test
 
 import (
 	stdjson "encoding/json"
+	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
@@ -51,6 +52,31 @@ type msUnsupported struct{}
 
 func (*msUnsupported) UnmarshalJSON([]byte) error {
 	return &jsonv2.SemanticError{Err: errors.ErrUnsupported}
+}
+
+// msSemanticReader is an io.Reader whose error is a *jsonv2.SemanticError.
+type msSemanticReader struct{}
+
+func (msSemanticReader) Read([]byte) (int, error) {
+	return 0, &jsonv2.SemanticError{GoType: reflect.TypeFor[int](), JSONPointer: "/q", Err: jsonv2.ErrUnknownName}
+}
+
+// msReader's UnmarshalJSON returns the error of a jsontext.Decoder whose
+// reader fails with a *jsonv2.SemanticError, which encoding/json returns
+// as it is: it isn't the method's own.
+type msReader struct{}
+
+func (*msReader) UnmarshalJSON([]byte) error {
+	_, err := jsontext.NewDecoder(msSemanticReader{}).ReadToken()
+	return err
+}
+
+// msReadUnmarshal is as msReader, with the error of jsonv2.UnmarshalRead.
+type msReadUnmarshal struct{}
+
+func (*msReadUnmarshal) UnmarshalJSON([]byte) error {
+	var v int
+	return jsonv2.UnmarshalRead(msSemanticReader{}, &v)
 }
 
 // msNamed is a named struct type, which encoding/json names in an
@@ -114,6 +140,8 @@ func TestUnmarshal_MethodSemanticErrorMatchesStdlib(t *testing.T) {
 		{"built", `1`, func() any { return new(msBuilt) }, func() any { return new(msNamed[msBuilt]) }},
 		{"wrapped", `"x"`, func() any { return new(msWrapped) }, func() any { return new(msNamed[msWrapped]) }},
 		{"unsupported", `1`, func() any { return new(msUnsupported) }, func() any { return new(msNamed[msUnsupported]) }},
+		{"reader", `1`, func() any { return new(msReader) }, func() any { return new(msNamed[msReader]) }},
+		{"read-unmarshal", `1`, func() any { return new(msReadUnmarshal) }, func() any { return new(msNamed[msReadUnmarshal]) }},
 	}
 	for _, m := range methods {
 		named := m.named

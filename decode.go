@@ -1311,6 +1311,13 @@ type methodError struct {
 	// atEnd reports that err is jsoncolor's *SyntaxError for io.EOF from a
 	// method, whose offset is the end of the input, which Parse sets.
 	atEnd bool
+
+	// returned reports that err is the error the method returned, which
+	// Parse converts as encoding/json does if it is a *jsonv2.SemanticError
+	// (see methodSemanticError). It isn't set for an error that came from a
+	// reader, through a jsontext.Decoder's error (see methodStopError),
+	// which encoding/json returns as it is.
+	returned bool
 }
 
 func (e *methodError) Error() string { return e.err.Error() }
@@ -1357,7 +1364,7 @@ func (d decoder) methodErr(x any, err error) error {
 	if serr := d.methodStopError(x, err); serr != nil {
 		return serr
 	}
-	return &methodError{err: err}
+	return &methodError{err: err, returned: true}
 }
 
 // decodeTextUnmarshaler decodes b, a JSON string, with the UnmarshalText
