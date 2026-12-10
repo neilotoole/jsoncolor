@@ -1153,7 +1153,7 @@ func (d decoder) decodeInterface(b []byte, p unsafe.Pointer) ([]byte, error) {
 			return b[4:], nil
 		}
 
-		parsedBytes, err := parse(b, val, d.flags)
+		parsedBytes, err := d.parse(b, val, false)
 		// As in encoding/json, the interface keeps a non-nil pointer even
 		// when decoding into it fails.
 		if err == nil || !reflect.ValueOf(val).IsNil() {
@@ -1246,7 +1246,7 @@ func (d decoder) decodeMaybeEmptyInterface(b []byte, p unsafe.Pointer, t reflect
 	// pointer it holds; anything else is an error, as in encoding/json.
 	if x := reflect.NewAt(t, p).Elem(); !x.IsNil() {
 		if e := x.Elem(); e.Kind() == reflect.Pointer && !e.IsNil() {
-			return parse(b, e.Interface(), d.flags)
+			return d.parse(b, e.Interface(), false)
 		}
 	}
 

@@ -352,6 +352,15 @@ func parseChecked(b []byte, x interface{}, flags ParseFlags, whole bool) ([]byte
 // parse is Parse, but returns an error from a value's decoding method in a
 // *methodError, for a decoder to return as it is.
 func parse(b []byte, x interface{}, flags ParseFlags) ([]byte, error) {
+	return decoder{flags: flags}.parse(b, x, true)
+}
+
+// parse decodes b into the value x points to, as the package-level parse
+// does, with d's state. root is set for the input a decode started with,
+// whose offsets an UnmarshalJSONFrom method's decoder has: only then is a
+// docDecoder made for it, if d has none and the value may need one. A
+// value parsed within the input, as through an interface, shares d's.
+func (d decoder) parse(b []byte, x interface{}, root bool) ([]byte, error) {
 	t := reflect.TypeOf(x)
 	p := (*iface)(unsafe.Pointer(&x)).ptr
 
@@ -371,8 +380,11 @@ func parse(b []byte, x interface{}, flags ParseFlags) ([]byte, error) {
 		c = constructCachedCodec(t, cache)
 	}
 
+	if root && d.doc == nil && c.reachesFrom {
+		d.doc = newDocDecoder(b)
+	}
 	v := skipSpaces(b)
-	r, err := c.decode(decoder{flags: flags}, v, p)
+	r, err := c.decode(d, v, p)
 	if err != nil {
 		// An *UnmarshalTypeError for the value itself, not one nested in
 		// it, has no object or array to record the input its Offset is at

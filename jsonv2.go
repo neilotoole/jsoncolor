@@ -64,6 +64,11 @@ var (
 //     encoding/json passes it (see unmarshalerFromOptions), including the
 //     decoder's UseNumber and DisallowUnknownFields, and the string option
 //     if stringTag is set.
+//   - The decoder is the document's own, at the value, as in encoding/json
+//     (see docDecoder), so state that depends on position, such as
+//     StackPointer and InputOffset, and the path and offset in an error the
+//     method gets from decoding with json/v2, are those in the document
+//     (#139). A method that reads past its value reads what follows it.
 //   - If it declines with errors.ErrUnsupported, having read nothing, the
 //     value is decoded by next, as it would be without the method, with
 //     this decoder's flags.
@@ -71,54 +76,129 @@ var (
 //     fails with json/v2's error for that.
 //   - Its own error is returned as encoding/json returns it: as it is
 //     (see methodError), but for json/v2's errors, which are converted to
-//     encoding/json's, and io.EOF, which means the value ended early.
+//     encoding/json's as the decoding returns (see methodSemanticError), and
+//     io.EOF, which means the value ended early.
 //
-// The method reads a decoder of the value alone, not of the enclosing
-// document, so jsontext.Decoder state that depends on position, such as
-// StackPointer and InputOffset, is that of a top-level value, as for
-// MarshalJSONTo (see encodeJSONMarshalerTo). So is the path in an
-// *UnmarshalTypeError the method gets from decoding with json/v2: it's
-// within the value, where encoding/json's is within the document (#139). A
-// method that reads past the value finds the end of the input.
+// Where there's no document decoder, as for a value decoded through an
+// interface that holds a pointer to it or with the string option, or once
+// the document decoder can't follow jsoncolor's decoding, the method reads
+// a decoder of the value alone, whose state is that of a top-level value.
 func (d decoder) decodeJSONUnmarshalerFrom(b []byte, p unsafe.Pointer, t reflect.Type, next decodeFunc, stringTag bool) ([]byte, error) {
 	v, r, err := d.parseValue(b)
 	if err != nil {
 		return r, err
 	}
 	opts := unmarshalerFromOptions(d.flags, stringTag)
-	// A decoder of each value, since a decoder passed to a method can't be
-	// reset for the next (Decoder.Reset panics for it). It reads a copy of
-	// v, since the method may change the memory it reads, as
-	// jsontext.Value.Compact does, and jsoncolor reads the input again to
-	// check its syntax after an error. jsontext parses a bytes.Buffer in
-	// place, so the copy is all it reads; a small one is in the decoder's
-	// own allocation.
-	md := new(methodDecoder)
-	md.buf = *bytes.NewBuffer(append(md.small[:0], v...))
-	md.dec.Reset(&md.buf, opts)
-	dec := &md.dec
 	x := reflect.NewAt(t, p).Interface()
 	u, _ := x.(jsonv2.UnmarshalerFrom)
+	dec := d.doc.at(v, stringTag, opts)
+	if dec == nil {
+		// A decoder of each value, since a decoder passed to a method
+		// can't be reset for the next (Decoder.Reset panics for it). It
+		// reads a copy of v, since the method may change the memory it
+		// reads, as jsontext.Value.Compact does, and jsoncolor reads the
+		// input again to check its syntax after an error. jsontext parses
+		// a bytes.Buffer in place, so the copy is all it reads; a small
+		// one is in the decoder's own allocation.
+		md := new(methodDecoder)
+		md.buf = *bytes.NewBuffer(append(md.small[:0], v...))
+		md.dec.Reset(&md.buf, opts)
+		dec = &md.dec
+	}
+	// As encoding/json checks the call: by the depth of the decoder's
+	// stack, and the number of tokens in the innermost object or array,
+	// or of values at the top level.
+	depth := dec.StackDepth()
+	_, length := dec.StackIndex(depth)
 	err = u.UnmarshalJSONFrom(dec)
-	depth, offset := dec.StackDepth(), dec.InputOffset()
-	switch {
-	case err == nil:
-		if depth != 0 || offset != int64(len(v)) {
+	currDepth := dec.StackDepth()
+	_, currLength := dec.StackIndex(currDepth)
+	read := currDepth != depth || currLength != length
+	if err == nil {
+		if currDepth != depth || currLength != length+1 {
 			return r, errNonSingularValue
 		}
-	case errors.Is(err, errors.ErrUnsupported):
-		if depth == 0 && offset == 0 {
+		return r, nil
+	}
+	if errors.Is(err, errors.ErrUnsupported) {
+		if !read {
 			return next(d, b, p)
 		}
 		return r, errUnsupportedMutation
 	}
-	if _, ok := err.(*jsonv2.SemanticError); ok { //nolint:errorlint // encoding/json converts only these, unwrapped
-		// A new error, which, like jsoncolor's own, gets the path of the
-		// value: encoding/json's has the path in the document, which the
-		// method's decoder shares there.
-		return r, legacyUnmarshalError(x, err, opts)
-	}
 	return r, d.methodErr(x, err)
+}
+
+// docDecoder is the document's own jsontext.Decoder, which the
+// UnmarshalJSONFrom method of each value in a decode reads, as in
+// encoding/json, whose decoder of the document it is (#139). It reads a
+// copy of the input, through its own buffer, since a method may change
+// what it reads, as jsontext.Value.Compact does.
+//
+// jsoncolor decodes values in the order they are in the input, so the
+// decoder only goes forward: before a method is called, it reads the
+// tokens up to the method's value (see at). Each token is read once at
+// most, whatever the number of methods called. The decoder is made when
+// the first method is called, with that call's options, which are the same
+// for every call but one with the string option. jsontext clears that
+// option's flag in an object or array, and a decoder's options can't
+// change once it's made, so such a call reads a decoder of its value
+// alone.
+type docDecoder struct {
+	input []byte
+	dec   *jsontext.Decoder
+	// lost is set once the decoder can't be at the next method's value:
+	// a method read past it, or the decoder failed to read the input.
+	lost bool
+}
+
+// newDocDecoder returns a docDecoder of input, the input a decode starts
+// with, which has the offsets encoding/json gives.
+func newDocDecoder(input []byte) *docDecoder { return &docDecoder{input: input} }
+
+// at returns the document decoder, made with opts, having read up to v,
+// the value of a method with the string option if stringTag is set, or nil
+// if there's none for the method: if dd is nil, stringTag is set, v isn't
+// in the input, or the decoder can't get to v.
+func (dd *docDecoder) at(v []byte, stringTag bool, opts jsonv2.Options) *jsontext.Decoder {
+	if dd == nil || dd.lost || stringTag || len(v) == 0 {
+		return nil
+	}
+	start := uintptr(unsafe.Pointer(unsafe.SliceData(dd.input)))
+	at := uintptr(unsafe.Pointer(unsafe.SliceData(v)))
+	if len(v) > len(dd.input) || at < start || at-start > uintptr(len(dd.input)-len(v)) {
+		return nil
+	}
+	pos := int64(len(dd.input)) - int64(len(dd.input[at-start:])) // at-start, in range
+	if dd.dec == nil {
+		dd.dec = jsontext.NewDecoder(bytes.NewReader(dd.input), opts)
+	}
+	for {
+		if dd.dec.PeekKind() == 0 {
+			// The input ended, or the decoder failed to read it.
+			dd.lost = true
+			return nil
+		}
+		// The next token starts after any whitespace, comma or colon.
+		next := dd.dec.InputOffset()
+		for _, c := range dd.dec.UnreadBuffer() {
+			if c != ' ' && c != '\t' && c != '\n' && c != '\r' && c != ',' && c != ':' {
+				break
+			}
+			next++
+		}
+		switch {
+		case next == pos:
+			return dd.dec
+		case next > pos:
+			dd.lost = true
+			return nil
+		}
+		if _, err := dd.dec.ReadToken(); err != nil {
+			dd.lost = true
+			return nil
+		}
+	}
 }
 
 // methodStopError returns the error that stops the decoding for err, from
@@ -148,9 +228,10 @@ func (d decoder) methodStopError(x any, err error) error {
 	return nil
 }
 
-// methodSemanticError returns err, the error from a value's UnmarshalJSON or
-// UnmarshalText method that decoding into x returns, as encoding/json
-// returns it if it is a *jsonv2.SemanticError, or nil (#154).
+// methodSemanticError returns err, the error from a value's UnmarshalJSON,
+// UnmarshalText or UnmarshalJSONFrom method that decoding into x returns,
+// as encoding/json returns it if it is a *jsonv2.SemanticError, or nil
+// (#154, #158).
 // encoding/json converts such an error as Unmarshal returns it (see
 // legacyUnmarshalError), with x, the value decoded into, as the root of
 // its path: Struct names x's type if the error has a JSON pointer. It
@@ -178,10 +259,10 @@ func (failingReader) Read([]byte) (int, error) { return 0, errors.New("failingRe
 
 // legacyUnmarshalError returns err, a json/v2 error from a decoding method,
 // as encoding/json reports it as decoding into the value x points to
-// returns it, which converts such an error to one of its own. For an
-// UnmarshalJSONFrom method, x points to the value it decodes; for an error
-// encoding/json converts as Unmarshal returns it, to the value decoded
-// into (see methodSemanticError).
+// returns it, which converts such an error to one of its own. For a
+// *SemanticError, which encoding/json converts as Unmarshal returns it, x
+// points to the value decoded into (see methodSemanticError); for a
+// *SyntacticError, whose conversion doesn't depend on x, to the method's.
 //
 // The conversion isn't exported, so err is returned through an unmarshal
 // function, with opts, by json/v2's UnmarshalDecode, which applies it.
