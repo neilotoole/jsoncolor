@@ -1665,33 +1665,46 @@ func (e encoder) encodeRawMessage(b []byte, p unsafe.Pointer) ([]byte, error) {
 		return e.clrs.appendNull(b), nil
 	}
 
-	trusted := (e.flags & TrustRawMessage) != 0
-
-	s := []byte(v)
-	if !trusted {
-		// encoding/json encodes a RawMessage through its MarshalJSON
-		// method, so it is checked as that method's output is.
-		var err error
-		if s, err = e.parseMarshaled(b, v, reflect.ValueOf(v)); err != nil {
-			return b, err
-		}
+	if (e.flags & TrustRawMessage) != 0 {
+		return e.appendTrustedRaw(b, v)
 	}
 
+	// encoding/json encodes a RawMessage through its MarshalJSON method,
+	// so it is checked as that method's output is. The message as a
+	// reflect.Value, for an error, is made in place: boxing it, as
+	// reflect.ValueOf does, would allocate for every message.
+	s, err := e.parseMarshaled(b, v, reflect.NewAt(rawMessageType, p).Elem())
+	if err != nil {
+		return b, err
+	}
 	if spareOverlaps(b, s) {
 		// The message is in b's spare capacity, as when the caller appends
 		// to the buffer that holds it: writing would overwrite what is
 		// still to be read, as soon as the output grows past the input.
 		s = bytes.Clone(s)
 	}
+	return e.appendRawMessageTokens(b, s)
+}
 
+// appendTrustedRaw appends s, a RawMessage or MarshalJSON output trusted
+// with TrustRawMessage, without checking it first: null if s is nil, and
+// otherwise re-encoded, or, if it can't be tokenized, written verbatim, as
+// the TrustRawMessage contract says.
+func (e encoder) appendTrustedRaw(b, s []byte) ([]byte, error) {
+	if s == nil {
+		return e.clrs.appendNull(b), nil
+	}
+	if spareOverlaps(b, s) {
+		// As in encodeRawMessage: writing would overwrite s.
+		s = bytes.Clone(s)
+	}
 	b, err := e.appendRawMessageTokens(b, s)
-	if err != nil && trusted {
-		// The message was trusted but is not well-formed JSON. Per the
-		// TrustRawMessage contract, emit the bytes without validation or
+	if err != nil {
+		// Not well-formed JSON: emit the bytes without validation or
 		// colorization, escaped as appendRawMessageVerbatim describes.
 		return e.appendRawMessageVerbatim(b, s)
 	}
-	return b, err
+	return b, nil
 }
 
 // appendRawMessageVerbatim appends a (possibly malformed) trusted RawMessage to
@@ -1732,6 +1745,12 @@ type rawFrame struct {
 	count    int
 }
 
+// tokenizerPool holds the Tokenizers appendRawMessageTokens reads with: one
+// for each call, for every MarshalJSON output and RawMessage, would be on
+// the heap, since a Tokenizer's stack is in its own memory, which escape
+// analysis takes as the Tokenizer escaping (#99).
+var tokenizerPool = sync.Pool{New: func() any { return new(Tokenizer) }}
+
 // appendRawMessageTokens re-encodes the JSON in s, appending the result to b.
 // It preserves the source ordering of object keys while applying the
 // encoder's colorization and indentation. The output is byte-for-byte
@@ -1759,7 +1778,12 @@ func (e encoder) appendRawMessageTokens(b, s []byte) ([]byte, error) {
 	// one scan of the message spares checking each string for them.
 	lineTerms := bytes.IndexByte(s, 0xE2) >= 0
 
-	tok := NewTokenizer(s)
+	tok, _ := tokenizerPool.Get().(*Tokenizer)
+	tok.Reset(s)
+	defer func() {
+		tok.Reset(nil) // not to keep s
+		tokenizerPool.Put(tok)
+	}()
 	for tok.Next() {
 		d := tok.Delim
 
@@ -1954,7 +1978,7 @@ func (e encoder) encodeJSONMarshaler(b []byte, p unsafe.Pointer, t reflect.Type,
 		}
 	}
 
-	m, _ := v.Interface().(Marshaler)
+	m := methodOf[Marshaler](v, p, t, pointer)
 	j, err := m.MarshalJSON()
 	if err != nil {
 		return b, marshalerError(v, err, "MarshalJSON")
@@ -1962,8 +1986,10 @@ func (e encoder) encodeJSONMarshaler(b []byte, p unsafe.Pointer, t reflect.Type,
 
 	if e.flags&TrustRawMessage != 0 {
 		// The output is trusted like a RawMessage: written as given, without
-		// validation, as before TrustRawMessage was extended to it.
-		return appendValue(b, RawMessage(j), e)
+		// validation, as before TrustRawMessage was extended to it. Written
+		// directly, not as a RawMessage through appendValue, which would
+		// box it in an interface (#99).
+		return e.appendTrustedRaw(b, j)
 	}
 
 	s, err := e.parseMarshaled(b, j, v)
@@ -2107,7 +2133,7 @@ func (e encoder) encodeTextMarshaler(b []byte, p unsafe.Pointer, t reflect.Type,
 		}
 	}
 
-	tm, _ := v.Interface().(encoding.TextMarshaler)
+	tm := methodOf[encoding.TextMarshaler](v, p, t, pointer)
 	s, err := tm.MarshalText()
 	if err != nil {
 		return b, marshalerError(v, err, "MarshalText")
@@ -2130,13 +2156,35 @@ func (e encoder) encodeTextAppender(b []byte, p unsafe.Pointer, t reflect.Type, 
 		}
 	}
 
-	ta, _ := v.Interface().(encoding.TextAppender)
+	ta := methodOf[encoding.TextAppender](v, p, t, pointer)
 	s, err := ta.AppendText(nil)
 	if err != nil {
 		return b, marshalerError(v, err, "AppendText")
 	}
 
 	return e.appendMarshaledText(b, s), nil
+}
+
+// methodOf returns the value of type t at p, whose reflect.Value is v, as I,
+// an interface of one of t's marshaling methods, to call it with. For a
+// value whose method has a value receiver (pointer not set), that's a *T
+// pointing to the value, whose method set holds T's value methods. Boxing
+// the value itself, as v.Interface() does, would copy it to memory of its
+// own on every call, where a pointer is held in the interface as it is;
+// the method then gets a copy of its receiver, as it would anyway (#99).
+//
+// A pointer or interface type is held in an interface as it is already,
+// and so is boxed. So is a type whose *T lacks the method: a struct made
+// by reflect.StructOf can have a method promoted from an embedded field
+// that its pointer doesn't.
+func methodOf[I any](v reflect.Value, p unsafe.Pointer, t reflect.Type, pointer bool) I {
+	if !pointer && t.Kind() != reflect.Pointer && t.Kind() != reflect.Interface {
+		if m, ok := reflect.NewAt(t, p).Interface().(I); ok {
+			return m
+		}
+	}
+	m, _ := v.Interface().(I)
+	return m
 }
 
 // appendMarshaledText appends text produced by MarshalText or AppendText as a
