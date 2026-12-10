@@ -1,6 +1,7 @@
 package jsoncolor_test
 
 import (
+	"fmt"
 	"reflect"
 	"testing"
 
@@ -31,6 +32,20 @@ func TestMarshal_CycleValue(t *testing.T) {
 		{"pointer", node, reflect.ValueOf(node)},
 		{"map", m, reflect.ValueOf(m)},
 		{"slice", s, reflect.ValueOf(s[:1:1])},
+	}
+	// Cycles are looked for only past depth 1000. At one of these depths,
+	// s itself, of capacity 4, is the first slice looked at, and the alias
+	// of capacity 1 in it the one found again.
+	for depth := 998; depth <= 1002; depth++ {
+		var v any = s
+		for range depth {
+			v = []any{v}
+		}
+		tests = append(tests, struct {
+			name string
+			v    any
+			want reflect.Value
+		}{fmt.Sprintf("slice_at_%d", depth), v, reflect.ValueOf(s[:1:1])})
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

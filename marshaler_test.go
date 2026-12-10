@@ -396,10 +396,10 @@ func TestMarshal_MethodsMatchStdlib(t *testing.T) {
 
 // requireSameUnsupportedValue requires got's Value to be want's: unset, or
 // the same value, as far as its type and, for a pointer, map or slice, its
-// address, and for a slice its length and capacity. For a cycle, it requires Value to be set,
-// to the pointer, map or slice named in the message, as in Go 1.27.5's
-// encoding/json (golang.org/issue/82079), which Go 1.27.0 to 1.27.4's
-// default encoding/json leaves unset.
+// address, and for a slice its length and capacity. For a cycle, it
+// requires Value to be set, to the pointer, map or slice named in the
+// message, as in Go 1.27.5's encoding/json (golang.org/issue/82079), which
+// Go 1.27.0 to 1.27.4's default encoding/json leaves unset.
 func requireSameUnsupportedValue(t *testing.T, want, got *stdjson.UnsupportedValueError) {
 	t.Helper()
 	if via, ok := strings.CutPrefix(got.Str, "encountered a cycle via "); ok {

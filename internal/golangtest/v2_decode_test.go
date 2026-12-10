@@ -3055,8 +3055,9 @@ func TestUnmarshalRepeatedErrorAllocs(t *testing.T) {
 	skipKnown(t) // jsoncolor: see knownDiffs
 	// jsoncolor: Go skips with internal/race, asan and msan, and
 	// internal/testenv.SkipIfOptimizationOff, which a copy can't import.
+	// The race detector is the one CI uses.
 	if raceEnabled {
-		t.Skip("skipping test in race, asan, and msan modes")
+		t.Skip("skipping test in race mode")
 	}
 
 	// <64 KB input: one 32 KB field name, followed by 5000 invalid numbers.
