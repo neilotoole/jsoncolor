@@ -46,7 +46,7 @@ type Tokenizer struct {
 
 	// This field contains the raw json token that the tokenizer is pointing at.
 	// When Delim is not zero, this field is a single-element byte slice
-	// continaing the delimiter value. Otherwise, this field holds values like
+	// containing the delimiter value. Otherwise, this field holds values like
 	// null, true, false, numbers, or quoted strings. It points into the
 	// tokenizer's input, whose bytes it shares. Its capacity is its length,
 	// so that appending to it at its full length allocates, and doesn't

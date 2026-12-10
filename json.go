@@ -116,8 +116,9 @@ const (
 	// will instead point directly to the area of the input buffer where the
 	// value was found. Its capacity is its length, so that appending to it
 	// at its full length allocates, and doesn't write over the input after
-	// it. A catch-all RawMessage (`json:",embed"`), which jsoncolor builds
-	// from the members it collects, is in memory of its own.
+	// it. To a catch-all RawMessage (`json:",embed"`), jsoncolor appends
+	// the members it collects, as encoding/json does: it doesn't point into
+	// the input, unless the field already did.
 	DontCopyRawMessage
 
 	// DontMatchCaseInsensitiveStructFields is a parsing flag used to prevent
@@ -131,9 +132,9 @@ const (
 	//
 	// The zero-copy optimizations are better used in request-handler style
 	// code where none of the values are retained after the handler returns.
-	// The values share the memory of the input, so they change if it does;
-	// with a Decoder, the input is its buffer, which its next Decode, Token
-	// or More may reuse (see Decoder.ZeroCopy).
+	// The values it doesn't copy share the memory of the input, so they
+	// change if it does; with a Decoder, the input is its buffer, which its
+	// next Decode, Token or More may reuse (see Decoder.ZeroCopy).
 	ZeroCopy = DontCopyString | DontCopyNumber | DontCopyRawMessage
 )
 
@@ -1055,15 +1056,15 @@ func (dec *Decoder) UseNumber() { dec.flags |= UseNumber }
 
 // DontCopyString is an extension to the standard encoding/json package
 // which instructs the decoder to not copy strings loaded from the json
-// payloads when possible. Such a string is valid only until the next call
-// to Decode, Token or More, which may reuse the memory it shares (see
-// ZeroCopy).
+// payloads when possible. A string it doesn't copy is valid only until the
+// next call to Decode, Token or More, which may reuse the memory it shares
+// (see ZeroCopy).
 func (dec *Decoder) DontCopyString() { dec.flags |= DontCopyString }
 
 // DontCopyNumber is an extension to the standard encoding/json package
 // which instructs the decoder to not copy numbers loaded from the json
-// payloads. Such a number is valid only until the next call to Decode,
-// Token or More (see ZeroCopy).
+// payloads when possible. A Number it doesn't copy is valid only until the
+// next call to Decode, Token or More (see ZeroCopy).
 func (dec *Decoder) DontCopyNumber() { dec.flags |= DontCopyNumber }
 
 // DontCopyRawMessage is an extension to the standard encoding/json package
