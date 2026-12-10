@@ -1275,6 +1275,10 @@ func (d decoder) decodeRawMessage(b []byte, p unsafe.Pointer) ([]byte, error) {
 
 	if (d.flags & DontCopyRawMessage) == 0 {
 		v = append(make([]byte, 0, len(v)), v...)
+	} else {
+		// The input itself, capped, so that appending to it doesn't write
+		// over the input after it (#156).
+		v = v[:len(v):len(v)]
 	}
 
 	*(*RawMessage)(p) = json.RawMessage(v)

@@ -47,7 +47,9 @@ type Tokenizer struct {
 	// This field contains the raw json token that the tokenizer is pointing at.
 	// When Delim is not zero, this field is a single-element byte slice
 	// continaing the delimiter value. Otherwise, this field holds values like
-	// null, true, false, numbers, or quoted strings.
+	// null, true, false, numbers, or quoted strings. It points into the
+	// tokenizer's input, whose bytes it shares; appending to it allocates,
+	// leaving the input as it is.
 	Value RawValue
 
 	// When the tokenizer has encountered invalid content this field is not nil.
@@ -169,7 +171,9 @@ skipLoop:
 	}
 
 	t.Delim = d
-	t.Value = RawValue(v)
+	// Capped, so that appending to it doesn't write over the tokens after
+	// it, which Next reads (#157).
+	t.Value = RawValue(v[:len(v):len(v)])
 	t.Err = err
 	t.Depth = t.depth()
 	t.Index = t.index()

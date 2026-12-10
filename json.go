@@ -114,7 +114,8 @@ const (
 	// when loading RawMessage values from a json payload. When used, the
 	// RawMessage values will not be allocated into new memory buffers and
 	// will instead point directly to the area of the input buffer where the
-	// value was found.
+	// value was found. Appending to such a value allocates, leaving the
+	// input as it is.
 	DontCopyRawMessage
 
 	// DontMatchCaseInsensitiveStructFields is a parsing flag used to prevent
