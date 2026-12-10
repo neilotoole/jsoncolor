@@ -1292,7 +1292,9 @@ func (d decoder) decodeJSONUnmarshaler(b []byte, p unsafe.Pointer, t reflect.Typ
 
 	x := reflect.NewAt(t, p).Interface()
 	um, _ := x.(Unmarshaler)
-	return b, d.methodErr(x, um.UnmarshalJSON(v))
+	// Capped, as encoding/json's is: a method that appends to v would
+	// otherwise write over the input after it, which is still to decode.
+	return b, d.methodErr(x, um.UnmarshalJSON(v[:len(v):len(v)]))
 }
 
 // methodError holds an error that a value's own decoding method returned:
@@ -1360,7 +1362,8 @@ func (d decoder) decodeTextUnmarshaler(b []byte, p unsafe.Pointer, t reflect.Typ
 		}
 		x := reflect.NewAt(t, p).Interface()
 		tu, _ := x.(encoding.TextUnmarshaler)
-		return b, d.methodErr(x, tu.UnmarshalText(s))
+		// Capped, as for UnmarshalJSON (see decodeJSONUnmarshaler).
+		return b, d.methodErr(x, tu.UnmarshalText(s[:len(s):len(s)]))
 	}
 
 	// As encoding/json reports it: the type itself, with the reason.
