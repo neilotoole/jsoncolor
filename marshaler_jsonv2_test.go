@@ -223,7 +223,8 @@ func TestMarshal_MarshalJSONToDepthOffsetKept(t *testing.T) {
 	var se *jsoncolor.SyntaxError
 	require.ErrorAs(t, err, &se)
 	require.Equal(t, "exceeded max depth", se.Error())
-	require.Greater(t, se.Offset, int64(10000))
+	// Past the slice's "[" and the method's 10000 "[".
+	require.Equal(t, int64(10001), se.Offset)
 }
 
 // TestUnmarshal_UnmarshalJSONFromStringOption verifies that a ",string" field
