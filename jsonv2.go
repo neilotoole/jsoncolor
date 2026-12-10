@@ -488,3 +488,43 @@ func (e encoder) rawFallbackError(b, r []byte, n int) error {
 	}
 	return nil
 }
+
+// marshalerToOpts are the options of encoding/json's Encoder, with HTML
+// escaping set on and off, as SetEscapeHTML sets it, made once rather than
+// for each call (see marshalTo).
+var marshalerToOpts = [2]jsonv2.Options{
+	jsonv2.JoinOptions(stdjson.DefaultOptionsV1(), jsontext.EscapeForHTML(false)),
+	jsonv2.JoinOptions(stdjson.DefaultOptionsV1(), jsontext.EscapeForHTML(true)),
+}
+
+// marshalTo writes x to buf as encoding/json's Encoder.Encode does, with
+// HTML escaping if escapeHTML is set, but without the newline after it:
+// Encode marshals x with jsonv2.MarshalEncode and the Encoder's options,
+// which MarshalWrite does too, converting the error the same way, without
+// the Encoder each call would need, or the options SetEscapeHTML joins
+// (#162).
+func marshalTo(buf *bytes.Buffer, x any, escapeHTML bool) error {
+	i := 0
+	if escapeHTML {
+		i = 1
+	}
+	return jsonv2.MarshalWrite(buf, x, marshalerToOpts[i])
+}
+
+// marshalerToValue returns the value of type t at p, whose reflect.Value is
+// v, as the value for encoding/json to marshal with t's MarshalJSONTo
+// method. For a value whose method has a value receiver (pointer not set),
+// that's a *T pointing to the value, whose method set holds T's value
+// methods and so the same MarshalJSONTo, which encoding/json calls first:
+// boxing the value itself, as v.Interface() does, copies it, and
+// encoding/json copies it again to make it addressable (#162). A pointer
+// or interface type is passed as before, and so is a type whose *T lacks
+// the method, as a struct made by reflect.StructOf can (see methodOf).
+func marshalerToValue(v reflect.Value, p unsafe.Pointer, t reflect.Type, pointer bool) any {
+	if !pointer && t.Kind() != reflect.Pointer && t.Kind() != reflect.Interface {
+		if x, ok := reflect.NewAt(t, p).Interface().(jsonv2.MarshalerTo); ok {
+			return x
+		}
+	}
+	return v.Interface()
+}

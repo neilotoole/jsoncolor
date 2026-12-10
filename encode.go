@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding"
 	"encoding/base64"
-	stdjson "encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -2075,7 +2074,7 @@ func (e encoder) encodeJSONMarshalerTo(b []byte, p unsafe.Pointer, t reflect.Typ
 		}
 	}
 
-	x := v.Interface()
+	x := marshalerToValue(v, p, t, pointer)
 	if t.Kind() == reflect.Interface {
 		// Pass the interface itself, by pointer, so that the standard
 		// library applies its rule for a marshaler interface holding a nil
@@ -2086,10 +2085,10 @@ func (e encoder) encodeJSONMarshalerTo(b []byte, p unsafe.Pointer, t reflect.Typ
 	// Only HTML escaping is passed on: the output is compact, and it is
 	// indented and colored below like any other value, so that a prefix or
 	// indent that is not whitespace cannot leave it unparsable.
-	var buf bytes.Buffer
-	enc := stdjson.NewEncoder(&buf)
-	enc.SetEscapeHTML(e.flags&EscapeHTML != 0)
-	if err := enc.Encode(x); err != nil {
+	buf, _ := marshalerToBufPool.Get().(*bytes.Buffer)
+	buf.Reset()
+	defer putMarshalerToBuf(buf)
+	if err := marshalTo(buf, x, e.flags&EscapeHTML != 0); err != nil {
 		// Output too deep on its own fails standalone, at its offset from
 		// the top level; encoding/json reports it in place, past the
 		// output before it, and sooner by the depth around it.
@@ -2100,11 +2099,24 @@ func (e encoder) encodeJSONMarshalerTo(b []byte, p unsafe.Pointer, t reflect.Typ
 		}
 		return b, err
 	}
-	out := bytes.TrimSuffix(buf.Bytes(), []byte{'\n'})
+	out := buf.Bytes()
 	if err := e.rawDepthError(b, out, v, "MarshalJSONTo", false); err != nil {
 		return b, e.marshalerToDepthOffset(err, x)
 	}
 	return e.appendRawMessageTokens(b, out)
+}
+
+// marshalerToBufPool holds the buffers encodeJSONMarshalerTo has the
+// standard library write a MarshalJSONTo method's output to (see
+// marshalTo), rather than one for each call (#162).
+var marshalerToBufPool = sync.Pool{New: func() any { return new(bytes.Buffer) }}
+
+// putMarshalerToBuf puts buf back in marshalerToBufPool, unless it has
+// grown large, which the pool would keep alive.
+func putMarshalerToBuf(buf *bytes.Buffer) {
+	if buf.Cap() <= 64<<10 {
+		marshalerToBufPool.Put(buf)
+	}
 }
 
 // trimJSONSpace trims JSON whitespace from both ends of b.
