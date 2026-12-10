@@ -23,13 +23,14 @@ func (u *ubmFrom) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 }
 
 // BenchmarkUnmarshalJSONFrom measures values decoded through
-// UnmarshalJSONFrom, against encoding/json: 100 slice elements, numbers or
-// objects.
+// UnmarshalJSONFrom, against encoding/json: 100 slice elements, numbers,
+// objects, or strings of 100 bytes.
 func BenchmarkUnmarshalJSONFrom(b *testing.B) {
-	var nums, objs []string
+	var nums, objs, strs []string
 	for i := range 100 {
 		nums = append(nums, strconv.Itoa(i))
 		objs = append(objs, `{"a":`+strconv.Itoa(i)+`,"b":"s`+strconv.Itoa(i)+`"}`)
+		strs = append(strs, `"`+strings.Repeat("s", 98)+`"`)
 	}
 	inputs := []struct {
 		name string
@@ -37,6 +38,7 @@ func BenchmarkUnmarshalJSONFrom(b *testing.B) {
 	}{
 		{"numbers", []byte("[" + strings.Join(nums, ",") + "]")},
 		{"objects", []byte("[" + strings.Join(objs, ",") + "]")},
+		{"long-strings", []byte("[" + strings.Join(strs, ",") + "]")},
 	}
 	for _, in := range inputs {
 		for _, lib := range []struct {
