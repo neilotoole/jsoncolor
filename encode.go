@@ -1967,7 +1967,7 @@ func (e encoder) encodeJSONMarshaler(b []byte, p unsafe.Pointer, t reflect.Type,
 		}
 	}
 
-	m, _ := methodReceiver(v, p, t, pointer).(Marshaler)
+	m := methodOf[Marshaler](v, p, t, pointer)
 	j, err := m.MarshalJSON()
 	if err != nil {
 		return b, marshalerError(v, err, "MarshalJSON")
@@ -2120,7 +2120,7 @@ func (e encoder) encodeTextMarshaler(b []byte, p unsafe.Pointer, t reflect.Type,
 		}
 	}
 
-	tm, _ := methodReceiver(v, p, t, pointer).(encoding.TextMarshaler)
+	tm := methodOf[encoding.TextMarshaler](v, p, t, pointer)
 	s, err := tm.MarshalText()
 	if err != nil {
 		return b, marshalerError(v, err, "MarshalText")
@@ -2143,7 +2143,7 @@ func (e encoder) encodeTextAppender(b []byte, p unsafe.Pointer, t reflect.Type, 
 		}
 	}
 
-	ta, _ := methodReceiver(v, p, t, pointer).(encoding.TextAppender)
+	ta := methodOf[encoding.TextAppender](v, p, t, pointer)
 	s, err := ta.AppendText(nil)
 	if err != nil {
 		return b, marshalerError(v, err, "AppendText")
@@ -2152,19 +2152,26 @@ func (e encoder) encodeTextAppender(b []byte, p unsafe.Pointer, t reflect.Type, 
 	return e.appendMarshaledText(b, s), nil
 }
 
-// methodReceiver returns the value of type t at p, whose reflect.Value is
-// v, as an interface to call a marshaling method of t's with: v itself, or,
-// for a value whose method has a value receiver (pointer not set), a *T
-// pointing to it, whose method set holds T's value methods. Boxing the value
-// itself, as v.Interface() does, would copy it to memory of its own on
-// every call, where a pointer is held in the interface as it is; the method
-// then gets a copy of its receiver, as it would anyway (#99). A pointer or
-// interface type is held in an interface as it is already.
-func methodReceiver(v reflect.Value, p unsafe.Pointer, t reflect.Type, pointer bool) any {
+// methodOf returns the value of type t at p, whose reflect.Value is v, as I,
+// an interface of one of t's marshaling methods, to call it with. For a
+// value whose method has a value receiver (pointer not set), that's a *T
+// pointing to the value, whose method set holds T's value methods. Boxing
+// the value itself, as v.Interface() does, would copy it to memory of its
+// own on every call, where a pointer is held in the interface as it is;
+// the method then gets a copy of its receiver, as it would anyway (#99).
+//
+// A pointer or interface type is held in an interface as it is already,
+// and so is boxed. So is a type whose *T lacks the method: a struct made
+// by reflect.StructOf can have a method promoted from an embedded field
+// that its pointer doesn't.
+func methodOf[I any](v reflect.Value, p unsafe.Pointer, t reflect.Type, pointer bool) I {
 	if !pointer && t.Kind() != reflect.Pointer && t.Kind() != reflect.Interface {
-		return reflect.NewAt(t, p).Interface()
+		if m, ok := reflect.NewAt(t, p).Interface().(I); ok {
+			return m
+		}
 	}
-	return v.Interface()
+	m, _ := v.Interface().(I)
+	return m
 }
 
 // appendMarshaledText appends text produced by MarshalText or AppendText as a

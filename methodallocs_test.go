@@ -2,6 +2,7 @@ package jsoncolor_test
 
 import (
 	stdjson "encoding/json"
+	"reflect"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -34,6 +35,9 @@ func (*maPtrJSON) MarshalJSON() ([]byte, error) { return maJSONOut, nil }
 // it, its output is read with a pooled Tokenizer, and a RawMessage isn't
 // boxed for an error that doesn't happen.
 func TestAppend_MethodAllocs(t *testing.T) {
+	if raceEnabled {
+		t.Skip("sync.Pool drops some of what is put in it under the race detector")
+	}
 	tests := []struct {
 		name string
 		v    any
@@ -106,6 +110,46 @@ func BenchmarkEncodeMethods(b *testing.B) {
 					b.Fatal(err)
 				}
 			}
+		})
+	}
+}
+
+// MaEmbedJSON, MaEmbedText and MaEmbedAppend are types with value-receiver
+// marshaling methods, which TestMarshal_MethodStructOf embeds in structs
+// made by reflect.StructOf, which needs their names exported.
+type (
+	MaEmbedJSON   int
+	MaEmbedText   int
+	MaEmbedAppend int
+)
+
+func (MaEmbedJSON) MarshalJSON() ([]byte, error)          { return []byte("42"), nil }
+func (MaEmbedText) MarshalText() ([]byte, error)          { return []byte("t"), nil }
+func (MaEmbedAppend) AppendText(b []byte) ([]byte, error) { return append(b, 'a'), nil }
+
+// TestMarshal_MethodStructOf: a struct made by reflect.StructOf can have a
+// method promoted from an embedded field that its pointer doesn't, so the
+// method is called on the value itself, not through a pointer to it (#99),
+// as before. Go 1.27.4's encoding/json calls it through the pointer, and
+// panics.
+func TestMarshal_MethodStructOf(t *testing.T) {
+	tests := []struct {
+		typ  reflect.Type
+		want string
+	}{
+		{reflect.TypeFor[MaEmbedJSON](), `42`},
+		{reflect.TypeFor[MaEmbedText](), `"t"`},
+		{reflect.TypeFor[MaEmbedAppend](), `"a"`},
+	}
+	for _, tc := range tests {
+		t.Run(tc.typ.Name(), func(t *testing.T) {
+			typ := reflect.StructOf([]reflect.StructField{{
+				Name: tc.typ.Name(), Type: tc.typ, Anonymous: true, Tag: `x:"y"`,
+			}})
+			v := reflect.New(typ).Elem().Interface()
+			got, err := jsoncolor.Marshal(v)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, string(got))
 		})
 	}
 }
