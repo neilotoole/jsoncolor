@@ -168,7 +168,7 @@ import:
 ```
 
 It tracks Go 1.27's `encoding/json`, and matches its output, decoding and errors apart from
-rare edge cases. Built with `GOEXPERIMENT=nojsonv2`, `jsoncolor` keeps that behavior, except
+rare edge cases. Built with `GOEXPERIMENT=nojsonv2`, `jsoncolor` keeps the default behavior, except
 where the standard library's own types, and its `Compact` and `Indent`, which `jsoncolor`
 calls, differ in that mode, and in a few error messages. The differences worth knowing:
 
