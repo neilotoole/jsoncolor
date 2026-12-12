@@ -8,7 +8,7 @@ encoding package, which itself was a fork of the
 original `sq` JSON encoder was forked from Segment's codebase at `v0.1.14`, so
 the codebases have diverged significantly by now.
 
-## [Unreleased](https://github.com/neilotoole/jsoncolor/compare/v0.11.0...HEAD)
+## [v0.11.1](https://github.com/neilotoole/jsoncolor/releases/tag/v0.11.1)
 
 ### Fixed
 
