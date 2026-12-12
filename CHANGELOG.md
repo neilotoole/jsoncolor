@@ -8,8 +8,6 @@ encoding package, which itself was a fork of the
 original `sq` JSON encoder was forked from Segment's codebase at `v0.1.14`, so
 the codebases have diverged significantly by now.
 
-## [Unreleased](https://github.com/neilotoole/jsoncolor/compare/v0.11.0...HEAD)
-
 ## [v0.11.0](https://github.com/neilotoole/jsoncolor/releases/tag/v0.11.0)
 
 `jsoncolor` now tracks Go 1.27's [`encoding/json`](https://pkg.go.dev/encoding/json), and requires Go 1.27. Output, decoding and errors closely follow its default behavior, apart from the differences under [Relationship to `encoding/json`](https://github.com/neilotoole/jsoncolor#relationship-to-encodingjson). Encoding is about as fast as in v0.10.1 ([#126](https://github.com/neilotoole/jsoncolor/issues/126)). This release includes the fixes in v0.10.2. It does not yet implement an API compatible with [`encoding/json/v2`](https://pkg.go.dev/encoding/json/v2); that will come in a later release.
