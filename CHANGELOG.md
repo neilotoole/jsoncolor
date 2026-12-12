@@ -30,7 +30,8 @@ jsoncolor now tracks Go 1.27's [`encoding/json`](https://pkg.go.dev/encoding/jso
 
 ### Fixed
 
-- Crashes, stack overflows and slow decoding on deeply nested input, which now fails past 10,000 levels, as in `encoding/json`; on values that contain themselves, and on some map key, array and slice types ([#119](https://github.com/neilotoole/jsoncolor/issues/119), [#134](https://github.com/neilotoole/jsoncolor/issues/134), [#172](https://github.com/neilotoole/jsoncolor/pull/172)).
+- Crashes, stack overflows and slow decoding on deeply nested input, which now fails past 10,000 levels, as in `encoding/json` ([#134](https://github.com/neilotoole/jsoncolor/issues/134)).
+- Crashes on values that contain themselves, and on some map key, array and slice types ([#119](https://github.com/neilotoole/jsoncolor/issues/119), [#134](https://github.com/neilotoole/jsoncolor/issues/134), [#172](https://github.com/neilotoole/jsoncolor/pull/172)).
 - `Decoder.Decode` returns as soon as a value is complete, rather than waiting for more input ([#114](https://github.com/neilotoole/jsoncolor/issues/114)).
 - Appending to bytes taken from the input, such as those passed to `UnmarshalJSON`, no longer overwrites the rest of it ([#152](https://github.com/neilotoole/jsoncolor/issues/152), [#156](https://github.com/neilotoole/jsoncolor/issues/156), [#157](https://github.com/neilotoole/jsoncolor/issues/157)).
 - Errors from unmarshal methods are no longer changed in place ([#125](https://github.com/neilotoole/jsoncolor/issues/125), [#139](https://github.com/neilotoole/jsoncolor/issues/139), [#154](https://github.com/neilotoole/jsoncolor/issues/154), [#158](https://github.com/neilotoole/jsoncolor/issues/158)).
