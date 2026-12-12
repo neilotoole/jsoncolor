@@ -8,7 +8,7 @@ the codebases have diverged significantly by now.
 
 ## [Unreleased](https://github.com/neilotoole/jsoncolor/compare/v0.10.1...HEAD)
 
-jsoncolor now tracks Go 1.27's [`encoding/json`](https://pkg.go.dev/encoding/json), which is backed by json/v2, and requires Go 1.27. Output, decoding and errors match it, apart from the differences under [Relationship to `encoding/json`](README.md#relationship-to-encodingjson). Encoding is as fast as in v0.10.1 ([#126](https://github.com/neilotoole/jsoncolor/issues/126)). This release includes the fixes in v0.10.2.
+jsoncolor now tracks Go 1.27's [`encoding/json`](https://pkg.go.dev/encoding/json), which is backed by json/v2, and requires Go 1.27. Output, decoding and errors closely follow its default behavior, apart from the differences under [Relationship to `encoding/json`](README.md#relationship-to-encodingjson). Encoding is about as fast as in v0.10.1 ([#126](https://github.com/neilotoole/jsoncolor/issues/126)). This release includes the fixes in v0.10.2.
 
 ### Added
 
@@ -22,18 +22,18 @@ jsoncolor now tracks Go 1.27's [`encoding/json`](https://pkg.go.dev/encoding/jso
 - The minimum Go version is 1.27 (was 1.25).
 - Some output, and many error types, messages and offsets, now match `encoding/json`. If your code compares output byte for byte, or checks errors, test it against this release ([#90](https://github.com/neilotoole/jsoncolor/issues/90), [#107](https://github.com/neilotoole/jsoncolor/issues/107), [#116](https://github.com/neilotoole/jsoncolor/issues/116), [#128](https://github.com/neilotoole/jsoncolor/issues/128)).
 - Decoding goes on past an error such as a type mismatch, and returns the first, as `encoding/json` does. Previously it stopped at the first error ([#129](https://github.com/neilotoole/jsoncolor/issues/129)).
-- A `Decoder` treats its reader's `io.EOF` as `encoding/json` does: after a complete value, it ends the stream. Previously it read on ([#135](https://github.com/neilotoole/jsoncolor/issues/135)).
-- Struct tags are parsed by json/v2's rules, and the `format` option fails, as in `encoding/json` ([#104](https://github.com/neilotoole/jsoncolor/issues/104)).
-- A `time.Duration` decodes only from a number of nanoseconds ([#108](https://github.com/neilotoole/jsoncolor/issues/108)).
-- Encoding values with marshaling methods, and maps, allocates much less ([#99](https://github.com/neilotoole/jsoncolor/issues/99), [#100](https://github.com/neilotoole/jsoncolor/issues/100), [#162](https://github.com/neilotoole/jsoncolor/issues/162)).
+- A `Decoder` treats its reader's `io.EOF` as `encoding/json` does: after a complete value, it ends the stream. Previously it could read on ([#135](https://github.com/neilotoole/jsoncolor/issues/135)).
+- Struct tags are parsed by json/v2's rules, and a field with the `format` option fails to encode or decode, as in `encoding/json` ([#104](https://github.com/neilotoole/jsoncolor/issues/104)).
+- A `time.Duration` decodes only from a number of nanoseconds, not from a string such as `"1s"` ([#108](https://github.com/neilotoole/jsoncolor/issues/108)).
+- Encoding values with marshaling methods, and some maps, allocates much less ([#99](https://github.com/neilotoole/jsoncolor/issues/99), [#100](https://github.com/neilotoole/jsoncolor/issues/100), [#162](https://github.com/neilotoole/jsoncolor/issues/162)).
 - The changelog moved from `README.md` to `CHANGELOG.md`.
 
 ### Fixed
 
-- Crashes, stack overflows and slow decoding on deeply nested input, on values that contain themselves, and on some map key and array types ([#119](https://github.com/neilotoole/jsoncolor/issues/119), [#167](https://github.com/neilotoole/jsoncolor/issues/167)).
+- Crashes, stack overflows and slow decoding on deeply nested input, which now fails past 10,000 levels, as in `encoding/json`; on values that contain themselves, and on some map key, array and slice types ([#119](https://github.com/neilotoole/jsoncolor/issues/119), [#134](https://github.com/neilotoole/jsoncolor/issues/134), [#172](https://github.com/neilotoole/jsoncolor/pull/172)).
 - `Decoder.Decode` returns as soon as a value is complete, rather than waiting for more input ([#114](https://github.com/neilotoole/jsoncolor/issues/114)).
-- A method that appends to the bytes it's given no longer overwrites the input ([#152](https://github.com/neilotoole/jsoncolor/issues/152), [#156](https://github.com/neilotoole/jsoncolor/issues/156), [#157](https://github.com/neilotoole/jsoncolor/issues/157)).
-- Errors from unmarshal methods are returned as `encoding/json` returns them, and no longer changed in place ([#125](https://github.com/neilotoole/jsoncolor/issues/125), [#139](https://github.com/neilotoole/jsoncolor/issues/139), [#154](https://github.com/neilotoole/jsoncolor/issues/154), [#158](https://github.com/neilotoole/jsoncolor/issues/158)).
+- Appending to bytes taken from the input, such as those passed to `UnmarshalJSON`, no longer overwrites the rest of it ([#152](https://github.com/neilotoole/jsoncolor/issues/152), [#156](https://github.com/neilotoole/jsoncolor/issues/156), [#157](https://github.com/neilotoole/jsoncolor/issues/157)).
+- Errors from unmarshal methods are no longer changed in place ([#125](https://github.com/neilotoole/jsoncolor/issues/125), [#139](https://github.com/neilotoole/jsoncolor/issues/139), [#154](https://github.com/neilotoole/jsoncolor/issues/154), [#158](https://github.com/neilotoole/jsoncolor/issues/158)).
 - Smaller fixes: `Encoder` write errors, numbers split across reads, coloring of `,string` fields, and struct field selection ([#94](https://github.com/neilotoole/jsoncolor/issues/94), [#97](https://github.com/neilotoole/jsoncolor/issues/97), [#109](https://github.com/neilotoole/jsoncolor/issues/109)).
 
 ## [v0.10.2](https://github.com/neilotoole/jsoncolor/releases/tag/v0.10.2)
