@@ -103,3 +103,34 @@ func TestMarshal_MapNaNKey(t *testing.T) {
 	require.ErrorAs(t, err, &uve)
 	require.EqualError(t, err, "json: unsupported value: NaN")
 }
+
+// TestMarshal_MapBytesKey pins that a byte slice reached through a pointer
+// or interface key is named in base64, as in Go 1.27's encoding/json, in
+// both experiment modes, and that the result decodes back to the same map.
+// TestMarshal_MapKeysMatchStdlib compares more such keys with
+// encoding/json directly, under the jsonv2 experiment.
+func TestMarshal_MapBytesKey(t *testing.T) {
+	hi, other := []byte("hi"), []byte("\xfb\xff?>")
+	in := map[*[]byte]int{&hi: 1, &other: 2}
+
+	got, err := jsoncolor.Marshal(in)
+	require.NoError(t, err)
+	require.Equal(t, `{"+/8/Pg==":2,"aGk=":1}`, string(got))
+
+	var out map[*[]byte]int
+	require.NoError(t, jsoncolor.Unmarshal(got, &out))
+	decoded := map[string]int{}
+	for k, v := range out {
+		decoded[string(*k)] = v
+	}
+	require.Equal(t, map[string]int{"hi": 1, "\xfb\xff?>": 2}, decoded)
+
+	got, err = jsoncolor.Marshal(map[any]int{&hi: 1})
+	require.NoError(t, err)
+	require.Equal(t, `{"aGk=":1}`, string(got))
+
+	// A nil slice is written as null, which is not a member name.
+	var nilBytes []byte
+	_, err = jsoncolor.Marshal(map[*[]byte]int{&nilBytes: 1})
+	require.EqualError(t, err, "json: unsupported value: jsontext: object member name must be a string after offset 2")
+}
