@@ -1,6 +1,6 @@
 [![Actions Status](https://github.com/neilotoole/jsoncolor/workflows/Go/badge.svg)](https://github.com/neilotoole/jsoncolor/actions?query=workflow%3AGo)
 [![Go Report Card](https://goreportcard.com/badge/neilotoole/jsoncolor)](https://goreportcard.com/report/neilotoole/jsoncolor)
-[![release](https://img.shields.io/badge/release-v0.10.1-green.svg)](https://github.com/neilotoole/jsoncolor#v0101)
+[![release](https://img.shields.io/badge/release-v0.10.2-green.svg)](https://github.com/neilotoole/jsoncolor#v0102)
 [![Go Reference](https://pkg.go.dev/badge/github.com/neilotoole/jsoncolor.svg)](https://pkg.go.dev/github.com/neilotoole/jsoncolor)
 [![license](https://img.shields.io/github/license/neilotoole/jsoncolor)](./LICENSE)
 
@@ -487,6 +487,26 @@ The following changes bring the encoder's handling of marshaling methods in line
 - [#109](https://github.com/neilotoole/jsoncolor/issues/109): [`Encoder.Encode`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#Encoder.Encode) returns the writer's error from the call whose write failed, as `encoding/json` does. Previously that call returned nil, and only later calls returned the error.
 - [#109](https://github.com/neilotoole/jsoncolor/issues/109): A number at the top level of a [`Decoder`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#Decoder)'s input that is split by the end of its 32 KiB read buffer is decoded whole. Previously the part in the buffer was decoded as one value, and the rest as the next: `12` could be decoded as `1` and `2`.
 - [#108](https://github.com/neilotoole/jsoncolor/issues/108): A `time.Time` is decoded from its JSON string after unescaping it, as in `encoding/json`, so `"\u0032020-01-02T03:04:05Z"` decodes. Previously the escapes were parsed as part of the time, which failed.
+
+### [v0.10.2](https://github.com/neilotoole/jsoncolor/releases/tag/v0.10.2)
+
+A patch release with security and crash fixes, and
+[`omitzero`](https://go.dev/doc/go1.24#encodingjsonpkgencodingjson). The v0.10
+line is the last to support Go 1.25 and 1.26
+([#134](https://github.com/neilotoole/jsoncolor/issues/134)); otherwise behavior
+is unchanged from v0.10.1. v0.11.0 will require Go 1.27 and match its
+`encoding/json` ([#90](https://github.com/neilotoole/jsoncolor/issues/90)).
+
+#### Fixed
+
+- [#134](https://github.com/neilotoole/jsoncolor/issues/134): Security: deeply nested input no longer overflows the stack, which crashed the process. Decoding fails past 10,000 levels of nesting with a `*SyntaxError`, and deep input decodes in linear rather than quadratic time.
+- [#134](https://github.com/neilotoole/jsoncolor/issues/134): Fixed a number of encoder and decoder crashes, involving self-referential types, values that contain themselves, deeply nested `MarshalJSON` output, some map key and array types, and slices of a byte type with value-receiver unmarshal methods ([#119](https://github.com/neilotoole/jsoncolor/issues/119)).
+- [#125](https://github.com/neilotoole/jsoncolor/issues/125): Fixed a data race when a value's unmarshal method returns the same `*UnmarshalTypeError` more than once.
+- [#109](https://github.com/neilotoole/jsoncolor/issues/109): A number split by the end of the `Decoder`'s read buffer is no longer decoded as two values.
+
+#### Added
+
+- [#88](https://github.com/neilotoole/jsoncolor/issues/88): The `omitzero` struct tag option, as in `encoding/json` since Go 1.24. Fields already tagged `omitzero` are now omitted when zero.
 
 ### [v0.10.1](https://github.com/neilotoole/jsoncolor/releases/tag/v0.10.1)
 
