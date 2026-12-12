@@ -20,17 +20,6 @@ From the example [`jc`](./cmd/jc/main.go) app:
 
 ![jsoncolor-output](./splash.png)
 
-## Go versions
-
-| jsoncolor          | Go             |
-|--------------------|----------------|
-| v0.11.0 and later  | 1.27 or later  |
-| v0.8.0 to v0.10.x  | 1.25 or later  |
-| v0.7.2             | 1.17 or later  |
-| v0.7.1 and earlier | 1.16 or later  |
-
-v0.11.0 tracks Go 1.27's json/v2-backed `encoding/json`. On Go 1.25 or 1.26, use v0.10.x.
-
 ## Usage
 
 Get the package per the normal mechanism (requires Go 1.27+):
@@ -271,6 +260,17 @@ To report a security vulnerability, see [`SECURITY.md`](SECURITY.md).
 ## CHANGELOG
 
 See [`CHANGELOG.md`](CHANGELOG.md).
+
+### Go versions
+
+| jsoncolor          | Go             |
+|--------------------|----------------|
+| v0.11.0 and later  | 1.27 or later  |
+| v0.8.0 to v0.10.x  | 1.25 or later  |
+| v0.7.2             | 1.17 or later  |
+| v0.7.1 and earlier | 1.16 or later  |
+
+v0.11.0 tracks Go 1.27's json/v2-backed `encoding/json`. On Go 1.25 or 1.26, use v0.10.x.
 
 ## Acknowledgments
 
