@@ -208,7 +208,7 @@ four encoders:
 - Stdlib [`encoding/json`](https://pkg.go.dev/encoding/json).
 - [`segmentio/encoding`](https://github.com/segmentio/encoding) `v0.5.4`, the upstream this
   package is forked from (as `segmentj`).
-- `neilotoole/jsoncolor` (this package) `v0.10.0`, with and without color.
+- `neilotoole/jsoncolor` (this package) `v0.11.0`, with and without color.
 - [`nwidger/jsoncolor`](https://github.com/nwidger/jsoncolor) `v0.3.2`.
 
 Two other Go JSON colorization packages,
@@ -216,38 +216,40 @@ Two other Go JSON colorization packages,
 [`TylerBrock/colorjson`](https://github.com/TylerBrock/colorjson), are excluded because
 they do not provide a stdlib-compatible `Encoder`.
 
-Apple M1 Max, Go 1.26.5, `-benchtime=2s -count=10`, summarized by
-[`benchstat`](https://pkg.go.dev/golang.org/x/perf/cmd/benchstat). Rows are named by
-sub-benchmark, without the `Encode/` prefix and `-10` GOMAXPROCS suffix. Variation across the
-ten runs was within 2% on every row and is omitted. `vs stdlib` is the change in `sec/op`
-relative to the `encoding/json` row with the same indentation setting; negative is faster.
+Apple M1 Max, Go 1.27.4, `-benchtime=1s -count=10`. Rows are named by sub-benchmark, without the
+`Encode/` prefix and `-10` GOMAXPROCS suffix. The machine was busy when these were measured, so
+each `sec/op` is the fastest of the ten runs rather than the median; `B/op` and `allocs/op`
+don't depend on load. `vs stdlib` is the change in `sec/op` relative to the `encoding/json` row
+with the same indentation setting; negative is faster. In Go 1.27, `encoding/json` is backed by
+json/v2.
 
 | Benchmark | sec/op | vs stdlib | B/op | allocs/op |
 |---|---:|---:|---:|---:|
-| `stdlib_NoIndent` | 9.663m | — | 6.061Mi | 70.02k |
-| `stdlib_Indent` | 16.53m | — | 8.058Mi | 70.03k |
-| `segmentj_NoIndent` | 4.991m | −48.3% | 4.232Mi | 10.02k |
-| `segmentj_Indent` | 11.39m | −31.1% | 3.226Mi | 10.02k |
-| `neilotoole_NoIndent_NoColor` | 5.245m | −45.7% | 4.232Mi | 10.02k |
-| `neilotoole_Indent_NoColor` | 6.066m | −63.3% | 6.225Mi | 10.02k |
-| `neilotoole_NoIndent_Color` | 5.921m | −38.7% | 8.232Mi | 10.03k |
-| `neilotoole_Indent_Color` | 6.932m | −58.1% | 10.23Mi | 10.03k |
-| `nwidger_NoIndent_NoColor` | 102.5m | +960.7% | 55.08Mi | 2.270M |
-| `nwidger_Indent_NoColor` | 123.7m | +648.3% | 59.96Mi | 2.700M |
-| `nwidger_NoIndent_Color` | 103.8m | +974.2% | 55.08Mi | 2.270M |
-| `nwidger_Indent_Color` | 123.7m | +648.3% | 59.96Mi | 2.700M |
+| `stdlib_NoIndent` | 16.1m | — | 6.82Mi | 200.0k |
+| `stdlib_Indent` | 20.6m | — | 8.82Mi | 200.0k |
+| `segmentj_NoIndent` | 4.86m | −69.8% | 4.23Mi | 10.02k |
+| `segmentj_Indent` | 8.23m | −60.1% | 3.23Mi | 10.02k |
+| `neilotoole_NoIndent_NoColor` | 5.21m | −67.7% | 4.23Mi | 10.02k |
+| `neilotoole_Indent_NoColor` | 5.93m | −71.3% | 6.23Mi | 10.02k |
+| `neilotoole_NoIndent_Color` | 5.71m | −64.6% | 8.23Mi | 10.03k |
+| `neilotoole_Indent_Color` | 6.82m | −66.9% | 10.2Mi | 10.03k |
+| `nwidger_NoIndent_NoColor` | 76.3m | +373.4% | 46.0Mi | 1.830M |
+| `nwidger_Indent_NoColor` | 94.8m | +360.1% | 50.7Mi | 2.260M |
+| `nwidger_NoIndent_Color` | 76.0m | +371.0% | 46.0Mi | 1.830M |
+| `nwidger_Indent_Color` | 98.9m | +379.5% | 50.7Mi | 2.260M |
 
 What these particular results say:
 
-- Indentation is where the inline approach pays off. jsoncolor's indented output is 2.7×
-  faster than `encoding/json`'s and 1.9× faster than the segmentio upstream's, both of which
-  indent in a second pass. Indenting adds 16% to jsoncolor's compact time, against 71% for
-  `encoding/json` and 128% for segmentio.
-- Compact, uncolored output runs about 5% behind the segmentio upstream, which is the cost of
-  the color-capable walk. It is still 1.8× faster than `encoding/json`, with a seventh of the
+- jsoncolor is about 3× faster than Go 1.27's `encoding/json`, with a twentieth of the
   allocations.
-- Color adds 13–14% and about ten allocations.
-- `nwidger/jsoncolor` is roughly 20× slower, with over 200× the allocations.
+- Indentation is where the inline approach pays off. jsoncolor's indented output is 3.5× faster
+  than `encoding/json`'s and 1.4× faster than the segmentio upstream's, both of which indent in
+  a second pass. Indenting adds 14% to jsoncolor's compact time, against 28% for
+  `encoding/json` and 69% for segmentio.
+- Compact, uncolored output runs about 7% behind the segmentio upstream, which is the cost of
+  the color-capable walk.
+- Color adds 10–15% and about ten allocations.
+- `nwidger/jsoncolor` is roughly 15× slower, with over 180× the allocations.
 
 This is one synthetic document; benchmark your own workload. For a per-shape comparison
 against the segmentio upstream, see `BenchmarkCmp` and the table in the
