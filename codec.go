@@ -31,10 +31,9 @@ type codec struct {
 	// method, as when the method declines (see decodeJSONUnmarshalerFrom).
 	decodeNext decodeFunc
 
-	// reachesFrom, for a codec in the cache, reports whether decoding a
-	// value of its type may call an UnmarshalJSONFrom method, which then
-	// reads the document's own jsontext.Decoder (see docDecoder).
-	reachesFrom bool
+	// from, for a cached codec, records how decoding its type can reach
+	// an UnmarshalJSONFrom method (see docDecoder).
+	from unmarshalerFromReach
 }
 
 // encoder carries the per-call state of an encode walk: the AppendFlags in
@@ -115,36 +114,46 @@ func constructCachedCodec(t reflect.Type, cache map[unsafe.Pointer]codec) codec 
 		c.encode = constructWritableCopyEncodeFunc(t, c.encode)
 	}
 
-	c.reachesFrom = reachesUnmarshalerFrom(t, map[reflect.Type]bool{})
+	c.from = reachesUnmarshalerFrom(t, map[reflect.Type]bool{})
 	cacheStore(t, c, cache)
 	return c
 }
 
-// reachesUnmarshalerFrom reports whether decoding a value of type t may call
-// json/v2's UnmarshalJSONFrom method of a value in it: whether t, or a type
-// it holds other than through an interface, has the method. Without the
-// jsonv2 experiment no type has it. It errs toward true, which costs only
-// the docDecoder a decode then allocates.
-func reachesUnmarshalerFrom(t reflect.Type, seen map[reflect.Type]bool) bool {
+type unmarshalerFromReach uint8
+
+const (
+	noUnmarshalerFrom unmarshalerFromReach = iota
+	fromViaInterface
+	fromConcreteType
+)
+
+// reachesUnmarshalerFrom checks whether t can reach an UnmarshalJSONFrom
+// method by its concrete types or only through a pointer in an interface.
+func reachesUnmarshalerFrom(t reflect.Type, seen map[reflect.Type]bool) unmarshalerFromReach {
 	if jsonUnmarshalerFromType == nil || seen[t] {
-		return false
+		return noUnmarshalerFrom
 	}
 	seen[t] = true
 	if t != numberType && implementsPointer(t, jsonUnmarshalerFromType) {
-		return true
+		return fromConcreteType
 	}
 	switch t.Kind() { //nolint:exhaustive // the kinds that hold other values
+	case reflect.Interface:
+		return fromViaInterface
 	case reflect.Pointer, reflect.Slice, reflect.Array, reflect.Map:
 		// A map's keys never use the method.
 		return reachesUnmarshalerFrom(t.Elem(), seen)
 	case reflect.Struct:
+		var reach unmarshalerFromReach
 		for i := range t.NumField() {
-			if reachesUnmarshalerFrom(t.Field(i).Type, seen) {
-				return true
+			reach = max(reach, reachesUnmarshalerFrom(t.Field(i).Type, seen))
+			if reach == fromConcreteType {
+				break
 			}
 		}
+		return reach
 	}
-	return false
+	return noUnmarshalerFrom
 }
 
 func constructCodec(t reflect.Type, seen structTypeCache, canAddr bool) (c codec) {
@@ -284,7 +293,7 @@ func constructCodec(t reflect.Type, seen structTypeCache, canAddr bool) (c codec
 
 	p := reflect.PointerTo(t)
 
-	if encode := constructMethodEncodeFunc(t, canAddr); encode != nil {
+	if encode := constructMethodEncodeFunc(t, canAddr, false); encode != nil {
 		c.encode = encode
 	}
 
@@ -385,7 +394,7 @@ func constructSliceCodec(t reflect.Type, seen structTypeCache) codec {
 		c := codec{}
 
 		// Slice elements are addressable, so pointer-receiver methods apply.
-		c.encode = constructMethodEncodeFunc(e, true)
+		c.encode = constructMethodEncodeFunc(e, true, false)
 
 		// The pointer's method set includes the value methods, and
 		// UnmarshalJSON takes precedence over UnmarshalText, as in
@@ -1041,13 +1050,17 @@ func (c *fieldCandidate) structField(seen structTypeCache) structField {
 	co := constructCodec(f.Type, seen, c.canAddr)
 
 	if c.stringify {
-		// A marshaling method takes precedence over the string option,
-		// in each direction, as in encoding/json. Number has two (in
-		// Go 1.27, MarshalJSONTo and UnmarshalJSONFrom), which apply the
-		// option themselves, but it is encoded and decoded here without
-		// them, so the option is applied here too.
+		// Streaming methods receive the string option themselves.
+		// Number is encoded and decoded here without its methods.
 		isNumber := f.Type == numberType || f.Type == numberPtrType
-		wrapEncode := constructMethodEncodeFunc(f.Type, c.canAddr) == nil || isNumber
+		wrapEncode := isNumber
+		if !isNumber {
+			if encode := constructMethodEncodeFunc(f.Type, c.canAddr, true); encode != nil {
+				co.encode = encode
+			} else {
+				wrapEncode = constructMethodEncodeFunc(f.Type, c.canAddr, false) == nil
+			}
+		}
 		wrapDecode := !hasUnmarshalingMethods(f.Type) || isNumber
 		co = stringify(&f, co, wrapEncode, wrapDecode)
 		if decode := constructStringTaggedUnmarshalerFromDecodeFunc(f.Type, seen); decode != nil {
@@ -1087,8 +1100,8 @@ func (c *fieldCandidate) structField(seen structTypeCache) structField {
 }
 
 // wrapEncode and wrapDecode select the directions the option applies to: a
-// field whose type has a marshaling or unmarshaling method is encoded or
-// decoded by the method alone, as in encoding/json.
+// field handled by a method is encoded or decoded by the method, which
+// receives the option if it is a streaming method.
 func stringify(f *reflect.StructField, c codec, wrapEncode, wrapDecode bool) codec {
 	// https://golang.org/pkg/encoding/json/#Marshal
 	//
@@ -1290,9 +1303,9 @@ func constructTextMarshalerEncodeFunc(t reflect.Type, pointer bool) encodeFunc {
 // constructJSONMarshalerToEncodeFunc returns the encoder of a value of type
 // t with json/v2's MarshalJSONTo, of *T if pointer is set, of a value that
 // is addressable if canAddr is set (see encodeJSONMarshalerTo).
-func constructJSONMarshalerToEncodeFunc(t reflect.Type, pointer, canAddr bool) encodeFunc {
+func constructJSONMarshalerToEncodeFunc(t reflect.Type, pointer, canAddr, stringTag bool) encodeFunc {
 	return func(e encoder, b []byte, p unsafe.Pointer) ([]byte, error) {
-		return e.encodeJSONMarshalerTo(b, p, t, pointer, canAddr)
+		return e.encodeJSONMarshalerTo(b, p, t, pointer, canAddr, stringTag)
 	}
 }
 
@@ -1304,17 +1317,18 @@ func constructTextAppenderEncodeFunc(t reflect.Type, pointer bool) encodeFunc {
 
 // constructMethodEncodeFunc returns the encodeFunc for a value of type t that
 // marshals itself, or nil if t's own encoding applies. As in encoding/json
-// (Go 1.27), the methods rank MarshalJSON, then AppendText, then MarshalText;
+// (Go 1.27), the methods rank MarshalJSONTo, MarshalJSON, AppendText, then MarshalText;
 // each counts when t has it, or when *t has it and the value is addressable
 // (canAddr). The first method found wins, so an addressable value whose
-// pointer has MarshalJSON uses it even if t itself has MarshalText.
-func constructMethodEncodeFunc(t reflect.Type, canAddr bool) encodeFunc {
+// pointer has MarshalJSON uses it even if t itself has MarshalText. If
+// stringTag is set, only a method that receives the option is selected.
+func constructMethodEncodeFunc(t reflect.Type, canAddr, stringTag bool) encodeFunc {
 	methods := [...]struct {
 		iface     reflect.Type
 		construct func(reflect.Type, bool) encodeFunc
 	}{
 		{jsonMarshalerToType, func(t reflect.Type, pointer bool) encodeFunc {
-			return constructJSONMarshalerToEncodeFunc(t, pointer, canAddr)
+			return constructJSONMarshalerToEncodeFunc(t, pointer, canAddr, stringTag)
 		}},
 		{jsonMarshalerType, constructJSONMarshalerEncodeFunc},
 		{textAppenderType, constructTextAppenderEncodeFunc},
@@ -1328,7 +1342,7 @@ func constructMethodEncodeFunc(t reflect.Type, canAddr bool) encodeFunc {
 		// nil pointer: it calls that interface's method on the nil pointer,
 		// which may handle a nil receiver.
 		for _, m := range methods {
-			if m.iface != nil && t == m.iface {
+			if !stringTag && m.iface != nil && t == m.iface {
 				return constructNilPointerMethodEncodeFunc(t, m.construct(t, false))
 			}
 		}
@@ -1337,14 +1351,23 @@ func constructMethodEncodeFunc(t reflect.Type, canAddr bool) encodeFunc {
 
 	p := reflect.PointerTo(t)
 	for _, m := range methods {
-		if m.iface == nil {
-			continue // MarshalJSONTo without the jsonv2 experiment
+		if m.iface == nil || stringTag && m.iface != jsonMarshalerToType {
+			continue
 		}
 		switch {
 		case t.Implements(m.iface):
 			return m.construct(t, false)
 		case canAddr && p.Implements(m.iface):
 			return m.construct(t, true)
+		}
+	}
+	// A defined pointer has no methods of its own. A single pointer
+	// passes the string option to its element's MarshalJSONTo method.
+	if stringTag && t.Kind() == reflect.Pointer && t.Elem().Kind() != reflect.Pointer {
+		elem := t.Elem()
+		if implementsPointer(elem, jsonMarshalerToType) {
+			encode := constructMethodEncodeFunc(elem, true, true)
+			return constructPointerEncodeFunc(t, encode)
 		}
 	}
 	return nil
@@ -1752,7 +1775,7 @@ func containsZeroOnCopy(t reflect.Type, seen map[reflect.Type]bool) bool {
 
 	switch t.Kind() {
 	case reflect.Array, reflect.Struct:
-		if constructMethodEncodeFunc(t, false) != nil {
+		if constructMethodEncodeFunc(t, false, false) != nil {
 			return false // its marshaling method encodes it, not its fields
 		}
 	}

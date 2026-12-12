@@ -24,6 +24,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"testing/iotest"
+	"time"
 	"unsafe"
 
 	"github.com/neilotoole/jsoncolor"
@@ -753,6 +754,157 @@ func (d mToDeep) MarshalJSONTo(e *jsontext.Encoder) error {
 	return nil
 }
 
+type mToStringTag[T any] struct{ Value T }
+
+func (m mToStringTag[T]) MarshalJSONTo(enc *jsontext.Encoder) error {
+	return jsonv2.MarshalEncode(enc, m.Value)
+}
+
+type mToStringTagPtr int
+
+func (m *mToStringTagPtr) MarshalJSONTo(enc *jsontext.Encoder) error {
+	return jsonv2.MarshalEncode(enc, int(*m)+1)
+}
+
+type mToStringTagDecline int
+
+func (mToStringTagDecline) MarshalJSONTo(*jsontext.Encoder) error {
+	return errors.ErrUnsupported
+}
+
+type mToStringTagOptions struct{}
+
+func (mToStringTagOptions) MarshalJSONTo(enc *jsontext.Encoder) error {
+	stringify, present := jsonv2.GetOption(enc.Options(), jsonv2.StringifyNumbers)
+	return enc.WriteToken(jsontext.String(fmt.Sprintf("%t/%t", stringify, present)))
+}
+
+func stringTaggedField[T any](v T) struct {
+	F T `json:",string"`
+} {
+	return struct {
+		F T `json:",string"`
+	}{F: v}
+}
+
+func TestMarshal_MarshalJSONToStringOption(t *testing.T) {
+	type Embedded struct {
+		F mToStringTag[int] `json:",string"`
+	}
+	n := mToStringTag[int]{5}
+	ptrReceiver := stringTaggedField(mToStringTagPtr(5))
+	type NamedPointer *mToStringTag[int]
+	cases := []struct {
+		name string
+		v    any
+	}{
+		{"int", stringTaggedField(n)},
+		{"bool", stringTaggedField(mToStringTag[bool]{true})},
+		{"float", stringTaggedField(mToStringTag[float64]{1.5})},
+		{"string", stringTaggedField(mToStringTag[string]{"s<&>"})},
+		{"duration", stringTaggedField(mToStringTag[time.Duration]{time.Second})},
+		{"pointer", stringTaggedField(&n)},
+		{"named-pointer", stringTaggedField(NamedPointer(&n))},
+		{"nil-pointer", stringTaggedField((*mToStringTag[int])(nil))},
+		{"pointer-receiver", &ptrReceiver},
+		{"unaddressable-pointer-receiver", ptrReceiver},
+		{"decline", stringTaggedField(mToStringTagDecline(5))},
+		{"struct", stringTaggedField(mToStringTag[struct{ N int }]{struct{ N int }{5}})},
+		{"slice", stringTaggedField(mToStringTag[[]int]{[]int{5}})},
+		{"embedded", struct{ Embedded }{Embedded{F: n}}},
+		{"embedded-pointer", struct{ *Embedded }{&Embedded{F: n}}},
+		{"options", stringTaggedField(mToStringTagOptions{})},
+		{"raw-token", stringTaggedField(mToValue("5"))},
+		{"json-method", stringTaggedField(stdjson.RawMessage("5"))},
+		{"text-method", stringTaggedField(mTextInt(5))},
+		{"untagged", struct{ F mToStringTag[int] }{F: n}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			want, err := stdjson.Marshal(tc.v)
+			require.NoError(t, err)
+			got, err := jsoncolor.Marshal(tc.v)
+			require.NoError(t, err)
+			require.Equal(t, string(want), string(got))
+
+			var wantBuf, gotBuf bytes.Buffer
+			wantEnc := stdjson.NewEncoder(&wantBuf)
+			wantEnc.SetEscapeHTML(false)
+			wantEnc.SetIndent("", "  ")
+			require.NoError(t, wantEnc.Encode(tc.v))
+			gotEnc := jsoncolor.NewEncoder(&gotBuf)
+			gotEnc.SetEscapeHTML(false)
+			gotEnc.SetIndent("", "  ")
+			gotEnc.SetColors(jsoncolor.DefaultColors())
+			require.NoError(t, gotEnc.Encode(tc.v))
+			require.Equal(t, wantBuf.String(), methodANSI.ReplaceAllString(gotBuf.String(), ""))
+		})
+	}
+
+	var buf bytes.Buffer
+	enc := jsoncolor.NewEncoder(&buf)
+	colors := jsoncolor.DefaultColors()
+	enc.SetColors(colors)
+	require.NoError(t, enc.Encode(stringTaggedField(n)))
+	require.Contains(t, buf.String(), string(colors.String)+`"5"`+"\x1b[0m")
+}
+
+type uFromStringTag struct{ N int }
+
+func (u *uFromStringTag) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+	return jsonv2.UnmarshalDecode(dec, &u.N)
+}
+
+func TestUnmarshal_UnmarshalJSONFromStringOptionErrors(t *testing.T) {
+	type tagged struct {
+		F uFromStringTag `json:",string"`
+	}
+	compare := func(t *testing.T, input string, want, got any) {
+		t.Helper()
+		wantErr := stdjson.Unmarshal([]byte(input), want)
+		gotErr := jsoncolor.Unmarshal([]byte(input), got)
+		require.Equal(t, want, got)
+		if wantErr == nil {
+			require.NoError(t, gotErr)
+			return
+		}
+		var wantType, gotType *stdjson.UnmarshalTypeError
+		require.ErrorAs(t, wantErr, &wantType)
+		require.ErrorAs(t, gotErr, &gotType)
+		require.Equal(t, wantType, gotType)
+		require.EqualError(t, gotErr, wantErr.Error())
+	}
+	for _, value := range []string{`"5"`, `5`, `"x"`} {
+		t.Run(value, func(t *testing.T) {
+			var want, got tagged
+			compare(t, `{"F":`+value+`}`, &want, &got)
+
+			// Mix tagged and untagged calls on the same decoder. An error
+			// from the tagged field carries the input's path and offset.
+			type mixed struct {
+				Before uFromStringTag
+				Tagged *uFromStringTag `json:"a/b~c,string"`
+				After  uFromStringTag
+			}
+			var wantMixed, gotMixed []mixed
+			compare(t, " \n"+`[{"Before":1,"a/b~c" : `+value+`,"After":2}]`, &wantMixed, &gotMixed)
+
+			t.Run("interface", func(t *testing.T) {
+				var want, got any = new(tagged), new(tagged)
+				compare(t, `{"F":`+value+`}`, &want, &got)
+			})
+			t.Run("nested-interface", func(t *testing.T) {
+				type holder struct{ V any }
+				want := holder{V: new(tagged)}
+				got := holder{V: new(tagged)}
+				compare(t, " \n"+`{"V":{"F":`+value+`}}`, &want, &got)
+			})
+		})
+	}
+	var want, got struct{ F uFromStringTag }
+	compare(t, `{"F":"x"}`, &want, &got)
+}
+
 func TestMarshal_MarshalJSONToMatchesStdlib(t *testing.T) {
 	cases := []struct {
 		name string
@@ -826,11 +978,14 @@ func TestMarshal_MarshalJSONToDepthMatchesStdlib(t *testing.T) {
 		// Too deep on its own as well as in place.
 		map[string]any{"abc": []any{1, mToDeep(10001)}},
 		[]any{"<", mToDeep(10001)},
+		stringTaggedField(mToDeep(10000)),
+		stringTaggedField(mToDeep(10001)),
 	}
 	// encoding/json reports the offset in what the method wrote, before its
 	// whitespace is dropped and HTML characters escaped.
 	for _, prefix := range []string{`{"a":"<","b":`, `{"a":"\u003c","b":`, "{\n \"a\"  :  \"<\", \"b\" : "} {
-		values = append(values, [][][]mToValue{{{mToValue(prefix + deep + "}")}}})
+		value := mToValue(prefix + deep + "}")
+		values = append(values, [][][]mToValue{{{value}}}, []any{stringTaggedField(value)})
 	}
 	for _, v := range values {
 		want, wantErr := stdjson.Marshal(v)
@@ -2195,6 +2350,9 @@ func TestUnmarshal_UnmarshalJSONFromPosition(t *testing.T) {
 		N int
 		B *udPos
 	}
+	type taggedPos struct {
+		F udPos `json:",string"`
+	}
 	tests := []struct {
 		name string
 		in   string
@@ -2211,6 +2369,12 @@ func TestUnmarshal_UnmarshalJSONFromPosition(t *testing.T) {
 		{"map", `{"a":1,"b":[2],"c":{"d":3}}`, func() any { return new(map[string]udPos) }},
 		{"nested", `{"X":[{"A":1,"B":2},{"A":3}]}`, func() any {
 			return new(struct{ X []pos2 })
+		}},
+		{"interface-after-legacy-edit", `{"A":"x","B":{"F":2}}`, func() any {
+			return &struct{ A, B any }{A: &editJSON{edit: true}, B: new(taggedPos)}
+		}},
+		{"legacy-edit-between-interfaces", `{"A":{"F":1},"B":"x","C":` + strings.Repeat(" ", 8192) + `{"F":2}}`, func() any {
+			return &struct{ A, B, C any }{A: new(taggedPos), B: &editJSON{edit: true}, C: new(taggedPos)}
 		}},
 		{"declined", `{"A":1,"B":[2,{"c":3}]}`, func() any { return new(udDecline) }},
 		{"declined-in-slice", `[{"A":1,"B":[2]},{"B":[3,4],"A":5}]`, func() any { return new([]udDecline) }},

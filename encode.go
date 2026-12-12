@@ -2058,14 +2058,14 @@ func (e encoder) firstMarshaledError(b, j []byte, v reflect.Value, derr error) e
 // encodeJSONMarshalerTo encodes a value through its json/v2 MarshalJSONTo
 // method, which encoding/json in Go 1.27 prefers to every other method. The
 // standard library calls the method, through an Encoder with this encoder's
-// HTML escaping and indentation, so a method that reads those options sees
-// what encoding/json would pass it. Its output is then written like a
-// RawMessage, and an error is returned as the standard library reports it.
+// HTML escaping and the field's string option, so a method that reads
+// those options sees what encoding/json would pass it. Its output is
+// written like a RawMessage, and errors are reported by the standard library.
 //
 // The method runs in a standalone encoding, not within the enclosing
 // document, so jsontext.Encoder state that depends on position, such as
 // StackPointer, is that of a top-level value (#90).
-func (e encoder) encodeJSONMarshalerTo(b []byte, p unsafe.Pointer, t reflect.Type, pointer, canAddr bool) ([]byte, error) {
+func (e encoder) encodeJSONMarshalerTo(b []byte, p unsafe.Pointer, t reflect.Type, pointer, canAddr, stringTag bool) ([]byte, error) {
 	v := reflect.NewAt(t, p)
 
 	if !pointer {
@@ -2087,25 +2087,31 @@ func (e encoder) encodeJSONMarshalerTo(b []byte, p unsafe.Pointer, t reflect.Typ
 		x = reflect.NewAt(t, p).Interface()
 	}
 
-	// Only HTML escaping is passed on: the output is compact, and it is
-	// indented and colored below like any other value, so that a prefix or
-	// indent that is not whitespace cannot leave it unparsable.
-	me := getMarshalerToEncoder(e.flags&EscapeHTML != 0)
+	// The method's output is compact. Indentation and colors are applied
+	// below, so even a prefix or indent with non-whitespace is supported.
+	html := e.flags&EscapeHTML != 0
+	me := getMarshalerToEncoder(html)
 	defer putMarshalerToEncoder(me)
-	if err := me.enc.Encode(x); err != nil {
+	var err error
+	if stringTag {
+		err = marshalStringTaggedTo(&me.buf, x, html, 0)
+	} else {
+		err = me.enc.Encode(x)
+	}
+	if err != nil {
 		// Output too deep on its own fails standalone, at its offset from
 		// the top level; encoding/json reports it in place, past the
 		// output before it, and sooner by the depth around it.
 		var se *SyntaxError
 		if e.depth() > 0 && errors.As(err, &se) && se != nil && se.Error() == maxDepthMessage {
 			de := &depthError{out: append([]byte(nil), b...), extra: int(se.Offset), v: v, method: "MarshalJSONTo"}
-			return b, e.marshalerToDepthOffset(de, x)
+			return b, e.marshalerToDepthOffset(de, x, stringTag)
 		}
 		return b, err
 	}
 	out := bytes.TrimSuffix(me.buf.Bytes(), []byte{'\n'})
 	if err := e.rawDepthError(b, out, v, "MarshalJSONTo", false); err != nil {
-		return b, e.marshalerToDepthOffset(err, x)
+		return b, e.marshalerToDepthOffset(err, x, stringTag)
 	}
 	return e.appendRawMessageTokens(b, out)
 }

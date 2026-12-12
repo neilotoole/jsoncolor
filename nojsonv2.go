@@ -3,6 +3,7 @@
 package jsoncolor
 
 import (
+	"io"
 	"reflect"
 	"unsafe"
 )
@@ -80,7 +81,7 @@ type docDecoder struct{}
 
 // newDocDecoder is never called without the jsonv2 experiment (see
 // reachesUnmarshalerFrom).
-func newDocDecoder([]byte, bool) *docDecoder { return nil }
+func newDocDecoder([]byte, bool, bool) *docDecoder { return nil }
 
 // guardsInput reports false: without the jsonv2 experiment there's no
 // document decoder to guard the input for (see the jsonv2.go version).
@@ -90,6 +91,11 @@ func (*docDecoder) guardsInput() bool { return false }
 // type has MarshalJSONTo (see the jsonv2.go version).
 func marshalerToValue(v reflect.Value, _ unsafe.Pointer, _ reflect.Type, _, _ bool) any {
 	return v.Interface()
+}
+
+// marshalStringTaggedTo is unreachable without the jsonv2 experiment.
+func marshalStringTaggedTo(io.Writer, any, bool, int) error {
+	panic("jsoncolor: MarshalJSONTo requires jsonv2")
 }
 
 // legacyMarshalMethodError returns err. Without the jsonv2 experiment there

@@ -14,6 +14,7 @@ the codebases have diverged significantly by now.
 
 - A `*jsontext.SyntacticError` that a `MarshalJSON`, `MarshalText` or `AppendText` method returns is converted to a `*SyntaxError` in the `*MarshalerError`, and a `jsontext` I/O error to the error the reader returned, as `encoding/json` does. Previously they were returned as they were.
 - A nested `MarshalJSONTo` method that returns a typed-nil `*SyntaxError` no longer panics.
+- Fields tagged `,string` now pass the option to `MarshalJSONTo`, and errors from `UnmarshalJSONFrom` on those fields carry the field path and byte offset as in `encoding/json` ([#181](https://github.com/neilotoole/jsoncolor/issues/181)).
 
 ## [v0.11.0](https://github.com/neilotoole/jsoncolor/releases/tag/v0.11.0)
 
