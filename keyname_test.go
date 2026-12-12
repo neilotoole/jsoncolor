@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding"
 	stdjson "encoding/json"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"math"
@@ -30,7 +31,15 @@ type (
 	kBytes         []byte
 	kByte          byte
 	kTextByte      byte   // a byte type with MarshalText
+	kPtrTextByte   byte   // pointer-receiver MarshalText
+	kAppendByte    byte   // AppendText
+	kJSONByte      byte   // MarshalJSON
+	kToByte        byte   // MarshalJSONTo
+	kUnTextByte    byte   // UnmarshalText only, which doesn't count
 	kBytesText     []byte // a byte slice type with MarshalText
+	kBytesPtrText  []byte // pointer-receiver MarshalText
+	kBytesPtrJSON  []byte // pointer-receiver MarshalJSON, never used for a key
+	kTextIface     interface{ MarshalText() ([]byte, error) }
 )
 
 func (kJSONInt) MarshalJSON() ([]byte, error) { return []byte(`"J"`), nil }
@@ -54,6 +63,22 @@ func (kTextByte) MarshalText() ([]byte, error) { return []byte("b"), nil }
 
 func (kBytesText) MarshalText() ([]byte, error) { return []byte("bt"), nil }
 
+func (*kPtrTextByte) MarshalText() ([]byte, error) { return []byte("b"), nil }
+
+func (kAppendByte) AppendText(b []byte) ([]byte, error) { return append(b, 'b'), nil }
+
+func (kJSONByte) MarshalJSON() ([]byte, error) { return []byte(`"b"`), nil }
+
+func (kToByte) MarshalJSONTo(enc *jsontext.Encoder) error {
+	return enc.WriteToken(jsontext.String("b"))
+}
+
+func (*kUnTextByte) UnmarshalText([]byte) error { return nil }
+
+func (*kBytesPtrText) MarshalText() ([]byte, error) { return []byte("spt"), nil }
+
+func (*kBytesPtrJSON) MarshalJSON() ([]byte, error) { return []byte(`"spj"`), nil }
+
 // mapKeyCases are the map key kinds whose encoding Go 1.27 defines, with
 // values that make it fail in each way it can, nested in each kind of
 // container, so that the JSON pointer and offset in its messages are
@@ -73,6 +98,14 @@ func mapKeyCases() []struct {
 	textElem := []kTextByte{'h', 'i'}
 	textBytes := kBytesText("hi")
 	byteArray := [2]byte{'h', 'i'}
+	ptrTextElem := []kPtrTextByte{'h', 'i'}
+	appendElem := []kAppendByte{'h', 'i'}
+	jsonElem := []kJSONByte{'h', 'i'}
+	toElem := []kToByte{'h', 'i'}
+	unTextElem := []kUnTextByte{'h', 'i'}
+	bytesPtrText := kBytesPtrText("hi")
+	bytesPtrJSON := kBytesPtrJSON("hi")
+	hiPtr := &hi
 
 	// A pointer long enough for encoding/json to truncate in the message.
 	long := map[string]any{}
@@ -149,10 +182,20 @@ func mapKeyCases() []struct {
 		{"ptr/bytes_named_elem", map[*[]kByte]int{&namedElem: 1}},
 		{"ptr/bytes_text_elem", map[*[]kTextByte]int{&textElem: 1}},
 		{"ptr/bytes_text", map[*kBytesText]int{&textBytes: 1}},
+		{"ptr/bytes_ptr_text_elem", map[*[]kPtrTextByte]int{&ptrTextElem: 1}},
+		{"ptr/bytes_append_elem", map[*[]kAppendByte]int{&appendElem: 1}},
+		{"ptr/bytes_json_elem", map[*[]kJSONByte]int{&jsonElem: 1}},
+		{"ptr/bytes_to_elem", map[*[]kToByte]int{&toElem: 1}},
+		{"ptr/bytes_untext_elem", map[*[]kUnTextByte]int{&unTextElem: 1}},
+		{"ptr/bytes_ptr_text", map[*kBytesPtrText]int{&bytesPtrText: 1}},
+		{"ptr/bytes_ptr_json", map[*kBytesPtrJSON]int{&bytesPtrJSON: 1}},
+		{"ptr/ptr_bytes", map[**[]byte]int{&hiPtr: 1}},
 		{"ptr/byte_array", map[*[2]byte]int{&byteArray: 1}},
 		{"ptr/bytes_nested", struct{ M map[*[]byte]int }{map[*[]byte]int{&hi: 1}}},
 		{"any/bytes", map[any]int{&hi: 1, "x": 2}},
 		{"any/bytes_nil_slice", map[any]int{&nilBytes: 1}},
+		{"any_named/bytes", map[kAny]int{&hi: 1}},
+		{"iface/bytes_ptr_text", map[kTextIface]int{&bytesPtrText: 1}},
 		{"iface/nil_pointer", map[encoding.TextMarshaler]int{(*kNilText)(nil): 1}},
 		{"iface/text", map[encoding.TextMarshaler]int{kValText{1}: 1, &kPtrStructText{2}: 2}},
 		{"iface/nil", map[encoding.TextMarshaler]int{nil: 1}},

@@ -275,9 +275,10 @@ func keyName(v reflect.Value, addr bool) (string, error) {
 	case reflect.Slice:
 		// A byte slice, which a pointer or interface key can reach, is
 		// named in base64, as encoding/json writes a []byte value: with a
-		// named byte type too, unless that type has a marshaling method,
-		// which makes it an array. A nil slice is written as null, which is
-		// not a member name.
+		// named byte type too, unless that type has a marshal method
+		// (MarshalJSONTo, MarshalJSON, AppendText or MarshalText; unmarshal
+		// methods don't count), which makes it an array. A nil slice is
+		// written as null, which is not a member name.
 		if t.Elem().Kind() == reflect.Uint8 && !v.IsNil() && !hasMarshalerMethods(t.Elem()) {
 			return base64.StdEncoding.EncodeToString(v.Bytes()), nil
 		}

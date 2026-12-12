@@ -132,5 +132,5 @@ func TestMarshal_MapBytesKey(t *testing.T) {
 	// A nil slice is written as null, which is not a member name.
 	var nilBytes []byte
 	_, err = jsoncolor.Marshal(map[*[]byte]int{&nilBytes: 1})
-	require.Error(t, err)
+	require.EqualError(t, err, "json: unsupported value: jsontext: object member name must be a string after offset 2")
 }
