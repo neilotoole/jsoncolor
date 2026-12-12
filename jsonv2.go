@@ -296,7 +296,9 @@ func legacyMarshalMethodError(err error) error {
 	switch e := err.(type) { //nolint:errorlint // encoding/json converts only these, unwrapped
 	case *jsontext.SyntacticError:
 		if e == nil {
-			return (*SyntaxError)(nil)
+			// Not reached: marshalerError's errors.Is panics on it first,
+			// as encoding/json does.
+			return err
 		}
 		c := *e
 		err = &c

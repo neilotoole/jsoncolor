@@ -23,6 +23,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
 	"unsafe"
 
 	"github.com/neilotoole/jsoncolor"
@@ -2453,10 +2454,18 @@ func TestUnmarshal_UnmarshalJSONFromFallbackErrorPath(t *testing.T) {
 // Types whose marshaling methods return a *jsontext.SyntacticError, for
 // TestMarshal_MethodSyntacticErrorMatchesStdlib.
 type (
-	mSynText struct{}
-	mSynApp  struct{}
-	mSynJSON struct{}
-	mSynEOF  struct{}
+	mSynText   struct{}
+	mSynApp    struct{}
+	mSynJSON   struct{}
+	mSynEOF    struct{}
+	mSynIO     struct{} // a jsontext I/O error
+	mSynWrapIO struct{} // a SyntacticError holding a jsontext I/O error
+	mSynShared struct{} // a SyntacticError the caller keeps
+)
+
+var (
+	errMSynRead   = errors.New("read failed")
+	mSynSharedErr = &jsontext.SyntacticError{Err: io.ErrUnexpectedEOF}
 )
 
 var mSynErr = func() error { return &jsontext.SyntacticError{ByteOffset: 3, Err: errors.New("boom")} }
@@ -2467,6 +2476,19 @@ func (mSynJSON) MarshalJSON() ([]byte, error)       { return nil, mSynErr() }
 func (mSynEOF) MarshalJSON() ([]byte, error) {
 	return nil, &jsontext.SyntacticError{Err: io.ErrUnexpectedEOF}
 }
+
+func (mSynIO) MarshalJSON() ([]byte, error) {
+	_, err := jsontext.NewDecoder(iotest.ErrReader(errMSynRead)).ReadToken()
+	return nil, err
+}
+
+func (mSynWrapIO) MarshalJSON() ([]byte, error) {
+	r := io.MultiReader(strings.NewReader("[1,"), iotest.ErrReader(errMSynRead))
+	_, err := jsontext.NewDecoder(r).ReadValue()
+	return nil, err
+}
+
+func (mSynShared) MarshalJSON() ([]byte, error) { return nil, mSynSharedErr }
 
 // TestMarshal_MethodSyntacticErrorMatchesStdlib verifies that a
 // *jsontext.SyntacticError from a marshaling method, of a value or a map
@@ -2481,6 +2503,8 @@ func TestMarshal_MethodSyntacticErrorMatchesStdlib(t *testing.T) {
 		{"value_AppendText", mSynApp{}},
 		{"value_MarshalJSON", mSynJSON{}},
 		{"value_unexpected_EOF", mSynEOF{}},
+		{"value_io_error", mSynIO{}},
+		{"value_syntactic_io_error", mSynWrapIO{}},
 		{"nested", struct{ A []any }{[]any{1, mSynJSON{}}}},
 		{"key_MarshalText", map[mSynText]int{{}: 1}},
 		{"key_AppendText", map[mSynApp]int{{}: 1}},
@@ -2490,10 +2514,27 @@ func TestMarshal_MethodSyntacticErrorMatchesStdlib(t *testing.T) {
 			got, gotErr := jsoncolor.Marshal(tc.v)
 			requireSameResult(t, want, wantErr, got, gotErr)
 
-			var wantSE, gotSE *stdjson.SyntaxError
-			require.ErrorAs(t, wantErr, &wantSE)
-			require.ErrorAs(t, gotErr, &gotSE)
-			require.Equal(t, wantSE.Offset, gotSE.Offset)
+			var wantME, gotME *stdjson.MarshalerError
+			require.ErrorAs(t, wantErr, &wantME)
+			require.ErrorAs(t, gotErr, &gotME)
+			require.Equal(t, reflect.TypeOf(wantME.Err), reflect.TypeOf(gotME.Err))
+			require.Equal(t, wantME.Err.Error(), gotME.Err.Error())
+
+			// A colored, indented Encoder fails the same way.
+			var buf bytes.Buffer
+			enc := jsoncolor.NewEncoder(&buf)
+			enc.SetColors(jsoncolor.DefaultColors())
+			enc.SetIndent("", "  ")
+			encErr := enc.Encode(tc.v)
+			require.ErrorAs(t, encErr, &gotME)
+			require.Equal(t, wantME.Err.Error(), gotME.Err.Error())
 		})
 	}
+
+	// The method's error is converted in a copy: the caller's is unchanged.
+	// (encoding/json changes it in place.)
+	_, err := jsoncolor.Marshal(mSynShared{})
+	var se *stdjson.SyntaxError
+	require.ErrorAs(t, err, &se)
+	require.Equal(t, io.ErrUnexpectedEOF, mSynSharedErr.Err)
 }
