@@ -115,23 +115,25 @@ disable colorization for that JSON element.
 ### Punctuation
 
 [`Colors.Punc`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#Colors) colors punctuation
-(`[]{},:`). `Colors.Brackets`, `Colors.Braces`, `Colors.Comma` and `Colors.Colon` override it
-for each class. The quotes around strings and keys take `Colors.String` and `Colors.Key`.
+(`[]{},:`). `Colors.Brackets`, `Colors.Braces`, `Colors.Comma` and `Colors.Colon`, when set,
+override it for each class. The quotes around strings and keys take `Colors.String` and
+`Colors.Key`.
 
 ### Color reset
 
-Each colored token ends with `\x1b[0m`, which resets every terminal attribute. So output
+Each colored token ends with `\x1b[0m`, which resets all text styling. So output
 nested inside already-styled text, such as a colored diff line, clears that style. See
 [#75](https://github.com/neilotoole/jsoncolor/issues/75).
 
 ### Detecting color support
 
-[`IsColorTerminal`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#IsColorTerminal)
-reports whether a writer is a color terminal. It honors `NO_COLOR`, `FORCE_COLOR` and
-`TERM=dumb`, and returns false when output is piped or redirected; set `FORCE_COLOR` to
-colorize anyway, as in `jc | less -R`. An IDE's run console isn't a terminal: in JetBrains
-IDEs, enable *Emulate terminal in output console*. On Windows, `IsColorTerminal` enables
-virtual terminal processing; for older consoles, wrap stdout with
+[`IsColorTerminal`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#IsColorTerminal) reports
+whether a writer is a color terminal. It honors `NO_COLOR`, `FORCE_COLOR` and `TERM=dumb`, and
+returns false when output is piped or redirected; set `FORCE_COLOR` to colorize anyway, as in
+`FORCE_COLOR=1 jc | less -R`. An IDE's run console isn't a terminal: in JetBrains IDEs, enable
+*Emulate terminal in output console*. On Windows, `IsColorTerminal` enables virtual terminal
+processing, and returns false on consoles that lack it; to color those anyway, set
+`FORCE_COLOR` and wrap stdout with
 [`colorable.NewColorable`](https://pkg.go.dev/github.com/mattn/go-colorable#NewColorable).
 
 ### Helper for `fatih/color`
@@ -271,11 +273,11 @@ to see which jsoncolor to use.
 | 1.27 or later   | v0.11.0 or later | Supported           | The current line, which tracks Go 1.27's `encoding/json`.                 |
 | 1.25 or 1.26    | v0.10.x          | Security fixes only | The last line for Go 1.25 and 1.26, and the Go team still supports 1.26.  |
 | 1.17 to 1.24    | v0.7.2           | Unsupported         | The Go team no longer supports these Go versions.                         |
-| 1.16            | v0.7.1           | Unsupported         | The Go team no longer supports this Go version.                           |
+| 1.16            | v0.6.0           | Unsupported         | The Go team no longer supports this Go version.                           |
 
-v0.11.0 tracks Go 1.27's `encoding/json`, which is backed by json/v2, so it can't build with
-older Go. The v0.10 line is the last for Go 1.25 and 1.26. To pin to it, run
-`go get github.com/neilotoole/jsoncolor@v0.10`, which picks the latest v0.10.x release.
+v0.11.0 tracks Go 1.27's `encoding/json`, so it requires Go 1.27. The v0.10 line is the last
+for Go 1.25 and 1.26. To use it, run `go get github.com/neilotoole/jsoncolor@v0.10`, which selects the latest v0.10.x
+release.
 
 ## Acknowledgments
 
@@ -285,7 +287,7 @@ older Go. The v0.10 line is the last for Go 1.25 and 1.26. To pin to it, run
 - [`sq`](https://github.com/neilotoole/sq): `jsoncolor` is effectively an extract of code created specifically for `sq`.
 - [`mattn/go-colorable`](https://github.com/mattn/go-colorable): no project is complete without `mattn` having played a role.
 - [`fatih/color`](https://github.com/fatih/color): the color library.
-- [`@hermannm`](https://github.com/hermannm): for several PRs.
+- Special shout out to [`@hermannm`](https://github.com/hermannm) for all his help over the years.
 
 ### Related
 
