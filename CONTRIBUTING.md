@@ -1,4 +1,4 @@
-# Contributing to jsoncolor
+# Contributing to `jsoncolor`
 
 Thanks for your interest in improving `jsoncolor`! This document covers how to
 get set up, what's expected of a change, and how releases work.

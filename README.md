@@ -4,7 +4,7 @@
 [![Go Reference](https://pkg.go.dev/badge/github.com/neilotoole/jsoncolor.svg)](https://pkg.go.dev/github.com/neilotoole/jsoncolor)
 [![license](https://img.shields.io/github/license/neilotoole/jsoncolor)](./LICENSE)
 
-# jsoncolor
+# `jsoncolor`
 
 Package `neilotoole/jsoncolor` is a drop-in replacement for the standard library's
 [`encoding/json`](https://pkg.go.dev/encoding/json) that emits colorized JSON, in the
@@ -160,7 +160,7 @@ A helper package provides an adapter for [`fatih/color`](https://github.com/fati
 
 ## Relationship to `encoding/json`
 
-jsoncolor is a drop-in for [`encoding/json`](https://pkg.go.dev/encoding/json). Alias the
+`jsoncolor` is a drop-in for [`encoding/json`](https://pkg.go.dev/encoding/json). Alias the
 import:
 
 ```go
@@ -168,9 +168,9 @@ import:
 ```
 
 It tracks Go 1.27's `encoding/json`, which is backed by json/v2, and matches its output,
-decoding and errors apart from rare edge cases. Built with `GOEXPERIMENT=nojsonv2`, jsoncolor
+decoding and errors apart from rare edge cases. Built with `GOEXPERIMENT=nojsonv2`, `jsoncolor`
 keeps that behavior, except where the standard library's own types, and its `Compact` and
-`Indent`, which jsoncolor calls, differ in that mode, and in a few error messages. The
+`Indent`, which `jsoncolor` calls, differ in that mode, and in a few error messages. The
 differences worth knowing:
 
 - [`Marshal`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#Marshal) and
@@ -201,59 +201,28 @@ $ cat ./testdata/sakila_actor.json | jc
 
 ## Benchmarks
 
-[`bench_test.go:BenchmarkEncode`](./bench_test.go) encodes 10,000 rows of mixed
-scalar values, each also carrying the decoded `testdata/sakila_actor.json` document, with
-four encoders:
+[`BenchmarkEncode`](./bench_test.go) encodes 10,000 rows of mixed values. Compared with Go
+1.27's `encoding/json`:
 
-- Stdlib [`encoding/json`](https://pkg.go.dev/encoding/json).
-- [`segmentio/encoding`](https://github.com/segmentio/encoding) `v0.5.4`, the upstream this
-  package is forked from (as `segmentj`).
-- `neilotoole/jsoncolor` (this package) `v0.11.0`, with and without color.
-- [`nwidger/jsoncolor`](https://github.com/nwidger/jsoncolor) `v0.3.2`.
+| Encoder                                          | Single-line | Indented | Allocations      |
+|--------------------------------------------------|------------:|---------:|-----------------:|
+| `jsoncolor`, no color                            |        −68% |     −70% |             −95% |
+| `jsoncolor`, colored                             |        −64% |     −67% |             −95% |
+| `segmentio/encoding` v0.5.4 (upstream, no color) |        −70% |     −59% |             −95% |
+| `nwidger/jsoncolor` v0.3.2                       |       +380% |    +377% | +815% to +1,030% |
 
-Two other Go JSON colorization packages,
-[`hokaccha/go-prettyjson`](https://github.com/hokaccha/go-prettyjson) and
-[`TylerBrock/colorjson`](https://github.com/TylerBrock/colorjson), are excluded because
-they do not provide a stdlib-compatible `Encoder`.
+Each figure is the change against `encoding/json`, in time or in allocations; negative is
+better.
 
-Apple M1 Max, Go 1.27.4, `-benchtime=1s -count=10`. Rows are named by sub-benchmark, without the
-`Encode/` prefix and `-10` GOMAXPROCS suffix. The machine was busy when these were measured, so
-each `sec/op` is the fastest of the ten runs rather than the median; `B/op` and `allocs/op`
-don't depend on load. `vs stdlib` is the change in `sec/op` relative to the `encoding/json` row
-with the same indentation setting; negative is faster. In Go 1.27, `encoding/json` is backed by
-json/v2.
+`jsoncolor` indents inline, in one pass, where `encoding/json` indents in a second pass. Go
+1.27's [`encoding/json/v2`](https://pkg.go.dev/encoding/json/v2) performs much better than
+`encoding/json` and isn't in this comparison; a future `jsoncolor/v2` package will compete with
+it, but isn't available yet.
 
-| Benchmark | sec/op | vs stdlib | B/op | allocs/op |
-|---|---:|---:|---:|---:|
-| `stdlib_NoIndent` | 16.1m | — | 6.82Mi | 200.0k |
-| `stdlib_Indent` | 20.6m | — | 8.82Mi | 200.0k |
-| `segmentj_NoIndent` | 4.86m | −69.8% | 4.23Mi | 10.02k |
-| `segmentj_Indent` | 8.23m | −60.1% | 3.23Mi | 10.02k |
-| `neilotoole_NoIndent_NoColor` | 5.21m | −67.7% | 4.23Mi | 10.02k |
-| `neilotoole_Indent_NoColor` | 5.93m | −71.3% | 6.23Mi | 10.02k |
-| `neilotoole_NoIndent_Color` | 5.71m | −64.6% | 8.23Mi | 10.03k |
-| `neilotoole_Indent_Color` | 6.82m | −66.9% | 10.2Mi | 10.03k |
-| `nwidger_NoIndent_NoColor` | 76.3m | +373.4% | 46.0Mi | 1.830M |
-| `nwidger_Indent_NoColor` | 94.8m | +360.1% | 50.7Mi | 2.260M |
-| `nwidger_NoIndent_Color` | 76.0m | +371.0% | 46.0Mi | 1.830M |
-| `nwidger_Indent_Color` | 98.9m | +379.5% | 50.7Mi | 2.260M |
-
-What these particular results say:
-
-- jsoncolor is about 3× faster than Go 1.27's `encoding/json`, with a twentieth of the
-  allocations.
-- Indentation is where the inline approach pays off. jsoncolor's indented output is 3.5× faster
-  than `encoding/json`'s and 1.4× faster than the segmentio upstream's, both of which indent in
-  a second pass. Indenting adds 14% to jsoncolor's compact time, against 28% for
-  `encoding/json` and 69% for segmentio.
-- Compact, uncolored output runs about 7% behind the segmentio upstream, which is the cost of
-  the color-capable walk.
-- Color adds 10–15% and about ten allocations.
-- `nwidger/jsoncolor` is roughly 15× slower, with over 180× the allocations.
-
-This is one synthetic document; benchmark your own workload. For a per-shape comparison
-against the segmentio upstream, see `BenchmarkCmp` and the table in the
-[v0.10.0](CHANGELOG.md#v0100) changelog entry.
+Measured on an Apple M1 Max with Go 1.27.4 and `jsoncolor` v0.11.0, as the mean of ten 1s runs.
+This is one synthetic document; benchmark your own workload. `BenchmarkCmp` compares `jsoncolor`
+with the [`segmentio/encoding`](https://github.com/segmentio/encoding) upstream it is forked
+from, per value shape.
 
 ## Contributing
 
@@ -267,10 +236,10 @@ See [`CHANGELOG.md`](CHANGELOG.md).
 
 ### Go versions
 
-Each jsoncolor release needs a minimum Go version. Find the Go version your module builds with
-to see which jsoncolor to use.
+Each `jsoncolor` release needs a minimum Go version. Find the Go version your module builds with
+to see which `jsoncolor` to use.
 
-| Your Go version | Use jsoncolor    | Support status      | Why?                                                                      |
+| Your Go version | Use `jsoncolor`    | Support status      | Why?                                                                      |
 |-----------------|------------------|---------------------|---------------------------------------------------------------------------|
 | 1.27 or later   | v0.11.0 or later | Supported           | The current line, which tracks Go 1.27's `encoding/json`.                 |
 | 1.25 or 1.26    | v0.10.x          | Security fixes only | The last line for Go 1.25 and 1.26, and the Go team still supports 1.26.  |
