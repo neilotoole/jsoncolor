@@ -82,5 +82,5 @@ opening a public issue.
 ## Releases
 
 Maintainers cut a release by pushing an annotated `vX.Y.Z` tag to `origin`.
-[`CHANGELOG.md`](CHANGELOG.md) is the human-readable changelog. This project uses tags as the release mechanism and does not publish
-GitHub Releases.
+[`CHANGELOG.md`](CHANGELOG.md) is the human-readable changelog. This project uses tags as
+the release mechanism and does not publish GitHub Releases.

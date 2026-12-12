@@ -11,10 +11,11 @@ the codebases have diverged significantly by now.
 jsoncolor now tracks Go 1.27's [`encoding/json`](https://pkg.go.dev/encoding/json), which is
 backed by json/v2, and requires Go 1.27. Encoding, decoding and errors match its default
 behavior, which jsoncolor keeps when built with `GOEXPERIMENT=nojsonv2`, apart from the
-differences listed under [Relationship to `encoding/json`](README.md#relationship-to-encodingjson).
-Encoding speed is about the same as in v0.10.1, and decoding costs a few nanoseconds more per
-call ([#126](https://github.com/neilotoole/jsoncolor/issues/126)). It includes the fixes
-released in v0.10.2.
+differences summarized under [Relationship to
+`encoding/json`](README.md#relationship-to-encodingjson). Encoding speed is about the same as
+in v0.10.1, and decoding costs a few nanoseconds more per call
+([#126](https://github.com/neilotoole/jsoncolor/issues/126)). It includes the fixes released in
+v0.10.2.
 
 Some output and errors change. If your code compares output byte for byte, or checks error
 types or messages, read the lists below.
@@ -42,7 +43,8 @@ types or messages, read the lists below.
 - The minimum Go version is 1.27 (was 1.25). Dependencies are updated: `mattn/go-colorable`
   v0.1.16, `golang.org/x/sys` v0.50.0 and `golang.org/x/term` v0.48.0.
 - [#98](https://github.com/neilotoole/jsoncolor/issues/98): jsoncolor behaves the same with
-  `GOEXPERIMENT=nojsonv2`, and CI tests both modes.
+  `GOEXPERIMENT=nojsonv2`, except where the standard library's own types differ in that mode,
+  and CI tests both modes.
 - [#116](https://github.com/neilotoole/jsoncolor/issues/116),
   [#128](https://github.com/neilotoole/jsoncolor/issues/128): A `*SyntaxError` has
   `encoding/json`'s message and `Offset`, and an `*UnmarshalTypeError` its `Value`, `Field`,

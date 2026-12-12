@@ -192,8 +192,9 @@ import:
   import json "github.com/neilotoole/jsoncolor"
 ```
 
-It tracks Go 1.27's `encoding/json`, which is backed by json/v2: output, decoding and errors
-match it, and jsoncolor keeps that behavior when built with `GOEXPERIMENT=nojsonv2`. The
+It tracks Go 1.27's `encoding/json`, which is backed by json/v2, and matches its output,
+decoding and errors apart from rare edge cases. Built with `GOEXPERIMENT=nojsonv2`, jsoncolor
+keeps that behavior, except where the standard library's own types differ in that mode. The
 differences worth knowing:
 
 - [`Marshal`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#Marshal) and
@@ -205,10 +206,11 @@ differences worth knowing:
   [`SetSortMapKeys`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#Encoder.SetSortMapKeys)
   and
   [`SetTrustRawMessage`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#Encoder.SetTrustRawMessage).
-- On a syntax error, `Unmarshal` leaves what came before it decoded, where `encoding/json`
-  leaves the target untouched. A `Decoder` leaves it untouched, as `encoding/json` does.
-- A `Decoder` drops long runs of whitespace rather than buffering them
-  ([#144](https://github.com/neilotoole/jsoncolor/issues/144)).
+- On malformed input, `Unmarshal` can leave the target partly decoded, where `encoding/json`
+  checks the whole input first and leaves it untouched. A `Decoder` checks each value before
+  decoding it, as `encoding/json` does.
+- A `Decoder` drops long runs of whitespace before a value or token, rather than buffering
+  them ([#144](https://github.com/neilotoole/jsoncolor/issues/144)).
 
 ## Example app: `jc`
 
