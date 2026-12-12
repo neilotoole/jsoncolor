@@ -443,7 +443,7 @@ type Decoder struct {
 	delimAt int64
 
 	// tokens are the objects and arrays that Token has read into, which
-	// aren't closed yet, the innermost last (see stream.go).
+	// aren't closed yet, the innermost last (see token.go).
 	tokens []tokenState
 
 	// hadPeeked reports that More was called, and hadEOF that Token
