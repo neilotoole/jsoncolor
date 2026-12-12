@@ -342,6 +342,43 @@ func methodSemanticError(x any, err error, flags ParseFlags) error {
 	return legacyUnmarshalError(x, err, unmarshalerFromOptions(flags, false))
 }
 
+// legacyMarshalMethodError returns err, from a marshaling method, as Go
+// 1.27's encoding/json puts it in the *MarshalerError it returns: a
+// *jsontext.SyntacticError, or a jsontext I/O error, is converted (to a
+// *SyntaxError, or to the error the I/O error holds), and any other error is
+// returned as it is. The conversion is encoding/json's own: err is returned
+// from a MarshalJSON method of a value encoding/json marshals, and taken
+// back out of the *MarshalerError it returns. It is copied first, since
+// encoding/json may change it in place.
+func legacyMarshalMethodError(err error) error {
+	switch e := err.(type) { //nolint:errorlint // encoding/json converts only these, unwrapped
+	case *jsontext.SyntacticError:
+		if e == nil {
+			// Not reached: marshalerError's errors.Is panics on it first,
+			// as encoding/json does.
+			return err
+		}
+		c := *e
+		err = &c
+	default:
+		if reflect.TypeOf(err) != jsontextIOErrorType {
+			return err
+		}
+	}
+	_, merr := stdjson.Marshal(methodErrorReplay{err: err})
+	var me *stdjson.MarshalerError
+	if errors.As(merr, &me) {
+		return me.Err
+	}
+	return err
+}
+
+// methodErrorReplay is a value whose MarshalJSON method returns err, for
+// legacyMarshalMethodError.
+type methodErrorReplay struct{ err error }
+
+func (r methodErrorReplay) MarshalJSON() ([]byte, error) { return nil, r.err }
+
 // jsontextIOErrorType is the type of a jsontext.Decoder's error for one
 // from its reader, which is unexported.
 var jsontextIOErrorType = func() reflect.Type {

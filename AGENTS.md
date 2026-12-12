@@ -14,5 +14,6 @@ Guidance for AI agents working in this repository.
 - The GitHub Release's notes are the body of that version's section of `CHANGELOG.md`: from
   under its level-two heading to the next level-two heading, without the heading itself, and
   with relative links made absolute. Create it after the tag is pushed, with
-  `gh release create vX.Y.Z --verify-tag --notes-file <file>`, so that a missing tag fails
-  rather than being created on the default branch.
+  `gh release create vX.Y.Z --title vX.Y.Z --verify-tag --notes-file <file>`. Without
+  `--title` the release has no title, and with `--verify-tag` a missing tag fails rather than
+  being created on the default branch.
