@@ -4,7 +4,7 @@
 [![Go Reference](https://pkg.go.dev/badge/github.com/neilotoole/jsoncolor.svg)](https://pkg.go.dev/github.com/neilotoole/jsoncolor)
 [![license](https://img.shields.io/github/license/neilotoole/jsoncolor)](./LICENSE)
 
-# jsoncolor
+# `jsoncolor`
 
 Package `neilotoole/jsoncolor` is a drop-in replacement for the standard library's
 [`encoding/json`](https://pkg.go.dev/encoding/json) that emits colorized JSON, in the
@@ -160,7 +160,7 @@ A helper package provides an adapter for [`fatih/color`](https://github.com/fati
 
 ## Relationship to `encoding/json`
 
-jsoncolor is a drop-in for [`encoding/json`](https://pkg.go.dev/encoding/json). Alias the
+`jsoncolor` is a drop-in for [`encoding/json`](https://pkg.go.dev/encoding/json). Alias the
 import:
 
 ```go
@@ -168,9 +168,9 @@ import:
 ```
 
 It tracks Go 1.27's `encoding/json`, which is backed by json/v2, and matches its output,
-decoding and errors apart from rare edge cases. Built with `GOEXPERIMENT=nojsonv2`, jsoncolor
+decoding and errors apart from rare edge cases. Built with `GOEXPERIMENT=nojsonv2`, `jsoncolor`
 keeps that behavior, except where the standard library's own types, and its `Compact` and
-`Indent`, which jsoncolor calls, differ in that mode, and in a few error messages. The
+`Indent`, which `jsoncolor` calls, differ in that mode, and in a few error messages. The
 differences worth knowing:
 
 - [`Marshal`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#Marshal) and
@@ -240,13 +240,13 @@ json/v2.
 
 What these particular results say:
 
-- jsoncolor is about 3× faster than Go 1.27's `encoding/json`, with a twentieth of the
+- `jsoncolor` is about 3× faster than Go 1.27's `encoding/json`, with a twentieth of the
   allocations. Go 1.27 also has [`encoding/json/v2`](https://pkg.go.dev/encoding/json/v2), which
   performs much better than `encoding/json` and isn't in this comparison. A future
   `jsoncolor/v2` package will compete with it; it isn't available yet.
-- Indentation is where the inline approach pays off. jsoncolor's indented output is 3.5× faster
+- Indentation is where the inline approach pays off. `jsoncolor`'s indented output is 3.5× faster
   than `encoding/json`'s and 1.4× faster than the segmentio upstream's, both of which indent in
-  a second pass. Indenting adds 14% to jsoncolor's compact time, against 28% for
+  a second pass. Indenting adds 14% to `jsoncolor`'s compact time, against 28% for
   `encoding/json` and 69% for segmentio.
 - Compact, uncolored output runs about 7% behind the segmentio upstream, which is the cost of
   the color-capable walk.
@@ -269,10 +269,10 @@ See [`CHANGELOG.md`](CHANGELOG.md).
 
 ### Go versions
 
-Each jsoncolor release needs a minimum Go version. Find the Go version your module builds with
-to see which jsoncolor to use.
+Each `jsoncolor` release needs a minimum Go version. Find the Go version your module builds with
+to see which `jsoncolor` to use.
 
-| Your Go version | Use jsoncolor    | Support status      | Why?                                                                      |
+| Your Go version | Use `jsoncolor`    | Support status      | Why?                                                                      |
 |-----------------|------------------|---------------------|---------------------------------------------------------------------------|
 | 1.27 or later   | v0.11.0 or later | Supported           | The current line, which tracks Go 1.27's `encoding/json`.                 |
 | 1.25 or 1.26    | v0.10.x          | Security fixes only | The last line for Go 1.25 and 1.26, and the Go team still supports 1.26.  |
