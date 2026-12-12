@@ -41,7 +41,8 @@ func MarshalWrite(w io.Writer, v any, opts ...Options) error {
 }
 
 // MarshalEncode encodes to a caller-owned stdlib encoder. It returns an error
-// if a palette is enabled because that encoder can only write plain JSON.
+// if WithColors enables a palette on the call. The encoder's writer can add
+// color to the output.
 func MarshalEncode(enc *jsontext.Encoder, v any, opts ...Options) error {
 	plain, colors := splitOptions(opts)
 	if colors != nil && colors.palette != nil {

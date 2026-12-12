@@ -1,6 +1,7 @@
 # jsoncolor: a json/v2-style API — design
 
-- **Status:** draft, with an API prototype of option D in `internal/v2`.
+- **Status:** draft, with prototypes of option A in `internal/colorwriter`
+  and option D in `internal/v2`.
 - **Date:** 2026-12-08, updated after #182 merged on 2026-12-12
 - **Code reference:** `origin/master` at `ccb2b02`
 - **Benchmark baseline:** `v0.11.0` (`9429883`)
@@ -8,6 +9,7 @@
   experiments behind them re-run on 1.27.5 with the same results
 - **Tracking issue:** [#82](https://github.com/neilotoole/jsoncolor/issues/82)
 - **Decisions and the one open question:** section 10.
+- [Option A prototype and comparison](#option-a-in-detail-a-color-writer)
 - [Option D prototype and Go examples](#option-d-in-detail-colors-as-an-option)
 
 ## 1. Intent
@@ -855,6 +857,67 @@ if err := cm.MarshalWrite(os.Stdout, rows); err != nil {
 Color is a property of the destination. The writer is the color pass of
 section 6.7, exported; the root package is the proposed home.
 
+##### Prototype results and comparison with D
+
+The prototype constructor is `colorwriter.New` in `internal/colorwriter`.
+The alternatives below use `stdjson` for `encoding/json/v2`, `json` for the
+Option D prototype in `internal/v2`, and the same output settings.
+
+```go
+layout := stdjson.JoinOptions(jsontext.WithIndent("  "), stdjson.Deterministic(true))
+palette := jsoncolor.DefaultColors()
+
+// A. The palette follows the destination.
+err := stdjson.MarshalWrite(colorwriter.New(w, palette), report, layout)
+
+// D. The palette follows the marshal options.
+err = json.MarshalWrite(w, report, layout, json.WithColors(palette))
+```
+
+Use the writer with a `jsontext.Encoder` to color a value written token by
+token. Each row can be produced and written before the next one is read.
+
+```go
+func writeRows[T any](w io.Writer, rows iter.Seq[T], palette *jsoncolor.Colors) error {
+	enc := jsontext.NewEncoder(colorwriter.New(w, palette), jsontext.WithIndent("  "))
+	if err := enc.WriteToken(jsontext.BeginArray); err != nil {
+		return err
+	}
+	for row := range rows {
+		if err := stdjson.MarshalEncode(enc, row); err != nil {
+			return err
+		}
+	}
+	return enc.WriteToken(jsontext.EndArray)
+}
+```
+
+| Caller task | A prototype | D prototype |
+|---|---|---|
+| Write one colored value | Wrap the destination, then write to it with either package | Pass `WithColors` to `jsoncolor/v2.MarshalWrite` |
+| Return colored bytes | Write through a color writer into a `bytes.Buffer` | Call `jsoncolor/v2.Marshal` with `WithColors` |
+| Color a token stream | Give `jsontext.NewEncoder` the color writer | Palette options apply to `Marshal` and `MarshalWrite` |
+| Share options with stdlib | Pass the same options to both packages | Keep `WithColors` in calls to `jsoncolor/v2` |
+| Reuse the destination after a producer failure | Reset the writer's scanner and discard any partial output the caller can remove | Each call starts fresh. Colored `MarshalWrite` buffers the value until encoding succeeds |
+
+The prototypes produced identical ANSI bytes for a deterministic, indented
+value written in one chunk. Putting `bufio.Writer` above A changed the
+chunk boundaries and preserved the text and each token's color. A also
+emitted colored elements of a 1,024-element array before the closing
+token arrived. Chunk tests covered split escapes, numbers, literals, and
+UTF-8 runes. A caller with a buffer recovered from a failed stdlib encode
+by discarding the partial value and calling `Reset`. A caller reusing a
+`jsontext.Encoder` after abandoning a value must also reset the encoder.
+[Prototype tests](../../../internal/colorwriter/writer_test.go)
+
+Both prototypes use the same token coloring pass. Times and byte slices
+use string color when encoded as strings. The results here cover the
+writer API and streaming behavior. The proposed direct-writer engine
+path would be needed to evaluate its type-aware colors and the effect of
+wrapping the writer on that path.
+
+##### Proposed API trade-offs
+
 For:
 
 - `jsoncolor/v2` exports exactly what `encoding/json/v2` exports, and
@@ -865,9 +928,9 @@ For:
 
 Against:
 
-- **Wrapping it silently changes the colors** (task 7). `MarshalWrite`
-  recognizes the color writer by its type and has the engine write colors
-  itself. If the caller wraps it (`bufio.NewWriter(cw)`,
+- **Wrapping it can silently change the colors** (task 7). The proposed
+  fast path recognizes the color writer by its type and has the engine
+  write colors itself. If the caller wraps it (`bufio.NewWriter(cw)`,
   `io.MultiWriter`), the engine cannot see it: the output is still
   colored, but by scanning, so times and byte slices get string color, and
   it is slower. Nothing tells the caller.
@@ -1088,10 +1151,9 @@ caller can pass stdlib's `FormatNilSliceAsNull(true)` where it needs `null`.
 ##### Prototype results
 
 The prototype in `internal/v2` encodes with stdlib and colors the buffered
-result with the root package's tokenizer. It colors JSON tokens using the
-existing palette. The type-aware colors, streaming of colored output,
-exact hook and error parity, and performance gates are outside this API
-experiment.
+result. It now uses the same token coloring pass as the A prototype.
+The type-aware colors, streaming with `WithColors`, exact hook and error
+parity, and performance gates are outside this API experiment.
 
 On Go 1.27.4, `Marshal` and `MarshalWrite` produced the same bytes for a
 deterministic, indented value. Stripping color codes gave the original
