@@ -204,19 +204,22 @@ $ cat ./testdata/sakila_actor.json | jc
 [`BenchmarkEncode`](./bench_test.go) encodes 10,000 rows of mixed values. Compared with Go
 1.27's `encoding/json`:
 
-| Encoder                    | Compact      | Indented     | Allocations |
-|----------------------------|--------------|--------------|-------------|
-| `encoding/json`            | baseline     | baseline     | 200k        |
-| `jsoncolor`                | 3.1× faster  | 3.5× faster  | 10k         |
-| `jsoncolor`, colored       | 2.8× faster  | 3.0× faster  | 10k         |
-| `nwidger/jsoncolor` v0.3.2 | 4.7× slower  | 4.6× slower  | 1.8M–2.3M   |
+| Encoder                    | Compact | Indented | Allocations       |
+|----------------------------|--------:|---------:|------------------:|
+| `encoding/json`            | —       | —        | —                 |
+| `jsoncolor`                | −71%    | −70%     | −95%              |
+| `jsoncolor`, colored       | −64%    | −67%     | −95%              |
+| `nwidger/jsoncolor` v0.3.2 | +336%   | +350%    | +815% to +1,030%  |
+
+Each figure is the change against `encoding/json`, in time or in allocations; negative is
+better.
 
 `jsoncolor` indents inline, in one pass, where `encoding/json` indents in a second pass. Go
 1.27's [`encoding/json/v2`](https://pkg.go.dev/encoding/json/v2) performs much better than
 `encoding/json` and isn't in this comparison; a future `jsoncolor/v2` package will compete with
 it, but isn't available yet.
 
-Measured on an Apple M1 Max with Go 1.27.4, `jsoncolor` v0.11.0, the fastest of ten 1s runs.
+Measured on an Apple M1 Max with Go 1.27.4 and `jsoncolor` v0.11.0, as the mean of ten 1s runs.
 This is one synthetic document; benchmark your own workload. `BenchmarkEncode` also covers the
 [`segmentio/encoding`](https://github.com/segmentio/encoding) upstream, and `BenchmarkCmp`
 compares against it per value shape.
