@@ -31,10 +31,9 @@ type codec struct {
 	// method, as when the method declines (see decodeJSONUnmarshalerFrom).
 	decodeNext decodeFunc
 
-	// reachesFrom, for a codec in the cache, reports whether decoding a
-	// value of its type may call an UnmarshalJSONFrom method, which then
-	// reads the document's own jsontext.Decoder (see docDecoder).
-	reachesFrom bool
+	// from, for a cached codec, records how decoding its type can reach
+	// an UnmarshalJSONFrom method (see docDecoder).
+	from unmarshalerFromReach
 }
 
 // encoder carries the per-call state of an encode walk: the AppendFlags in
@@ -115,36 +114,46 @@ func constructCachedCodec(t reflect.Type, cache map[unsafe.Pointer]codec) codec 
 		c.encode = constructWritableCopyEncodeFunc(t, c.encode)
 	}
 
-	c.reachesFrom = reachesUnmarshalerFrom(t, map[reflect.Type]bool{})
+	c.from = reachesUnmarshalerFrom(t, map[reflect.Type]bool{})
 	cacheStore(t, c, cache)
 	return c
 }
 
-// reachesUnmarshalerFrom reports whether decoding a value of type t may call
-// json/v2's UnmarshalJSONFrom method of a value in it: whether t, or a type
-// it holds other than through an interface, has the method. Without the
-// jsonv2 experiment no type has it. It errs toward true, which costs only
-// the docDecoder a decode then allocates.
-func reachesUnmarshalerFrom(t reflect.Type, seen map[reflect.Type]bool) bool {
+type unmarshalerFromReach uint8
+
+const (
+	noUnmarshalerFrom unmarshalerFromReach = iota
+	fromViaInterface
+	fromConcreteType
+)
+
+// reachesUnmarshalerFrom checks whether t can reach an UnmarshalJSONFrom
+// method by its concrete types or only through a pointer in an interface.
+func reachesUnmarshalerFrom(t reflect.Type, seen map[reflect.Type]bool) unmarshalerFromReach {
 	if jsonUnmarshalerFromType == nil || seen[t] {
-		return false
+		return noUnmarshalerFrom
 	}
 	seen[t] = true
 	if t != numberType && implementsPointer(t, jsonUnmarshalerFromType) {
-		return true
+		return fromConcreteType
 	}
 	switch t.Kind() { //nolint:exhaustive // the kinds that hold other values
+	case reflect.Interface:
+		return fromViaInterface
 	case reflect.Pointer, reflect.Slice, reflect.Array, reflect.Map:
 		// A map's keys never use the method.
 		return reachesUnmarshalerFrom(t.Elem(), seen)
 	case reflect.Struct:
+		var reach unmarshalerFromReach
 		for i := range t.NumField() {
-			if reachesUnmarshalerFrom(t.Field(i).Type, seen) {
-				return true
+			reach = max(reach, reachesUnmarshalerFrom(t.Field(i).Type, seen))
+			if reach == fromConcreteType {
+				break
 			}
 		}
+		return reach
 	}
-	return false
+	return noUnmarshalerFrom
 }
 
 func constructCodec(t reflect.Type, seen structTypeCache, canAddr bool) (c codec) {

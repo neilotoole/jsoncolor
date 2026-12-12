@@ -83,8 +83,7 @@ var (
 //
 // Where there's no document decoder, the method reads a decoder of the
 // value alone, whose state is that of a top-level value. That happens for
-// a value reached only through an interface (see reachesUnmarshalerFrom),
-// for a value a method read past, or after the document decoder fails.
+// a value a method read past, or after the document decoder fails.
 func (d decoder) decodeJSONUnmarshalerFrom(b []byte, p unsafe.Pointer, t reflect.Type, next decodeFunc, stringTag bool) ([]byte, error) {
 	v, r, err := d.parseValue(b)
 	if err != nil {
@@ -184,11 +183,26 @@ func (c *scopedUnmarshalerFrom) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 	return nil
 }
 
-// guardsInput reports whether a method that may change the input it gets,
-// UnmarshalJSON or UnmarshalText, gets a copy of it instead: while a
-// document decoder may yet read the input (see docDecoder), which a change
-// would make it fail to.
-func (dd *docDecoder) guardsInput() bool { return dd != nil && !dd.lost }
+// guardsInput reports whether a legacy method gets a copy of its argument.
+// With interface-only reachability, preserve the legacy method's access
+// to the original input and give the document decoder a snapshot.
+func (dd *docDecoder) guardsInput() bool {
+	if dd == nil || dd.lost {
+		return false
+	}
+	if dd.concrete {
+		return true
+	}
+	if dd.snapshot == nil {
+		dd.snapshot = bytes.Clone(dd.input)
+		if dd.dec != nil {
+			// The decoder already copied the bytes read so far.
+			end := dd.reader.Size()
+			dd.reader.Reset(dd.snapshot[end-int64(dd.reader.Len()) : end])
+		}
+	}
+	return false
+}
 
 // docDecoder is the document's own jsontext.Decoder, which the
 // UnmarshalJSONFrom method of each value in a decode reads, as in
@@ -207,8 +221,11 @@ func (dd *docDecoder) guardsInput() bool { return dd != nil && !dd.lost }
 // called, with the options shared by every call. A field's string option
 // is applied for the duration of its call (see callUnmarshalerFrom).
 type docDecoder struct {
-	input []byte
-	dec   *jsontext.Decoder
+	input    []byte
+	snapshot []byte // original input before a legacy method could edit it
+	reader   bytes.Reader
+	dec      *jsontext.Decoder
+	concrete bool // a method is reachable through a concrete type
 	// whole is set if input is the whole of the input, as for Unmarshal.
 	// Otherwise the decoder reads only the first value in it, as for
 	// Parse, whose rest a method mustn't read.
@@ -220,8 +237,8 @@ type docDecoder struct {
 // newDocDecoder returns a docDecoder of input, the input a decode starts
 // with, which has the offsets encoding/json gives: all of it if whole is
 // set, and else its first value.
-func newDocDecoder(input []byte, whole bool) *docDecoder {
-	return &docDecoder{input: input, whole: whole}
+func newDocDecoder(input []byte, whole, concrete bool) *docDecoder {
+	return &docDecoder{input: input, whole: whole, concrete: concrete}
 }
 
 // at returns the document decoder, made with opts, having read up to v.
@@ -239,13 +256,17 @@ func (dd *docDecoder) at(v []byte, opts jsonv2.Options) *jsontext.Decoder {
 	pos := int64(len(dd.input)) - int64(len(dd.input[at-start:])) // at-start, in range
 	if dd.dec == nil {
 		input := dd.input
+		if dd.snapshot != nil {
+			input = dd.snapshot
+		}
 		if !dd.whole {
 			// The first value, with the whitespace before it.
 			if _, rest, err := parseValue(skipSpaces(input)); err == nil {
 				input = input[:len(input)-len(rest)]
 			}
 		}
-		dd.dec = jsontext.NewDecoder(bytes.NewReader(input), opts)
+		dd.reader.Reset(input)
+		dd.dec = jsontext.NewDecoder(&dd.reader, opts)
 	}
 	for {
 		if dd.dec.PeekKind() == 0 {

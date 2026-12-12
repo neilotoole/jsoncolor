@@ -856,6 +856,9 @@ func (u *uFromStringTag) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
 }
 
 func TestUnmarshal_UnmarshalJSONFromStringOptionErrors(t *testing.T) {
+	type tagged struct {
+		F uFromStringTag `json:",string"`
+	}
 	compare := func(t *testing.T, input string, want, got any) {
 		t.Helper()
 		wantErr := stdjson.Unmarshal([]byte(input), want)
@@ -873,7 +876,7 @@ func TestUnmarshal_UnmarshalJSONFromStringOptionErrors(t *testing.T) {
 	}
 	for _, value := range []string{`"5"`, `5`, `"x"`} {
 		t.Run(value, func(t *testing.T) {
-			want, got := stringTaggedField(uFromStringTag{}), stringTaggedField(uFromStringTag{})
+			var want, got tagged
 			compare(t, `{"F":`+value+`}`, &want, &got)
 
 			// Mix tagged and untagged calls on the same decoder. An error
@@ -885,6 +888,17 @@ func TestUnmarshal_UnmarshalJSONFromStringOptionErrors(t *testing.T) {
 			}
 			var wantMixed, gotMixed []mixed
 			compare(t, " \n"+`[{"Before":1,"a/b~c" : `+value+`,"After":2}]`, &wantMixed, &gotMixed)
+
+			t.Run("interface", func(t *testing.T) {
+				var want, got any = new(tagged), new(tagged)
+				compare(t, `{"F":`+value+`}`, &want, &got)
+			})
+			t.Run("nested-interface", func(t *testing.T) {
+				type holder struct{ V any }
+				want := holder{V: new(tagged)}
+				got := holder{V: new(tagged)}
+				compare(t, " \n"+`{"V":{"F":`+value+`}}`, &want, &got)
+			})
 		})
 	}
 	var want, got struct{ F uFromStringTag }
@@ -2336,6 +2350,9 @@ func TestUnmarshal_UnmarshalJSONFromPosition(t *testing.T) {
 		N int
 		B *udPos
 	}
+	type taggedPos struct {
+		F udPos `json:",string"`
+	}
 	tests := []struct {
 		name string
 		in   string
@@ -2352,6 +2369,12 @@ func TestUnmarshal_UnmarshalJSONFromPosition(t *testing.T) {
 		{"map", `{"a":1,"b":[2],"c":{"d":3}}`, func() any { return new(map[string]udPos) }},
 		{"nested", `{"X":[{"A":1,"B":2},{"A":3}]}`, func() any {
 			return new(struct{ X []pos2 })
+		}},
+		{"interface-after-legacy-edit", `{"A":"x","B":{"F":2}}`, func() any {
+			return &struct{ A, B any }{A: &editJSON{edit: true}, B: new(taggedPos)}
+		}},
+		{"legacy-edit-between-interfaces", `{"A":{"F":1},"B":"x","C":` + strings.Repeat(" ", 8192) + `{"F":2}}`, func() any {
+			return &struct{ A, B, C any }{A: new(taggedPos), B: &editJSON{edit: true}, C: new(taggedPos)}
 		}},
 		{"declined", `{"A":1,"B":[2,{"c":3}]}`, func() any { return new(udDecline) }},
 		{"declined-in-slice", `[{"A":1,"B":[2]},{"B":[3,4],"A":5}]`, func() any { return new([]udDecline) }},

@@ -81,7 +81,7 @@ type docDecoder struct{}
 
 // newDocDecoder is never called without the jsonv2 experiment (see
 // reachesUnmarshalerFrom).
-func newDocDecoder([]byte, bool) *docDecoder { return nil }
+func newDocDecoder([]byte, bool, bool) *docDecoder { return nil }
 
 // guardsInput reports false: without the jsonv2 experiment there's no
 // document decoder to guard the input for (see the jsonv2.go version).

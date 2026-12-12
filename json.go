@@ -385,8 +385,11 @@ func (d decoder) parse(b []byte, x interface{}, root, whole bool) ([]byte, error
 		c = constructCachedCodec(t, cache)
 	}
 
-	if root && d.doc == nil && c.reachesFrom {
-		d.doc = newDocDecoder(b, whole)
+	// A nil root interface decodes to fresh JSON values, so it cannot
+	// lead to a method on a pointer that the interface already holds.
+	if root && d.doc == nil && c.from != noUnmarshalerFrom &&
+		(t.Kind() != reflect.Interface || !reflect.NewAt(t, p).Elem().IsNil()) {
+		d.doc = newDocDecoder(b, whole, c.from == fromConcreteType)
 	}
 	v := skipSpaces(b)
 	r, err := c.decode(d, v, p)
