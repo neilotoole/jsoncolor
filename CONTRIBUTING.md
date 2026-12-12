@@ -65,8 +65,8 @@ tests no longer compile with the current Go, as v0.10.1's don't with Go 1.27.
    bug fixes should include a regression test.
 3. Ensure `go build ./...`, `go test ./...`, and `golangci-lint run ./...` all
    pass locally.
-4. Add a bullet to the `## CHANGELOG` section of [`README.md`](README.md) under
-   the current (unreleased) version heading, referencing the issue or PR number.
+4. Add a bullet to [`CHANGELOG.md`](CHANGELOG.md) under the current
+   (unreleased) version heading, referencing the issue or PR number.
 5. Open a pull request against `master`. CI must pass, and the branch requires
    one approving review before it can be merged.
 
@@ -81,7 +81,6 @@ opening a public issue.
 
 ## Releases
 
-Maintainers cut a release by pushing an annotated `vX.Y.Z` tag to `origin`. The
-`## CHANGELOG` section in [`README.md`](README.md) is the human-readable
-changelog. This project uses tags as the release mechanism and does not publish
+Maintainers cut a release by pushing an annotated `vX.Y.Z` tag to `origin`.
+[`CHANGELOG.md`](CHANGELOG.md) is the human-readable changelog. This project uses tags as the release mechanism and does not publish
 GitHub Releases.
