@@ -230,9 +230,9 @@ A few things are worth knowing:
   ([#144](https://github.com/neilotoole/jsoncolor/issues/144)). Dropping a run moves where
   the `Decoder`'s reads end, so, as at any read boundary, a syntax error may name a multi-byte
   character or an escape sequence only as far as it was read, with the `Offset` to match (see
-  the rarer cases below). Otherwise, only
-  `Buffered` differs: after a run that's dropped, if `Decode` or `Token` returns an error, `io.EOF` included,
-  without reading a value or token, or `More` is called,
+  the rarer cases below). Otherwise, only `Buffered` differs: after a run that's dropped, if
+  `Decode` or `Token` returns an error, `io.EOF` included, without reading a value or token,
+  or `More` is called,
   [`Buffered`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#Decoder.Buffered) starts
   part-way through it, or after it, where `encoding/json`'s starts at its beginning
   ([#109](https://github.com/neilotoole/jsoncolor/issues/109)). A comma or colon dropped with
@@ -321,8 +321,8 @@ A few things are worth knowing:
     array or a value of a map, stops the decoding. `encoding/json` (Go 1.27.5) goes on, reading
     the object's members as the enclosing container's.
   - Two Go 1.27.5 panics are errors instead: adding a member to a nonempty `RawMessage`
-    catch-all (`json:",embed"`) whose content doesn't end with `}`, and into a catch-all reached through a
-    nil pointer to an unexported embedded struct.
+    catch-all (`json:",embed"`) whose content doesn't end with `}`, and decoding into a
+    catch-all reached through a nil pointer to an unexported embedded struct.
 
 ## Example app: `jc`
 
@@ -443,9 +443,9 @@ types or messages, read the lists below.
 - [#116](https://github.com/neilotoole/jsoncolor/issues/116),
   [#128](https://github.com/neilotoole/jsoncolor/issues/128): A `*SyntaxError` has
   `encoding/json`'s message and `Offset`, and an `*UnmarshalTypeError` its `Value`, `Field`,
-  `Struct`, `Offset` and `Type`. For `[1 x`, the error is `invalid character 'x' after array
-  element` at offset 4, where it was `json: expected ',' after array element but found 'x': x`
-  at offset 0.
+  `Struct`, `Offset` and `Type`. For `[1 x` decoded into an `any`, the error is `invalid
+  character 'x' after array element` at offset 4, where it was `json: expected ',' after array
+  element but found 'x': x` at offset 0.
 - [#129](https://github.com/neilotoole/jsoncolor/issues/129): Decoding goes on past an error
   that doesn't stop it, such as a type mismatch or an unknown field, and returns the first one,
   as `encoding/json` does. Previously it stopped at the first error. jsoncolor isn't affected
@@ -459,8 +459,8 @@ types or messages, read the lists below.
   - Invalid UTF-8 is written as a raw U+FFFD, not `\ufffd`.
   - U+2028 and U+2029 in `MarshalJSON` output and `RawMessage` are always escaped.
   - Map keys with text methods are colored by `Colors.Key` and sorted by the names written.
-    Keys of string kind are written as their string, and keys of integer kind as their number,
-    without their methods. A key's method runs once per key.
+    Keys of string kind are written as their string, without their methods, and an integer-kind
+    key's `MarshalJSON` is no longer called. A key's method runs once per key.
   - `Append` copies a `RawMessage`, or `MarshalJSON` output, that lies in its buffer's spare
     capacity before writing it; previously it could come out corrupted. Other memory the value
     refers to still mustn't lie there.
@@ -468,52 +468,62 @@ types or messages, read the lists below.
 - [#90](https://github.com/neilotoole/jsoncolor/issues/90): Encoding errors match
   `encoding/json`:
   - An error from `MarshalJSON`, `MarshalText` or `AppendText`, and invalid `MarshalJSON`
-    output or `RawMessage` (unless written with `TrustRawMessage`), is a `*MarshalerError`.
-    `errors.ErrUnsupported` from such a method is replaced by `encoding/json`'s error for it.
-  - `MarshalJSON` output and `RawMessage` must be exactly one JSON value; whitespace around it
-    is allowed.
-  - An invalid `json.Number` fails. An infinite float's error says `+Inf` or `-Inf`.
+    output or `RawMessage`, is a `*MarshalerError`. `errors.ErrUnsupported` from such a method
+    is replaced by `encoding/json`'s error for it.
+  - `MarshalJSON` output and `RawMessage` must be exactly one JSON value, unless written with
+    `TrustRawMessage`; whitespace around it is allowed.
+  - An invalid `json.Number`, such as `"01"`, fails with a `*MarshalerError`; it was written as
+    is. The `*UnsupportedValueError` for NaN or an infinity says `+Inf` or `-Inf`, and its
+    `Value` keeps the float's own type.
   - A `time.Time` that RFC 3339 can't represent, such as one in the year 10000, fails.
-  - A map whose key type can't be a member name encodes as `{}` when empty. Otherwise it fails
-    with an `*UnsupportedTypeError` for a complex, chan or func key type, and an
-    `*UnsupportedValueError` for others.
+  - A non-nil map whose key type can't be a member name encodes as `{}` when empty. Otherwise
+    it fails with an `*UnsupportedTypeError` for a complex, chan or `unsafe.Pointer` key, and
+    an `*UnsupportedValueError` for others.
 - [#104](https://github.com/neilotoole/jsoncolor/issues/104): A struct with a field tagged with
-  json/v2's `format` option, such as `json:"t,format:RFC3339"`, fails to encode, with an
-  `*UnsupportedValueError`, and to decode from an object, with an `*UnmarshalTypeError`, as in
-  `encoding/json`. Previously the option was ignored.
-- Struct tags are parsed by json/v2's rules, so a name may hold more characters, and
-  `case:strict` is supported. Tags already valid before are unaffected.
+  a nonempty json/v2 `format` option, such as `json:"t,format:RFC3339"`, fails to encode and to
+  decode from an object, as in `encoding/json`, with an `*UnsupportedValueError` and an
+  `*UnmarshalTypeError` that `errors.As` finds. Previously the option was ignored.
+- Struct tags are parsed by json/v2's rules, so a name may hold more characters, and an option
+  is recognized by its leading identifier (`omitempty ` with a trailing space counts).
+  json/v2's `case:strict`, which v0.10.1 ignored, makes a field match only its exact name.
+  Names already valid before are unaffected.
 - Decoding matches `encoding/json`:
-  - [#135](https://github.com/neilotoole/jsoncolor/issues/135): A `Decoder` reads on after its
-    reader returns `io.EOF`, so a terminal is read past Ctrl-D. Once `Decode` has returned a
-    read error, `io.EOF` included, it returns it on every later call, as before.
+  - [#135](https://github.com/neilotoole/jsoncolor/issues/135): A `Decoder` treats an `io.EOF`
+    from its reader as `encoding/json` does. After a complete value, it ends the stream:
+    `Decode` returns `io.EOF` then and on every later call, where v0.10.1 read on, so a
+    terminal was read past Ctrl-D. Within a value, as in `[1,` then `io.EOF` then `2]`, it may
+    fail with `io.ErrUnexpectedEOF`.
   - [#109](https://github.com/neilotoole/jsoncolor/issues/109): `Decoder.InputOffset` is just
     past the last value, not past the whitespace after it.
   - [#108](https://github.com/neilotoole/jsoncolor/issues/108): A `time.Duration` decodes only
     from a number of nanoseconds, not from a string such as `"1s"`.
-  - [#107](https://github.com/neilotoole/jsoncolor/issues/107): Numeric map keys are parsed as
-    Go numbers. `null` decoded into a non-pointer value calls its pointer-receiver
+  - [#107](https://github.com/neilotoole/jsoncolor/issues/107): Numeric map keys without
+    `UnmarshalText` are parsed as Go numbers, and an integer-kind key's `UnmarshalJSON` is no
+    longer called. `null` decoded into a non-pointer value calls its pointer-receiver
     `UnmarshalJSON`. A short JSON array zeroes the rest of a Go array, and an empty one decoded
     into a slice gives a new slice with no capacity, which no longer shares the old backing
     array. An `any`, or a named empty interface such as `type Payload any`, holding a nil
-    pointer is decoded into as if it were nil. A `json.Number` decodes from a string holding a
-    number.
+    pointer is decoded into as if it were nil. A named empty interface holding a value that
+    isn't a pointer is replaced, as an `any` is, where it was an `*UnmarshalTypeError`. An
+    interface holding a non-nil pointer keeps it when decoding fails. A `json.Number` decodes
+    from a string holding a number.
   - Several errors change type, as in `encoding/json`. A `*SyntaxError`: `{ 1` at the end of a
-    `Decoder`'s input (was `io.ErrUnexpectedEOF`), `1.` decoded into an integer, and `io.EOF`
-    from an unmarshaling method. An `*UnmarshalTypeError`: a map key that isn't a number of the
-    key's type, a `,string` value that doesn't convert, and an interface with methods holding a
-    nil pointer. A `*time.ParseError`: a string that isn't a valid `time.Time`.
+    `Decoder`'s input (was `io.ErrUnexpectedEOF`), `1.` decoded into an integer by `Unmarshal`,
+    and `io.EOF` from `UnmarshalJSON` or `UnmarshalText`. An `*UnmarshalTypeError`: a map key
+    that isn't a number of the key's type, a `,string` value that isn't a number, such as
+    `"abc"` for an `int` field, and an interface with methods holding a nil pointer, decoded
+    from anything but `null`. A `*time.ParseError`: a string that isn't a valid `time.Time`.
   - [#90](https://github.com/neilotoole/jsoncolor/issues/90): A `,string` field accepts what
     `encoding/json` accepts. Invalid base64 is an `*UnmarshalTypeError`. `Unmarshal` checks its
     target before its input.
-  - When an element of a fixed-size array fails to decode, `Parse` returns the input after the
-    array, not after the element.
+  - When an element of a well-formed fixed-size array fails to decode, `Parse` returns the
+    input after the array, not after the element.
 - [#99](https://github.com/neilotoole/jsoncolor/issues/99),
   [#100](https://github.com/neilotoole/jsoncolor/issues/100),
   [#162](https://github.com/neilotoole/jsoncolor/issues/162): Encoding a value with a
   marshaling method, or a map outside the encoder's fast paths, allocates much less.
-- Values decoded with `ZeroCopy` are documented to be valid only until the `Decoder`'s next
-  `Decode`, `Token` or `More`.
+- Strings, numbers and `RawMessage` values that `ZeroCopy` leaves sharing the `Decoder`'s
+  buffer are documented to be valid only until its next `Decode`, `Token` or `More`.
 - Benchmarks: added [`scripts/benchcmp.sh`](scripts/benchcmp.sh) to compare against a base
   revision (see [`CONTRIBUTING.md`](CONTRIBUTING.md)), and removed `BenchmarkTypeFieldsCache`,
   which slowed every benchmark after it.
@@ -528,8 +538,8 @@ types or messages, read the lists below.
 - Crashes in decoding: a map whose key type has `MarshalText` but not `UnmarshalText`; a slice
   of a byte type with a value-receiver `UnmarshalJSON` or `UnmarshalText`
   ([#119](https://github.com/neilotoole/jsoncolor/issues/119)).
-- Stack overflows: a value, input, `MarshalJSON` output or `RawMessage` nested more than 10,000
-  objects and arrays deep fails with `encoding/json`'s `*SyntaxError`, wrapped in a
+- Stack overflows: a value, input, or checked `MarshalJSON` output or `RawMessage` nested more
+  than 10,000 objects and arrays deep fails with `encoding/json`'s `*SyntaxError`, wrapped in a
   `*MarshalerError` when it comes from a method or `RawMessage`. A cyclic value fails with an
   `*UnsupportedValueError` whose `Value` is the value found again, as in Go 1.27.5
   ([#167](https://github.com/neilotoole/jsoncolor/issues/167)); as in `encoding/json`, a cycle
@@ -545,15 +555,18 @@ types or messages, read the lists below.
   [#139](https://github.com/neilotoole/jsoncolor/issues/139),
   [#154](https://github.com/neilotoole/jsoncolor/issues/154),
   [#158](https://github.com/neilotoole/jsoncolor/issues/158): An error from a value's
-  unmarshaling method is returned as `encoding/json` returns it, and no longer changed in
-  place. `UnmarshalJSONFrom` reads the document's own decoder where it can, so its errors'
+  unmarshaling method is returned as `encoding/json` returns it: no longer changed in place to
+  add its field's path, and with `errors.ErrUnsupported` replaced by `encoding/json`'s error
+  for it. `UnmarshalJSONFrom` reads the document's own decoder where it can, so its errors'
   paths and offsets are those in the document.
 - [#162](https://github.com/neilotoole/jsoncolor/issues/162): An addressable value whose
   `MarshalJSONTo` declines with `errors.ErrUnsupported` is encoded with its pointer-receiver
   methods.
 - [#109](https://github.com/neilotoole/jsoncolor/issues/109): `Encoder.Encode` returns the
   writer's error from the call that failed. A number split by the end of the `Decoder`'s read
-  buffer is decoded whole. `Decoder.Decode` returns its reader's errors as they are.
+  buffer is decoded whole. `Decoder.Decode` returns its reader's errors as they are: an
+  `io.ErrUnexpectedEOF` is no longer turned into `io.EOF`, and digits read before a reader's
+  error are no longer taken as a whole number.
 - [#94](https://github.com/neilotoole/jsoncolor/issues/94): A `,string` field and an integer
   map key are colored as a whole, rather than with color codes inside the string.
 - Struct fields are chosen as in `encoding/json`: of fields with the same name, which one is
@@ -562,8 +575,9 @@ types or messages, read the lists below.
   fields; and `omitempty` on an interface holding a typed nil. A struct type reached both by
   value and addressably uses the right pointer-receiver methods for its fields in each place.
 - Decoding deeply nested input no longer takes time quadratic in its depth.
-- Smaller decoding cases match `encoding/json`, such as `null` into a `**int`, `[0 1]` into a
-  `[1]int`, a number with a leading zero, and a `time.Time` string with escapes.
+- Smaller decoding cases match `encoding/json`, such as `null` into a `**int` or a chan, func
+  or complex value, `[0 1]` into a `[1]int`, a number with a leading zero, and a `time.Time`
+  string with escapes.
 
 ### [v0.10.2](https://github.com/neilotoole/jsoncolor/releases/tag/v0.10.2)
 
