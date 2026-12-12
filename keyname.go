@@ -103,7 +103,7 @@ func finishError(err error, start int, indentr *Indenter) error {
 		if de.chain {
 			// 8191 pointers in a row that are not a cycle, which
 			// encoding/json would follow; jsoncolor gives up.
-			return &UnsupportedValueError{Str: "jsoncolor: too many pointers in a row"}
+			return &UnsupportedValueError{Str: tooManyPointersMessage}
 		}
 		offset := de.extra
 		if start <= len(de.out) {
@@ -199,6 +199,19 @@ var errNonStringName = errors.New("non-string member name")
 // methods apply. Map keys themselves, and values held by interfaces, are
 // not.
 func keyName(v reflect.Value, addr bool) (string, error) {
+	return keyNameAfter(v, addr, 0)
+}
+
+// maxKeyPointerHops is how many pointers in a row keyNameAfter follows in a
+// key, as the encoder does in a value (see hop), before it looks for a
+// cycle.
+const maxKeyPointerHops = 1<<13 - 1
+
+// keyNameAfter is keyName for a key reached through hops pointers in a row.
+// A key that refers to itself through pointers and interfaces alone, which
+// encoding/json follows until the stack overflows, fails instead, as such a
+// value does (see keyPointerChainError).
+func keyNameAfter(v reflect.Value, addr bool, hops int) (string, error) {
 	t := v.Type()
 	switch t.Kind() {
 	case reflect.Interface:
@@ -230,13 +243,16 @@ func keyName(v reflect.Value, addr bool) (string, error) {
 				return "", errNonStringName
 			}
 		}
-		return keyName(d, false)
+		return keyNameAfter(d, false, hops)
 
 	case reflect.Pointer:
 		if v.IsNil() {
 			return "", errNonStringName
 		}
-		return keyName(v.Elem(), true)
+		if hops++; hops >= maxKeyPointerHops {
+			return "", keyPointerChainError(v)
+		}
+		return keyNameAfter(v.Elem(), true, hops)
 	}
 
 	if t == timeType {
@@ -292,6 +308,49 @@ func keyName(v reflect.Value, addr bool) (string, error) {
 		}
 	}
 	return "", errNonStringName // bool, struct, array
+}
+
+// tooManyPointersMessage is the message of jsoncolor's own
+// *UnsupportedValueError for 8191 pointers in a row that aren't a cycle,
+// which encoding/json would follow.
+const tooManyPointersMessage = "jsoncolor: too many pointers in a row"
+
+// keyPointerChainError returns the error for a key, v, reached through
+// maxKeyPointerHops pointers in a row: if the pointers and interfaces from
+// v lead back to one already met, the *UnsupportedValueError encoding/json
+// returns for a cyclic value, naming the pointer found again, as
+// cycleError does; otherwise jsoncolor's own error for too many pointers.
+func keyPointerChainError(v reflect.Value) error {
+	type seenPointer struct {
+		typ reflect.Type
+		ptr unsafe.Pointer
+	}
+	seen := map[seenPointer]struct{}{}
+	for {
+		switch v.Kind() { //nolint:exhaustive // only pointers and interfaces lead on
+		case reflect.Interface:
+			if v.IsNil() {
+				return &UnsupportedValueError{Str: tooManyPointersMessage}
+			}
+			v = v.Elem()
+			continue
+		case reflect.Pointer:
+			if v.IsNil() {
+				return &UnsupportedValueError{Str: tooManyPointersMessage}
+			}
+			k := seenPointer{typ: v.Type(), ptr: v.UnsafePointer()}
+			if _, ok := seen[k]; ok {
+				return &UnsupportedValueError{
+					Value: reflect.ValueOf(v.Interface()),
+					Str:   "encountered a cycle via " + v.Type().String(),
+				}
+			}
+			seen[k] = struct{}{}
+			v = v.Elem()
+			continue
+		}
+		return &UnsupportedValueError{Str: tooManyPointersMessage}
+	}
 }
 
 // timeKeyName names a time.Time key, or a non-nil pointer to one. Go

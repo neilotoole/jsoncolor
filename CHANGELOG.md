@@ -156,11 +156,11 @@ types or messages, read the lists below.
   `*MarshalerError` when it comes from a method or `RawMessage`, and `Valid` returns false for
   such input. A cycle that jsoncolor finds fails with an `*UnsupportedValueError` whose `Value`
   is the value found again, as in Go 1.27.5
-  ([#167](https://github.com/neilotoole/jsoncolor/issues/167)). A value that contains itself
-  through pointers and interfaces alone, such as an `any` holding a pointer to itself, fails so
-  at any depth, as in v0.10.2, where Go 1.27's `encoding/json` overflows the stack unless it is
-  past 1000 levels deep; past 8191 pointers in a row that aren't a cycle, jsoncolor gives up
-  with its own error.
+  ([#167](https://github.com/neilotoole/jsoncolor/issues/167)). A value, or a map key, that
+  contains itself through pointers and interfaces alone, such as an `any` holding a pointer to
+  itself, fails with that error at any depth, as in v0.10.2, where Go 1.27's default
+  `encoding/json` overflows the stack unless it is past 1000 levels deep; at 8191 pointers in a
+  row that aren't a cycle, jsoncolor gives up with its own error.
 - [#114](https://github.com/neilotoole/jsoncolor/issues/114): `Decoder.Decode` returns as soon
   as a value is complete, rather than waiting for more input from a pipe or network connection.
 - [#152](https://github.com/neilotoole/jsoncolor/issues/152),
