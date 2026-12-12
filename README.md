@@ -170,8 +170,7 @@ import:
 It tracks Go `1.27`'s `encoding/json`, and matches its output, decoding and errors apart from
 rare edge cases. Built with `GOEXPERIMENT=nojsonv2`, `jsoncolor` keeps the default behavior,
 except where the standard library's own types, and its `Compact` and `Indent`, which
-`jsoncolor` calls, differ in that mode, and in a few error messages. The differences worth
-knowing:
+`jsoncolor` calls, differ in that mode, and in some errors. The differences worth knowing:
 
 - [`Marshal`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#Marshal) and
   [`MarshalIndent`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#MarshalIndent) are
