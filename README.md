@@ -204,12 +204,12 @@ $ cat ./testdata/sakila_actor.json | jc
 [`BenchmarkEncode`](./bench_test.go) encodes 10,000 rows of mixed values. Compared with Go
 1.27's `encoding/json`:
 
-| Encoder                                | Single-line | Indented | Allocations      |
-|----------------------------------------|------------:|---------:|-----------------:|
-| `segmentio/encoding` v0.5.4 (upstream) |        −70% |     −59% |             −95% |
-| `jsoncolor`                            |        −68% |     −70% |             −95% |
-| `jsoncolor`, colored                   |        −64% |     −67% |             −95% |
-| `nwidger/jsoncolor` v0.3.2             |       +380% |    +377% | +815% to +1,030% |
+| Encoder                                          | Single-line | Indented | Allocations      |
+|--------------------------------------------------|------------:|---------:|-----------------:|
+| `segmentio/encoding` v0.5.4 (upstream, no color) |        −70% |     −59% |             −95% |
+| `jsoncolor`                                      |        −68% |     −70% |             −95% |
+| `jsoncolor`, colored                             |        −64% |     −67% |             −95% |
+| `nwidger/jsoncolor` v0.3.2                       |       +380% |    +377% | +815% to +1,030% |
 
 Each figure is the change against `encoding/json`, in time or in allocations; negative is
 better.
