@@ -27,6 +27,10 @@ type (
 	kErrText       struct{}
 	kInner         struct{ M map[bool]int }
 	kAny           interface{} // an empty interface that is not any
+	kBytes         []byte
+	kByte          byte
+	kTextByte      byte   // a byte type with MarshalText
+	kBytesText     []byte // a byte slice type with MarshalText
 )
 
 func (kJSONInt) MarshalJSON() ([]byte, error) { return []byte(`"J"`), nil }
@@ -46,6 +50,10 @@ func (k *kPtrStructText) MarshalText() ([]byte, error) { return []byte(fmt.Sprin
 
 func (kErrText) MarshalText() ([]byte, error) { return nil, errors.New("boom") }
 
+func (kTextByte) MarshalText() ([]byte, error) { return []byte("b"), nil }
+
+func (kBytesText) MarshalText() ([]byte, error) { return []byte("bt"), nil }
+
 // mapKeyCases are the map key kinds whose encoding Go 1.27 defines, with
 // values that make it fail in each way it can, nested in each kind of
 // container, so that the JSON pointer and offset in its messages are
@@ -56,6 +64,15 @@ func mapKeyCases() []struct {
 } {
 	one := 1
 	raw := kPtrText("raw")
+
+	// Byte slices, reached through pointer or interface keys: encoding/json
+	// names them in base64, as it writes a []byte value.
+	hi, abc, empty, nilBytes := []byte("hi"), []byte("\xfb\xff?>"), []byte{}, []byte(nil)
+	namedBytes := kBytes("hi")
+	namedElem := []kByte{'h', 'i'}
+	textElem := []kTextByte{'h', 'i'}
+	textBytes := kBytesText("hi")
+	byteArray := [2]byte{'h', 'i'}
 
 	// A pointer long enough for encoding/json to truncate in the message.
 	long := map[string]any{}
@@ -123,6 +140,19 @@ func mapKeyCases() []struct {
 		{"ptr/string_kind_text_nil", map[*kPtrText]int{nil: 1}},
 		{"ptr/struct_text", map[*kPtrStructText]int{{4}: 1, nil: 2}},
 		{"ptr/struct", map[*struct{ A int }]int{{1}: 1}},
+		{"ptr/bytes", map[*[]byte]int{&hi: 1}},
+		{"ptr/bytes_sorted", map[*[]byte]int{&hi: 1, &abc: 2, &empty: 3}},
+		{"ptr/bytes_nil_slice", map[*[]byte]int{&nilBytes: 1}},
+		{"ptr/bytes_nil", map[*[]byte]int{nil: 1}},
+		{"ptr/bytes_empty_map", map[*[]byte]int{}},
+		{"ptr/bytes_named", map[*kBytes]int{&namedBytes: 1}},
+		{"ptr/bytes_named_elem", map[*[]kByte]int{&namedElem: 1}},
+		{"ptr/bytes_text_elem", map[*[]kTextByte]int{&textElem: 1}},
+		{"ptr/bytes_text", map[*kBytesText]int{&textBytes: 1}},
+		{"ptr/byte_array", map[*[2]byte]int{&byteArray: 1}},
+		{"ptr/bytes_nested", struct{ M map[*[]byte]int }{map[*[]byte]int{&hi: 1}}},
+		{"any/bytes", map[any]int{&hi: 1, "x": 2}},
+		{"any/bytes_nil_slice", map[any]int{&nilBytes: 1}},
 		{"iface/nil_pointer", map[encoding.TextMarshaler]int{(*kNilText)(nil): 1}},
 		{"iface/text", map[encoding.TextMarshaler]int{kValText{1}: 1, &kPtrStructText{2}: 2}},
 		{"iface/nil", map[encoding.TextMarshaler]int{nil: 1}},

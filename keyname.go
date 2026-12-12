@@ -2,6 +2,7 @@ package jsoncolor
 
 import (
 	"encoding"
+	"encoding/base64"
 	"errors"
 	"math"
 	"reflect"
@@ -271,6 +272,15 @@ func keyName(v reflect.Value, addr bool) (string, error) {
 		return string(b), err
 	case reflect.Complex64, reflect.Complex128, reflect.Chan, reflect.Func, reflect.UnsafePointer:
 		return "", &UnsupportedTypeError{Type: t}
+	case reflect.Slice:
+		// A byte slice, which a pointer or interface key can reach, is
+		// named in base64, as encoding/json writes a []byte value: with a
+		// named byte type too, unless that type has a marshaling method,
+		// which makes it an array. A nil slice is written as null, which is
+		// not a member name.
+		if t.Elem().Kind() == reflect.Uint8 && !v.IsNil() && !hasMarshalerMethods(t.Elem()) {
+			return base64.StdEncoding.EncodeToString(v.Bytes()), nil
+		}
 	}
 	if t.Kind() == reflect.Struct {
 		// encoding/json writes a struct key with the struct's encoder,

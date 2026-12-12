@@ -432,7 +432,8 @@ types or messages, read the lists below.
   prefers to the others.
 - [#90](https://github.com/neilotoole/jsoncolor/issues/90),
   [#107](https://github.com/neilotoole/jsoncolor/issues/107): Map keys of more types, as in Go
-  1.27, including floats, interfaces and pointers.
+  1.27, including floats, interfaces and pointers. A byte slice that a pointer or interface
+  key reaches is named in base64.
 
 #### Changed
 

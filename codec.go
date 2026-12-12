@@ -1405,6 +1405,12 @@ func hasMarshalingMethods(t reflect.Type) bool {
 		jsonUnmarshalerFromType, jsonUnmarshalerType, textUnmarshalerType)
 }
 
+// hasMarshalerMethods reports whether t, or a pointer to t, implements a
+// marshaling interface encoding/json recognizes.
+func hasMarshalerMethods(t reflect.Type) bool {
+	return implementsAny(t, jsonMarshalerToType, jsonMarshalerType, textAppenderType, textMarshalerType)
+}
+
 // hasUnmarshalingMethods reports whether t, or a pointer to t, implements
 // an unmarshaling interface that the decoder calls.
 func hasUnmarshalingMethods(t reflect.Type) bool {
