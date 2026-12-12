@@ -244,7 +244,7 @@ A few things are worth knowing:
   `encoding/json` does, but what precedes the error stays decoded, where `encoding/json` checks the whole input first and leaves the
   target as it was. Neither documents what the target holds after an error, and checking first
   would add about half again to the time to decode into a struct, on every call. An
-  `interface{}` keeps its value, as in both.
+  `interface{}` whose own value holds the error keeps its old value, as in both.
   [`Decoder.Decode`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#Decoder.Decode)
   reads a whole value before decoding it, so it leaves the target as it was, as
   `encoding/json` does ([#129](https://github.com/neilotoole/jsoncolor/issues/129)).
@@ -483,10 +483,10 @@ types or messages, read the lists below.
     key, and an `*UnsupportedValueError` for others; every such map was an
     `*UnsupportedTypeError`.
 - [#104](https://github.com/neilotoole/jsoncolor/issues/104): A struct with a field tagged with
-  a nonempty json/v2 `format` option, such as `json:"t,format:RFC3339"`, fails to encode and to
-  decode from an object, as in `encoding/json`, unless the struct has its own marshaling
-  method, with an `*UnsupportedValueError` and an `*UnmarshalTypeError` that `errors.As` finds.
-  Previously the option was ignored.
+  a nonempty json/v2 `format` option, such as `json:"t,format:RFC3339"`, fails to encode unless
+  the struct has its own marshaling method, and to decode from an object unless it has its own
+  unmarshaling method, as in `encoding/json`, with an `*UnsupportedValueError` and an
+  `*UnmarshalTypeError` that `errors.As` finds. Previously the option was ignored.
 - Struct tags are parsed by json/v2's rules, so a name may hold more characters, and an option
   is recognized by its leading identifier (`omitempty ` with a trailing space counts).
   json/v2's `case:strict`, which v0.10.1 ignored, makes a field match only its exact name.
@@ -511,7 +511,8 @@ types or messages, read the lists below.
     pointer is decoded into as if it were nil. A named empty interface holding a value that
     isn't a pointer is replaced, as an `any` is, where it was an `*UnmarshalTypeError`. An
     `any` holding a non-nil pointer keeps it when decoding fails, as an `any` holding any value
-    does after a syntax error. A `json.Number` decodes from a string holding a number.
+    does after a syntax error inside its value. A `json.Number` decodes from a string holding a
+    number.
   - Several errors change type, as in `encoding/json`. A `*SyntaxError`: `{ 1` at the end of a
     `Decoder`'s input (was `io.ErrUnexpectedEOF`), `1.` decoded into an integer by `Unmarshal`,
     and `io.EOF` from `UnmarshalJSON` or `UnmarshalText`. An `*UnmarshalTypeError`: a map key
