@@ -44,9 +44,11 @@ func main() {
 
 Wrap a `bytes.Buffer` to collect colored output for display. Customize the
 palette by changing fields on the value returned by `DefaultColors`. The
-prototype colors JSON tokens, so a time encoded as a string uses the
-`String` color. Preserving v1's type-aware palette choices is a
-[release requirement](superpowers/specs/2026-12-08-jsonv2-api-design.md#type-aware-color-requirement).
+standalone writer colors JSON tokens. A direct `ColorWriter` passed to
+`jsoncolor/v2.MarshalWrite` also uses the `Time` color for `time.Time`
+values in the standard timestamp format. See the [time-color example](../examples/v2-time-color/main.go)
+for a time and an ordinary string with identical JSON bytes. Preserving
+v1's type-aware palette choices is a [release requirement](superpowers/specs/2026-12-08-jsonv2-api-design.md#type-aware-color-requirement).
 
 ```go
 func coloredJSON(report any) ([]byte, error) {

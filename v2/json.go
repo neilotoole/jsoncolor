@@ -8,6 +8,8 @@ import (
 	"encoding/json/jsontext"
 	stdjson "encoding/json/v2"
 	"io"
+
+	"github.com/neilotoole/jsoncolor/internal/colorwriter"
 )
 
 // Marshaler is an interface for producing a JSON value as bytes.
@@ -39,9 +41,15 @@ func Marshal(in any, opts ...Options) ([]byte, error) {
 	return stdjson.Marshal(in, opts...)
 }
 
-// MarshalWrite encodes in as a JSON value and writes it to out.
+// MarshalWrite encodes in as a JSON value and writes it to out. A ColorWriter
+// passed directly uses the Time color for standard time.Time strings. The
+// time-color prototype buffers one value and uses token colors when
+// experimental format tags are enabled.
 // See [stdjson.MarshalWrite].
 func MarshalWrite(out io.Writer, in any, opts ...Options) error {
+	if w, ok := out.(*ColorWriter); ok && colorwriter.HasPalette(w) {
+		return marshalTimeColors(w, in, opts)
+	}
 	return stdjson.MarshalWrite(out, in, opts...)
 }
 

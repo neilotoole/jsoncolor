@@ -925,10 +925,18 @@ wrapping the writer on that path.
 
 A separate-module check encoded a `time.Time` alongside a string containing
 the same RFC 3339 timestamp. With distinct palette entries, the v1 encoder
-used `Time` and `String` respectively. Both the public v2 preview and
-stdlib JSON v2 through the writer used `String` for both. The same check
-showed the loss of `Bytes` and `TextMarshaler` colors. Stripping the ANSI
-codes left identical JSON in each case.
+used `Time` and `String` respectively. The public API checkpoint (`a9defcf`)
+and standalone stdlib JSON v2 through the writer used `String` for both.
+The same check showed the loss of `Bytes` and `TextMarshaler` colors.
+Stripping the ANSI codes left identical JSON in each case.
+
+The time-color branch prototypes this handoff. Pass a `*ColorWriter`
+directly to `jsoncolor/v2.MarshalWrite`. Stdlib encodes one buffered value
+and the prototype confirms time marks by position, path, and emitted
+bytes. This pass covers stdlib's default RFC 3339 time strings. Calls
+with experimental format tags enabled use token colors to avoid stale
+marks from formatted fields that `omitempty` can remove. Caller-supplied
+marshalers run first. [Runnable example](../../../examples/v2-time-color/main.go)
 
 The release gate applies to an encoding path that has the Go value and
 palette available together. In Option A, `jsoncolor/v2.MarshalWrite`

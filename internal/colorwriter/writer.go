@@ -26,6 +26,23 @@ func New(dst io.Writer, palette *jsoncolor.Colors) *Writer {
 	return &Writer{dst: dst, palette: palette}
 }
 
+// HasPalette reports whether w has a palette configured.
+func HasPalette(w *Writer) bool { return w != nil && w.palette != nil }
+
+// WriteTimeColors writes one complete JSON value, using Time for the string
+// tokens at the confirmed byte offsets in starts.
+func WriteTimeColors(w *Writer, p []byte, starts map[int]struct{}) error {
+	if len(starts) == 0 || !HasPalette(w) || w.runeLen != 0 {
+		_, err := w.Write(p)
+		return err
+	}
+	if w.err != nil {
+		return w.err
+	}
+	_, w.err = w.writeTokens(p, starts)
+	return w.err
+}
+
 // Reset clears the scanner and any write error after an abandoned value.
 // It leaves recovery of any bytes already written to the caller.
 func (w *Writer) Reset() {
@@ -64,7 +81,7 @@ func (w *Writer) write(p []byte) (int, error) {
 		if !utf8.FullRune(w.rune[:w.runeLen]) {
 			return consumed, nil
 		}
-		if n, err := w.writeTokens(w.rune[:w.runeLen]); err != nil {
+		if n, err := w.writeTokens(w.rune[:w.runeLen], nil); err != nil {
 			return max(0, n-prior), err
 		}
 		w.runeLen = 0
@@ -72,7 +89,7 @@ func (w *Writer) write(p []byte) (int, error) {
 	}
 
 	end := completeUTF8Prefix(p)
-	n, err := w.writeTokens(p[:end])
+	n, err := w.writeTokens(p[:end], nil)
 	if err != nil {
 		return consumed + n, err
 	}
@@ -92,13 +109,19 @@ func completeUTF8Prefix(p []byte) int {
 	return len(p)
 }
 
-func (w *Writer) writeTokens(p []byte) (int, error) {
+func (w *Writer) writeTokens(p []byte, times map[int]struct{}) (int, error) {
 	for offset := 0; offset < len(p); {
 		length, kind, err := w.scanner.span(p[offset:])
 		if err != nil {
 			return offset, err
 		}
-		n, err := w.writeSpan(p[offset:offset+length], w.color(kind))
+		color := w.color(kind)
+		if kind == stringToken {
+			if _, ok := times[offset]; ok {
+				color = w.palette.Time
+			}
+		}
+		n, err := w.writeSpan(p[offset:offset+length], color)
 		offset += n
 		if err != nil {
 			return offset, err
