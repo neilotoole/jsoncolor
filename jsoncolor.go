@@ -12,13 +12,14 @@
 // A nil or zero-value [Colors] disables colorization, so jsoncolor remains a
 // faithful drop-in when color is not desired.
 //
-// jsoncolor tracks Go 1.27's encoding/json, which is backed by json/v2. Built
-// with GOEXPERIMENT=nojsonv2, it keeps that default behavior rather than
-// encoding/json's older behavior in that mode, except where the standard
+// jsoncolor tracks Go 1.27's encoding/json. It does not yet implement an API
+// compatible with encoding/json/v2; that will come in a later release. Built
+// with GOEXPERIMENT=nojsonv2, it keeps encoding/json's default behavior rather
+// than encoding/json's older behavior in that mode, except where the standard
 // library's own types differ there: json/v2's MarshalJSONTo and
 // UnmarshalJSONFrom methods don't exist, including json.Number's, and
-// RawMessage is not an alias of jsontext.Value. Compact, HTMLEscape and
-// Indent call encoding/json's.
+// RawMessage is not an alias of jsontext.Value. Compact, HTMLEscape and Indent
+// call encoding/json's.
 //
 // jsoncolor is layered onto a fork of github.com/segmentio/encoding/json; see
 // SEGMENTIO_README.md for the upstream package's documentation.

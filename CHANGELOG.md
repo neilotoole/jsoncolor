@@ -10,13 +10,13 @@ the codebases have diverged significantly by now.
 
 ## [Unreleased](https://github.com/neilotoole/jsoncolor/compare/v0.10.1...HEAD)
 
-`jsoncolor` now tracks Go 1.27's [`encoding/json`](https://pkg.go.dev/encoding/json), which is backed by json/v2, and requires Go 1.27. Output, decoding and errors closely follow its default behavior, apart from the differences under [Relationship to `encoding/json`](https://github.com/neilotoole/jsoncolor#relationship-to-encodingjson). Encoding is about as fast as in v0.10.1 ([#126](https://github.com/neilotoole/jsoncolor/issues/126)). This release includes the fixes in v0.10.2.
+`jsoncolor` now tracks Go 1.27's [`encoding/json`](https://pkg.go.dev/encoding/json), and requires Go 1.27. Output, decoding and errors closely follow its default behavior, apart from the differences under [Relationship to `encoding/json`](https://github.com/neilotoole/jsoncolor#relationship-to-encodingjson). Encoding is about as fast as in v0.10.1 ([#126](https://github.com/neilotoole/jsoncolor/issues/126)). This release includes the fixes in v0.10.2. It does not yet implement an API compatible with [`encoding/json/v2`](https://pkg.go.dev/encoding/json/v2); that will come in a later release.
 
 ### Added
 
 - [`Decoder.Token`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#Decoder.Token) and [`Decoder.More`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#Decoder.More) ([#135](https://github.com/neilotoole/jsoncolor/issues/135)).
-- ☢️ The `omitzero` ([#88](https://github.com/neilotoole/jsoncolor/issues/88)) and json/v2 `embed` ([#103](https://github.com/neilotoole/jsoncolor/issues/103)) struct tag options.
-- ☢️ `encoding.TextAppender`, and json/v2's `MarshalJSONTo` and `UnmarshalJSONFrom` methods ([#90](https://github.com/neilotoole/jsoncolor/issues/90)).
+- ☢️ The `omitzero` ([#88](https://github.com/neilotoole/jsoncolor/issues/88)) and [`embed`](https://pkg.go.dev/encoding/json/v2) ([#103](https://github.com/neilotoole/jsoncolor/issues/103)) struct tag options.
+- ☢️ Support for values with an `AppendText` ([`encoding.TextAppender`](https://pkg.go.dev/encoding#TextAppender)), [`MarshalJSONTo`](https://pkg.go.dev/encoding/json/v2#MarshalerTo) or [`UnmarshalJSONFrom`](https://pkg.go.dev/encoding/json/v2#UnmarshalerFrom) method ([#90](https://github.com/neilotoole/jsoncolor/issues/90)).
 - Map keys of more types, including floats, interfaces and pointers ([#90](https://github.com/neilotoole/jsoncolor/issues/90), [#107](https://github.com/neilotoole/jsoncolor/issues/107)).
 
 ### Changed
@@ -25,7 +25,7 @@ the codebases have diverged significantly by now.
 - ☢️ Some output, and many error types, messages and offsets, now match `encoding/json`. If your code compares output byte for byte, or checks errors, test it against this release ([#90](https://github.com/neilotoole/jsoncolor/issues/90), [#107](https://github.com/neilotoole/jsoncolor/issues/107), [#116](https://github.com/neilotoole/jsoncolor/issues/116), [#128](https://github.com/neilotoole/jsoncolor/issues/128)).
 - ☢️ Decoding goes on past an error such as a type mismatch, and returns the first, as `encoding/json` does. Previously it stopped at the first error ([#129](https://github.com/neilotoole/jsoncolor/issues/129)).
 - ☢️ A `Decoder` treats its reader's `io.EOF` as `encoding/json` does: after a complete value, it ends the stream. Previously it could read on ([#135](https://github.com/neilotoole/jsoncolor/issues/135)).
-- ☢️ Struct tags are parsed by json/v2's rules, and a field with the `format` option fails to encode or decode, as in `encoding/json` ([#104](https://github.com/neilotoole/jsoncolor/issues/104)).
+- ☢️ Struct tags are parsed as Go 1.27's `encoding/json` parses them, and a struct with a field with the [`format`](https://pkg.go.dev/encoding/json/v2) option fails to encode or decode, as in `encoding/json` ([#104](https://github.com/neilotoole/jsoncolor/issues/104)).
 - ☢️ A `time.Duration` decodes only from a number of nanoseconds, not from a string such as `"1s"` ([#108](https://github.com/neilotoole/jsoncolor/issues/108)).
 - Encoding values with marshaling methods, and some maps, allocates much less ([#99](https://github.com/neilotoole/jsoncolor/issues/99), [#100](https://github.com/neilotoole/jsoncolor/issues/100), [#162](https://github.com/neilotoole/jsoncolor/issues/162)).
 - The changelog moved from `README.md` to `CHANGELOG.md`.

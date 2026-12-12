@@ -22,7 +22,7 @@ From the example [`jc`](./cmd/jc/main.go) app:
 
 ## Usage
 
-Get the package per the normal mechanism (requires Go 1.27+):
+Get the package per the normal mechanism (requires Go `1.27`+):
 
 ```shell
 go get -u github.com/neilotoole/jsoncolor
@@ -167,11 +167,10 @@ import:
   import json "github.com/neilotoole/jsoncolor"
 ```
 
-It tracks Go 1.27's `encoding/json`, which is backed by json/v2, and matches its output,
-decoding and errors apart from rare edge cases. Built with `GOEXPERIMENT=nojsonv2`, `jsoncolor`
-keeps that behavior, except where the standard library's own types, and its `Compact` and
-`Indent`, which `jsoncolor` calls, differ in that mode, and in a few error messages. The
-differences worth knowing:
+It tracks Go `1.27`'s `encoding/json`, and matches its output, decoding and errors apart from
+rare edge cases. Built with `GOEXPERIMENT=nojsonv2`, `jsoncolor` keeps the default behavior,
+except where the standard library's own types, and its `Compact` and `Indent`, which
+`jsoncolor` calls, differ in that mode, and in some errors. The differences worth knowing:
 
 - [`Marshal`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#Marshal) and
   [`MarshalIndent`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#MarshalIndent) are
@@ -202,27 +201,27 @@ $ cat ./testdata/sakila_actor.json | jc
 ## Benchmarks
 
 [`BenchmarkEncode`](./bench_test.go) encodes 10,000 rows of mixed values. Compared with Go
-1.27's `encoding/json`:
+`1.27`'s `encoding/json`:
 
-| Encoder                                          | Single-line | Indented | Allocations      |
-|--------------------------------------------------|------------:|---------:|-----------------:|
-| `jsoncolor`, no color                            |        −68% |     −70% |             −95% |
-| `jsoncolor`, colored                             |        −64% |     −67% |             −95% |
-| `segmentio/encoding` v0.5.4 (upstream, no color) |        −70% |     −59% |             −95% |
-| `nwidger/jsoncolor` v0.3.2                       |       +380% |    +377% | +815% to +1,030% |
+| Encoder                                            | Single-line | Indented | Allocations      |
+|----------------------------------------------------|------------:|---------:|-----------------:|
+| `jsoncolor`, no color                              |        −68% |     −70% |             −95% |
+| `jsoncolor`, colored                               |        −64% |     −67% |             −95% |
+| `segmentio/encoding` `v0.5.4` (upstream, no color) |        −70% |     −59% |             −95% |
+| `nwidger/jsoncolor` `v0.3.2`                       |       +380% |    +377% | +815% to +1,030% |
 
 Each figure is the change against `encoding/json`, in time or in allocations; negative is
 better.
 
 `jsoncolor` indents inline, in one pass, where `encoding/json` indents in a second pass. Go
-1.27's [`encoding/json/v2`](https://pkg.go.dev/encoding/json/v2) performs much better than
+`1.27`'s [`encoding/json/v2`](https://pkg.go.dev/encoding/json/v2) performs much better than
 `encoding/json` and isn't in this comparison; a future `jsoncolor/v2` package will compete with
 it, but isn't available yet.
 
-Measured on an Apple M1 Max with Go 1.27.4 and `jsoncolor` v0.11.0, as the mean of ten 1s runs.
-This is one synthetic document; benchmark your own workload. `BenchmarkCmp` compares `jsoncolor`
-with the [`segmentio/encoding`](https://github.com/segmentio/encoding) upstream it is forked
-from, per value shape.
+Measured on an Apple M1 Max with Go `1.27.4` and `jsoncolor` `v0.11.0`, as the mean of ten 1s
+runs. This is one synthetic document; benchmark your own workload. `BenchmarkCmp` compares
+`jsoncolor` with the [`segmentio/encoding`](https://github.com/segmentio/encoding) upstream it
+is forked from, per value shape.
 
 ## Contributing
 
@@ -232,23 +231,24 @@ To report a security vulnerability, see [`SECURITY.md`](SECURITY.md).
 
 ## CHANGELOG
 
-See [`CHANGELOG.md`](CHANGELOG.md).
+See [`CHANGELOG.md`](CHANGELOG.md), especially before upgrading: it marks each breaking change
+with ☢️.
 
 ### Go versions
 
 Each `jsoncolor` release needs a minimum Go version. Find the Go version your module builds with
 to see which `jsoncolor` to use.
 
-| Your Go version | Use `jsoncolor`    | Support status      | Why?                                                                      |
-|-----------------|------------------|---------------------|---------------------------------------------------------------------------|
-| 1.27 or later   | v0.11.0 or later | Supported           | The current line, which tracks Go 1.27's `encoding/json`.                 |
-| 1.25 or 1.26    | v0.10.x          | Security fixes only | The last line for Go 1.25 and 1.26, and the Go team still supports 1.26.  |
-| 1.17 to 1.24    | v0.7.2           | Unsupported         | The Go team no longer supports these Go versions.                         |
-| 1.16            | v0.6.0           | Unsupported         | The Go team no longer supports this Go version.                           |
+| Your Go version  | Use `jsoncolor`    | Support status      | Why?                                                                           |
+|------------------|--------------------|---------------------|--------------------------------------------------------------------------------|
+| `1.27` or later  | `v0.11.0` or later | Supported           | The current line, which tracks Go `1.27`'s `encoding/json`.                    |
+| `1.25` or `1.26` | `v0.10.x`          | Security fixes only | The last line for Go `1.25` and `1.26`, and the Go team still supports `1.26`. |
+| `1.17` to `1.24` | `v0.7.2`           | Unsupported         | The Go team no longer supports these Go versions.                              |
+| `1.16`           | `v0.6.0`           | Unsupported         | The Go team no longer supports this Go version.                                |
 
-v0.11.0 tracks Go 1.27's `encoding/json`, so it requires Go 1.27. The v0.10 line is the last
-for Go 1.25 and 1.26. To use it, run `go get github.com/neilotoole/jsoncolor@v0.10`, which selects the latest v0.10.x
-release.
+`v0.11.0` tracks Go `1.27`'s `encoding/json`, so it requires Go `1.27`. The `v0.10` line is the
+last for Go `1.25` and `1.26`. To use it, run `go get github.com/neilotoole/jsoncolor@v0.10`,
+which selects the latest `v0.10.x` release.
 
 ## Acknowledgments
 
