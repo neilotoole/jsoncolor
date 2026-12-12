@@ -26,20 +26,19 @@ func New(dst io.Writer, palette *jsoncolor.Colors) *Writer {
 	return &Writer{dst: dst, palette: palette}
 }
 
-// HasPalette reports whether w has a palette configured.
-func HasPalette(w *Writer) bool { return w != nil && w.palette != nil }
-
-// WriteTimeColors writes one complete JSON value, using Time for the string
-// tokens at the confirmed byte offsets in starts.
-func WriteTimeColors(w *Writer, p []byte, starts map[int]struct{}) error {
-	if len(starts) == 0 || !HasPalette(w) || w.runeLen != 0 {
+// WriteMarked writes one complete JSON value through w. A string token that
+// starts at a byte offset in marks takes that mark's color in place of the
+// palette's String color. An empty mark color leaves the token plain. Marks
+// are only honored at a value boundary, so w must not hold a split rune.
+func WriteMarked(w *Writer, p []byte, marks map[int]jsoncolor.Color) error {
+	if len(marks) == 0 || w.palette == nil || w.runeLen != 0 {
 		_, err := w.Write(p)
 		return err
 	}
 	if w.err != nil {
 		return w.err
 	}
-	_, w.err = w.writeTokens(p, starts)
+	_, w.err = w.writeTokens(p, marks)
 	return w.err
 }
 
@@ -109,7 +108,7 @@ func completeUTF8Prefix(p []byte) int {
 	return len(p)
 }
 
-func (w *Writer) writeTokens(p []byte, times map[int]struct{}) (int, error) {
+func (w *Writer) writeTokens(p []byte, marks map[int]jsoncolor.Color) (int, error) {
 	for offset := 0; offset < len(p); {
 		length, kind, err := w.scanner.span(p[offset:])
 		if err != nil {
@@ -117,8 +116,8 @@ func (w *Writer) writeTokens(p []byte, times map[int]struct{}) (int, error) {
 		}
 		color := w.color(kind)
 		if kind == stringToken {
-			if _, ok := times[offset]; ok {
-				color = w.palette.Time
+			if marked, ok := marks[offset]; ok {
+				color = marked
 			}
 		}
 		n, err := w.writeSpan(p[offset:offset+length], color)

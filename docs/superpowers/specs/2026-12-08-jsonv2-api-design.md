@@ -1,7 +1,8 @@
 # jsoncolor: a json/v2-style API — design
 
-- **Status:** draft, with an Option A API preview in `v2/` on this branch
-  and earlier prototypes in `internal/colorwriter` and `internal/v2`.
+- **Status:** draft, with an Option C API preview in `v2/` on this branch
+  (B1's color marshaler plus A's color writer), and earlier prototypes in
+  `internal/colorwriter` and `internal/v2`.
 - **Date:** 2026-12-08, updated after #182 merged on 2026-12-12
 - **Code reference:** `origin/master` at `ccb2b02`
 - **Benchmark baseline:** `v0.11.0` (`9429883`)
@@ -9,6 +10,7 @@
   experiments behind them re-run on 1.27.5 with the same results
 - **Tracking issue:** [#82](https://github.com/neilotoole/jsoncolor/issues/82)
 - **Decisions and the one open question:** section 10.
+- [Option C prototype and user guide](#option-c-in-detail-a-color-marshaler-and-a-color-writer)
 - [Option A prototype and comparison](#option-a-in-detail-a-color-writer)
 - [Option D prototype and Go examples](#option-d-in-detail-colors-as-an-option)
 
@@ -410,7 +412,7 @@ engine, and a v2.0.0 tag that claims stability at once).
 
 The production plan develops the encoder under `jsoncolor/internal/v2`
 and promotes it to `v2/` when the gates pass (section 9). This branch puts
-the Option A preview at `v2/` so a separate Go module can try the public
+the Option C preview at `v2/` so a separate Go module can try the public
 call shape. The preview uses stdlib for encoding and decoding.
 
 **There is no `jsoncolor/jsontext` package** (decided by the maintainer).
@@ -477,8 +479,9 @@ forwards all three to stdlib and exports `Color`, `Colors`, `DefaultColors`,
 
 ### 6.3 How colors are requested (open)
 
-This branch uses Option A for the public API preview. This section shows
-the original alternatives against the same tasks for comparison.
+This branch uses Option C, B1 with A's writer, for the public API preview.
+This section shows the original alternatives against the same tasks for
+comparison.
 
 **Why it needs deciding.** In v1, jsoncolor owns the `Encoder`, so colors
 are a setting on it. json/v2 has no `Encoder` type in the `json` package:
@@ -930,13 +933,14 @@ and standalone stdlib JSON v2 through the writer used `String` for both.
 The same check showed the loss of `Bytes` and `TextMarshaler` colors.
 Stripping the ANSI codes left identical JSON in each case.
 
-The time-color branch prototypes this handoff. Pass a `*ColorWriter`
-directly to `jsoncolor/v2.MarshalWrite`. Stdlib encodes one buffered value
+The time-color branch (`92eeaef`) prototyped this handoff. Pass a
+`*ColorWriter` directly to `jsoncolor/v2.MarshalWrite`. Stdlib encodes one buffered value
 and the prototype confirms time marks by position, path, and emitted
 bytes. This pass covers stdlib's default RFC 3339 time strings. Calls
 with experimental format tags enabled use token colors to avoid stale
 marks from formatted fields that `omitempty` can remove. Caller-supplied
-marshalers run first. [Runnable example](../../../examples/v2-time-color/main.go)
+marshalers run first. Option C replaces the handoff with an explicit
+color marshaler (below).
 
 The release gate applies to an encoding path that has the Go value and
 palette available together. In Option A, `jsoncolor/v2.MarshalWrite`
@@ -1323,6 +1327,81 @@ Against:
 The color writer of option A, with B1, B2 or D built on it as the usual
 way in. Every task above is then covered, at the price of the most API to
 document and to keep stable, and of two ways to do the common thing.
+
+#### Option C in detail: a color marshaler and a color writer
+
+The preview pairs B1 with A's writer, and gives each one job.
+
+```go
+// B1: colors chosen by Go type, for any destination.
+m := json.NewColorMarshaler(palette)
+err := m.MarshalWrite(w, v, jsontext.WithIndent("  "))
+b, err := m.Marshal(v)
+
+// A: token colors for JSON another producer writes.
+err = stdjson.MarshalWrite(json.NewColorWriter(w, palette), v)
+```
+
+- **`ColorMarshaler`** holds a copy of the palette and has `Marshal` and
+  `MarshalWrite` methods with the stdlib signatures. A nil palette, or a
+  nil `*ColorMarshaler`, forwards to stdlib. It has no `MarshalEncode`; a
+  caller-owned `jsontext.Encoder` is colored by giving it the writer.
+- **`ColorWriter`** colors by token only. `jsoncolor/v2.MarshalWrite` no
+  longer inspects its destination, so wrapping the writer changes nothing,
+  and the package-level functions are plain stdlib forwards.
+
+This removes A's silent color change (task 7): there is one route to
+type-aware colors, and it does not depend on the destination. Options stay
+stdlib's own (task 8). Colored `Marshal` works (task 3). Token streaming
+and stdlib's own output keep A's writer (task 5).
+[User guide](../../jsonv2-color-user-guide.md) ·
+[Runnable example](../../../examples/v2-colormarshaler/main.go)
+
+##### How the preview recovers type colors
+
+Stdlib encodes the value into a buffer. jsoncolor joins four marshal
+functions after the caller's (section 6.7): `time.Time`,
+`encoding.TextAppender`, `encoding.TextMarshaler`, and a catch-all for byte
+slices and arrays. Each records a mark at the encoder's output offset and
+declines, so stdlib encodes the value as usual. Text marks skip types with
+a JSON method, which stdlib prefers. Stdlib calls the interface functions
+only where it would call the method, which settles addressability. The
+color pass then applies verified marks: a string token must start at the
+mark's offset and JSON Pointer, and for times and bytes its text must match
+what jsoncolor computes. Otherwise the token keeps its token color.
+
+`TestColorMarshalerMatchesV1` encodes a value with a time, a string of
+the same text, a byte slice, a named byte slice, a `netip.Addr`, a time
+pointer, `[]any` elements, and a map of times. Its output matches v1's
+encoder byte for byte, compact and indented, with distinct `Time`, `Bytes`
+and `TextMarshaler` colors. Other tests cover object names (`Key`), a type
+with both JSON and text methods, a caller marshaler, a `MarshalJSONTo`
+method encoding on its own encoder or on a new one, omitted formatted
+fields, wrapped destinations, and a nil palette. [Tests](../../../v2/colormarshaler_test.go)
+
+Preview limits: format-tagged values get token colors when the format
+experiment is enabled; a value written by user code as JSON gets token
+colors, as in v1; and `MarshalWrite` buffers each value, where decision 5
+calls for streaming.
+
+##### Preview benchmarks
+
+1,024 rows with a time and a byte slice each, colored into a fresh buffer.
+Eight 100 ms samples on Go 1.27.4, macOS arm64, Apple M1 Max, with
+`-cpu=1`, using `DefaultColors`. [Benchmark](../../../v2/bench_test.go)
+
+| Layout | stdlib, plain | writer | marshaler | v1 encoder |
+|---|---:|---:|---:|---:|
+| Compact | 385 µs | 1.35 ms | 4.10 ms | 253 µs |
+| Indented | 683 µs | 1.87 ms | 4.81 ms | 357 µs |
+| Allocations, compact | 3 | 15,379 | 40,074 | 4 |
+
+The marshaler takes 7 to 11 times as long as plain stdlib, and 13 to 16
+times as long as v1. A CPU profile spreads the cost over the color pass,
+the marshal functions' interface conversions for every value, allocation,
+and the verification pass. The preview demonstrates behavior, not speed: the production engine
+of section 6.4 writes colors as it encodes, and v1 shows the speed
+available to it.
 
 #### Summary
 
@@ -1838,9 +1917,9 @@ Suggested order, which the builder may change:
 
 - **How colors are requested** (section 6.3): A, a color writer; B1, a
   configured value; B2, a v1-style `Encoder` in `jsoncolor/v2`; D, an
-  option; C, a combination. The Option A preview exports the writer and
-  palette from `jsoncolor/v2`. The release choice must be settled before
-  promotion.
+  option; C, a combination. The Option C preview exports a color
+  marshaler (B1) and the token color writer (A) from `jsoncolor/v2`. The
+  release choice must be settled before promotion.
 
 ## 11. Left to the builder
 

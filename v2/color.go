@@ -15,7 +15,9 @@ type Color = jsoncolor.Color
 // Colors is a palette for JSON output.
 type Colors = jsoncolor.Colors
 
-// ColorWriter adds terminal colors to JSON written through it. The caller
+// ColorWriter adds terminal colors to JSON written through it. It sees only
+// JSON text, so it colors by token: a time or byte string takes the String
+// color. Use a [ColorMarshaler] for colors chosen by Go type. The caller
 // supplies valid JSON and separates successive values with whitespace.
 type ColorWriter = colorwriter.Writer
 
@@ -23,8 +25,8 @@ type ColorWriter = colorwriter.Writer
 func DefaultColors() *Colors { return jsoncolor.DefaultColors() }
 
 // NewColorWriter wraps w with a writer that colors JSON tokens. It can be used
-// with this package, encoding/json/v2, or a jsontext.Encoder. A nil palette
-// passes bytes through unchanged.
+// with this package, encoding/json/v2, or a jsontext.Encoder, and colors
+// their output the same way. A nil palette passes bytes through unchanged.
 func NewColorWriter(w io.Writer, palette *Colors) *ColorWriter {
 	return colorwriter.New(w, palette)
 }
