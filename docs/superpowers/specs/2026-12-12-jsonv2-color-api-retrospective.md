@@ -1,214 +1,308 @@
-# How jsoncolor/v2 arrived at colors as an option (D)
+# Coloring encoding/json/v2 output: why the palette must travel with the call
 
 - **Date:** 2026-12-12
-- **Companion to:** [the json/v2 API design](2026-12-08-jsonv2-api-design.md), section 6.3
-- **Audience:** anyone asked "how should jsoncolor offer colors for
-  `encoding/json/v2`?" before they spend a week finding the answer below
+- **Project:** [github.com/neilotoole/jsoncolor](https://github.com/neilotoole/jsoncolor)
+- **Audience:** Go programmers designing a library that extends
+  `encoding/json/v2`, and anyone asked to add terminal colors to it
 
-## The answer first
+This is a record of how we chose the API for coloring JSON produced the
+`encoding/json/v2` way, and of the wrong turns we took first. Each wrong
+turn looked reasonable at the time, and each one fails for the same
+reason. We wrote this so the next person can skip them.
 
-jsoncolor colors a value by two things: its JSON token (string, number,
-key, and so on) and its **Go type** (`time.Time` gets `Time`, `[]byte`
-gets `Bytes`, a `MarshalText` value gets `TextMarshaler`). The Go type
-exists only while the value is being encoded. Once JSON bytes exist, a
-`time.Time` and a string holding the same timestamp are identical:
+## Background
+
+### jsoncolor today
+
+jsoncolor is a drop-in replacement for `encoding/json` that can color its
+output for a terminal. The API is `encoding/json`'s, plus a palette on
+the `Encoder`:
+
+```go
+enc := jsoncolor.NewEncoder(os.Stdout)
+enc.SetIndent("", "  ")
+enc.SetColors(jsoncolor.DefaultColors())
+err := enc.Encode(v)
+```
+
+A palette (`*jsoncolor.Colors`) holds one ANSI prefix per kind of output.
+Most fields are chosen by **JSON token**: `Key`, `String`, `Number`,
+`Bool`, `Null`, and the punctuation fields. Three are chosen by **Go
+type**:
+
+| Field | Applies to |
+|---|---|
+| `Time` | a `time.Time` |
+| `Bytes` | a `[]byte`, written as base64 |
+| `TextMarshaler` | a value written by its `MarshalText` or `AppendText` method |
+
+Users rely on these. A timestamp column and a string column print in
+different colors, even when the strings look alike.
+
+### encoding/json/v2
+
+Go 1.25 added `encoding/json/v2` and `encoding/json/jsontext` as an
+experiment (`GOEXPERIMENT=jsonv2`). This work used Go 1.27, where the
+experiment is on by default. The v2 API is shaped differently from v1:
+
+- There is no `Encoder` type in the `json` package. Values are encoded by
+  functions: `Marshal(v, opts...)`, `MarshalWrite(w, v, opts...)`, and
+  `MarshalEncode(enc, v, opts...)`, which encodes onto a
+  `*jsontext.Encoder`.
+- All configuration is per call, through variadic `json.Options`, such as
+  `jsontext.WithIndent("  ")` or `json.Deterministic(true)`. `Options` is
+  an interface that only stdlib can implement. Stdlib panics if it is
+  given an option type it does not know.
+- Custom encoding is done with `MarshalJSONTo(*jsontext.Encoder)` methods
+  or with per-type functions passed through `json.WithMarshalers`.
+
+### The question
+
+What should `github.com/neilotoole/jsoncolor/v2` look like? It had two
+goals, in this order:
+
+1. **Drop-in.** A program using `encoding/json/v2` switches by changing
+   the import. Colored calls look like plain calls with colors added, and
+   `jsoncolor/v2` mixes freely with stdlib: the same options, marshalers,
+   and error types work in both.
+2. **v1 color parity.** For the same palette and value, the colors match
+   v1's, including the three type-based colors.
+
+### The candidates
+
+Every design came down to where the palette lives:
+
+```go
+// The writer: wrap the destination.
+err := json.MarshalWrite(jsoncolor.NewColorWriter(w, palette), v, opts...)
+
+// An option: pass the palette with the other options.
+b, err := jsoncolor.Marshal(v, opts..., jsoncolor.WithColors(palette))
+
+// A configured marshaler: a value that owns the palette and the call.
+b, err := jsoncolor.NewColorMarshaler(palette).Marshal(v, opts...)
+
+// A v1-style Encoder, added to the v2 package.
+enc := jsoncolor.NewEncoder(w)
+enc.SetColors(palette)
+err := enc.Encode(v)
+```
+
+We also considered combining the writer with one of the others.
+
+## The answer
+
+**The palette is an option.** `jsoncolor/v2` re-exports `encoding/json/v2`
+and adds `WithColors`:
+
+```go
+import (
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
+
+	jsoncolor "github.com/neilotoole/jsoncolor/v2"
+)
+
+opts := jsonv2.JoinOptions(jsontext.WithIndent("  "), jsonv2.Deterministic(true))
+plain, err := jsonv2.Marshal(v, opts)                                       // stdlib
+colored, err := jsoncolor.Marshal(v, opts, jsoncolor.WithColors(palette))   // same call, colored
+```
+
+The reason fits in one sentence: **color by Go type can be chosen only
+while the value is being encoded, so jsoncolor must receive the Go value
+and the palette in the same call.** Once JSON bytes exist, a `time.Time`
+and a string holding the same timestamp are the same bytes:
 
 ```json
 {"time":"2026-12-12T18:30:00Z","text":"2026-12-12T18:30:00Z"}
 ```
 
-So **jsoncolor has to meet the value as a Go value, during encoding, not
-afterwards as bytes.** The palette therefore has to arrive with the
-encoding call. json/v2 has exactly one way to configure a call: its
-`Options`. A palette carried in the options is Option D:
+In json/v2, configuration that travels with a call is an option.
+v1's `SetColors` configured the `Encoder`, which was v1's unit of
+configuration. In v2 that unit is the option list.
 
-```go
-colored, err := json.Marshal(v, opts, json.WithColors(palette))
-```
+## The wall
 
-D also meets the project's main goal. `jsoncolor` v1 is a drop-in
-replacement for `encoding/json`: same functions, plus `SetColors` on the
-`Encoder` you already use. json/v2 has no `Encoder` in its `json`
-package, so the setting moves to where v2 keeps settings. Callers swap
-the import and add one option. Every other API shape we tried either
-loses the Go type or changes the call.
+Four facts decide the question. We learned each of them late.
 
-## The wall, stated precisely
+1. **Stdlib json/v2 cannot write color.** It writes only valid JSON. A
+   `WithMarshalers` function that returns ANSI codes around a value is
+   rejected, and codes inside a string are escaped:
 
-These facts settle the question. We met each one late.
-
-1. **Stdlib json/v2 cannot emit color.** It writes only valid JSON. A
-   marshal function that returns ANSI codes around a value fails, and
-   codes inside a string are escaped:
-
-   ```go
-   // Around the value:
-   // json: cannot marshal from Go time.Time: invalid character '\x1b' at start of value
-   // Inside the string:
-   // {"t":"\u001b[35m1970-01-01T00:00:00Z\u001b[0m"}
+   ```text
+   // ANSI codes around the value:
+   json: cannot marshal from Go time.Time: invalid character '\x1b' at start of value
+   // ANSI codes inside the string:
+   {"t":"\u001b[35m1970-01-01T00:00:00Z\u001b[0m"}
    ```
 
-   So no call to `encoding/json/v2.Marshal` can produce colored output, by
-   any design. "Compatible with json/v2" has to mean shared types and
-   options, and the same call shapes, not stdlib producing color.
+   No design can make `encoding/json/v2.Marshal` itself return colored
+   output. "Compatible with json/v2" can only mean shared types and
+   options and the same call shapes. It cannot mean that stdlib colors.
 
-2. **Anything downstream of encoding sees only bytes.** An `io.Writer`, a
-   post-pass over `[]byte`, or a `jsontext.Encoder` destination colors by
-   token. It cannot recover `Time`, `Bytes`, or `TextMarshaler` colors.
+2. **Anything after encoding sees only bytes.** An `io.Writer`, a pass
+   over a `[]byte`, and a `jsontext.Encoder`'s destination can all color
+   by token. None of them can recover the type-based colors.
 
-3. **Types can be recovered only from inside the call.** A hidden
-   marshal function joined after the caller's, through `WithMarshalers`,
-   can record each value's Go type and output offset, then decline so
-   stdlib encodes as usual. A pass afterwards applies the verified marks.
-   That only works if jsoncolor is the one making the call, or is handed
-   something to pass into it.
+3. **Inside the call, types can be recovered.** jsoncolor can append its
+   own function to the caller's `WithMarshalers`, matching `time.Time`,
+   byte slices, and text marshalers. For each value, the function records
+   its Go type and its offset in the output (`jsontext.Encoder.OutputOffset`),
+   then returns `errors.ErrUnsupported`. Stdlib then encodes the value
+   exactly as it would have. A pass over the finished JSON gives each
+   recorded token its type color, but only after checking that a string
+   token really starts at that offset, at the same JSON path, with the
+   expected text. This works only when jsoncolor makes the call itself,
+   or is handed something to pass into it.
 
 4. **json/v2's per-call configuration is `Options`.** A palette that
-   rides with the call is either an option (D) or a receiver that owns the
-   call (B1 and B2). A receiver changes the call shape. An option does
-   not.
+   travels with the call is either an option, or a receiver that owns the
+   call, like the configured marshaler or the Encoder. A receiver changes
+   the call shape. An option does not.
 
-## How we got there, and the mistakes
+## How we got there
 
-### 1. Comparing designs on an implementation that skipped the requirement
+### 1. We compared designs on prototypes that skipped the requirement
 
-The first prototypes of D (`5d3f799`, in `internal/v2`) and A, a color
-writer (`8e4a572`), both colored by **token**: stdlib encoded, then a
-scanner colored the bytes. Times and byte slices got the `String` color
-in both. Preserving v1's type colors had already been decided, but the
-prototypes deferred it as engine work.
+The first prototypes of the option design and of the writer both colored
+by token. Stdlib encoded, then a scanner colored the bytes, so times and
+byte slices got the `String` color in both. Type-based colors were
+already required, but both prototypes left them for later.
 
-With type colors missing from both, the comparison came down to things
-where A looked better. It streams, it colors stdlib's own output and
-`jsontext.Encoder` output, it never makes stdlib panic, and buffered A
-beat D by 5 to 13% in the benchmarks. A became the public preview
-(`a9defcf`).
+With the same gap in both, the comparison turned on things where the
+writer looked better. It streams. It colors output from stdlib and from a
+`jsontext.Encoder`. It never makes stdlib panic. Buffered, it was 5 to 13%
+faster than the option prototype. The writer became the public preview.
 
-**Mistake:** we ranked designs on a dimension where they differed while
-ignoring the one requirement that separates them. The benchmarks
+**Mistake:** we compared designs on what made them different, and left
+out the one requirement that decides between them. The benchmarks
 measured designs that did not yet do the job.
 
-### 2. Treating color as a property of the destination
+### 2. We treated color as a property of the destination
 
-A's model is appealing: color is about the terminal, and the terminal
+The writer is a natural model: color is about the terminal, the terminal
 is the destination, so wrap the destination. That model is right for
-tokens and wrong for types. A separate-module check made the gap
-concrete. With distinct `Time` and `String` colors, v1 colored a
-`time.Time` and an identical string differently. The A preview and stdlib
-through the writer colored both as strings. `Bytes` and `TextMarshaler`
-colors were lost the same way.
+token colors and wrong for type colors. A check from a separate Go
+module showed this. With distinct `Time` and `String` colors, v1 colored
+a `time.Time` and an identical string differently. The writer preview,
+and stdlib through the writer, colored both as strings. `Bytes` and
+`TextMarshaler` colors were lost the same way.
 
 **Mistake:** we asked "where do the bytes go?" before "where does the Go
 type exist?"
 
-### 3. Patching the writer to see types
+### 3. We patched the writer to see types
 
-The next step (`92eeaef`, branch `neilotoole/jsoncolor-jsonv2-time-color`)
-had `jsoncolor/v2.MarshalWrite` recognize a `*ColorWriter` passed
-directly, encode with a type-recording hook, and color times correctly.
-It worked, and a runnable example showed magenta times beside green
-strings.
+Next, `jsoncolor/v2.MarshalWrite` learned to recognize a `*ColorWriter`
+passed to it directly. It then encoded with the recording function from
+fact 3 and colored times correctly. A runnable example showed magenta
+times next to green strings.
 
-But it only worked for that exact call shape. Wrap the writer in
-`bufio.Writer` or `io.MultiWriter` and the detection fails silently: the
-output is still colored, but times turn back into strings. Calling
-stdlib's `MarshalWrite` with the same writer never had type colors at
+It worked for that exact call only. Wrap the writer in a `bufio.Writer`
+or `io.MultiWriter` and the type check fails without a sound: the output
+is still colored, but times are back to the string color. Stdlib's
+`MarshalWrite`, given the same writer, never produced type colors at
 all.
 
-**Mistake:** we smuggled call-time information through a destination
-type check. The colors then depended on how the caller assembled its
-writers, a fact the caller cannot see.
+**Mistake:** we passed call-time information through a type check on the
+destination. The colors then depended on how the caller had assembled its
+writers, which the caller cannot see.
 
-### 4. Fixing type colors by giving up the goal
+### 4. We fixed type colors by giving up the goal
 
-Seeing that the palette must come with the call, we recommended Option
-C: a `ColorMarshaler` that owns the call (B1), plus the writer for
-token streams (`2404ad4`, branch `neilotoole/jsoncolor-jsonv2-option-c`):
+Once we saw that the palette has to come with the call, we recommended
+the configured marshaler, with the writer kept for token streams:
 
 ```go
-m := json.NewColorMarshaler(palette)
+m := jsoncolor.NewColorMarshaler(palette)
 err := m.MarshalWrite(w, v, opts...)
 ```
 
-It got everything right on type colors: byte-identical output to v1's
-encoder, compact and indented, through any wrapped writer. But it
-changes every colored call from `json.MarshalWrite(...)` to
-`m.MarshalWrite(...)`. That is not a drop-in replacement for json/v2,
-which was the primary goal. We had ranked D's failure mode, a panic when
-a `WithColors` option list reaches stdlib, above the goal itself.
+On colors it was right. Its output matched v1's encoder byte for byte,
+compact and indented, through any wrapped writer. But every colored call
+changed from `json.MarshalWrite(...)` to `m.MarshalWrite(...)`, which is
+not drop-in, the first goal. We had weighed the option design's one
+failure, a panic when an option list containing `WithColors` reaches
+stdlib, more heavily than that goal.
 
-We also first described the choice as "an explicit type-aware encoder",
-which read like B2 and had to be explained again.
+We first described this design as "an explicit type-aware encoder." That
+sounded like the v1-style Encoder, and had to be explained again.
 
-**Mistake:** we ranked secondary safety properties above the primary
-requirement, and did not state the ranking, so the trade went
-unexamined.
+**Mistake:** we put secondary safety properties above the main goal, and
+did not write the ranking down, so nobody examined the trade.
 
-### 5. Examples that avoided the hard case
+### 5. Our examples avoided the hard case
 
-The examples imported only `jsoncolor/v2`. That made every snippet look
-fine and never tested the claim of compatibility with stdlib. When the
-maintainer asked for an example importing both packages and colorizing
-`jsonv2.Marshal`, the only honest answer took two steps, an encode then
-a token pass, and the time came out green like the string. Running that
-example exposed the problem in a way prose had not.
+Every example imported only `jsoncolor/v2`. Each snippet looked fine, and
+none tested compatibility with stdlib. Then the maintainer asked for an
+example importing both packages that colors the output of
+`jsonv2.Marshal`. The only honest version took two steps: encode with
+stdlib, then pass the bytes through the color writer. The time came out
+in the string color. Running that example exposed the problem in a way
+the design text had not.
 
-**Mistake:** we never wrote the example a skeptical user would write
-first, with stdlib and jsoncolor side by side.
+**Mistake:** we never wrote the example a skeptical user writes first,
+with stdlib and jsoncolor side by side.
 
-## Why D, and what D still costs
+## What the option design still costs
 
-D keeps every json/v2 signature. Uncolored calls forward to stdlib
-unchanged, and colored calls go through jsoncolor, which sees the Go
-values and applies v1's type colors. Because the types are stdlib's own,
-options, marshalers, and errors move freely between the packages. The
-type-recording hooks, their verification, and the v1 parity test built
-for Option C move to D's `Marshal` and `MarshalWrite` without change.
+The option design keeps every json/v2 signature. Calls without a palette
+forward to stdlib, and calls with one go through jsoncolor, which sees
+the Go values and applies v1's type colors. The types are stdlib's own,
+so options, marshalers, and errors move freely between the two packages.
+The recording function, its checks, and the v1 parity test carry over
+from the configured-marshaler prototype unchanged.
 
-The cost is a shared option list. An option list containing `WithColors`
-makes stdlib panic, because stdlib panics on option types it doesn't
-know. Two responses:
+The cost is **shared option lists**. Stdlib panics on option types it
+doesn't know, so an option list containing `WithColors` panics if it is
+passed to stdlib. There are two ways to handle that:
 
-- **Document it.** The panic is loud, not silent. It occurs only when one
-  option list goes to both packages. Keep `WithColors` out of shared
-  lists. This is the starting point.
-- **Carry the palette in an option slot stdlib already accepts**, such as
-  a jsoncolor marker in the `WithUnmarshalers` slot, which `Marshal`
-  ignores. Stdlib would then write plain JSON, which is correct. The
-  catch is that `WithColors` would silently replace any unmarshalers
-  earlier in the same list. That is worse than a panic, so this waits for
-  evidence that shared lists are common.
+- **Document it.** The panic is loud, not silent, and happens only when
+  one list goes to both packages. Keep `WithColors` out of shared lists.
+  We start here.
+- **Hide the palette in an option stdlib accepts.** For example, a
+  jsoncolor marker could go in the `WithUnmarshalers` slot, which
+  `Marshal` ignores. Stdlib would then write plain JSON, which is correct.
+  But a later `WithColors` would silently replace any unmarshalers set
+  earlier in the same list. That is worse than a panic, so we would do it
+  only if shared lists prove common.
 
-The color writer stays for the one case D cannot cover: output a caller's
-own `jsontext.Encoder` writes token by token. It colors by token, and its
-documentation says so.
+The color writer stays for the one case an option cannot cover: output
+that a caller's own `jsontext.Encoder` writes token by token. It colors
+by token, and its documentation says so.
 
-## For the next person asked this question
+## For the next person
 
 1. **Write the parity test first.** Encode a `time.Time` next to a string
-   holding the same text, with distinct `Time` and `String` colors.
-   Compare against v1. Any design that fails this test is out, whatever
-   its benchmarks say.
-2. **Find where the Go type exists before deciding where the color goes.**
-   Color by type can be applied only where the type is known: inside
-   encoding.
-3. **Write the side-by-side example early**: stdlib imported as `jsonv2`,
-   jsoncolor as `jsoncolor`, the same options passed to both. If the
-   colored call doesn't look like the plain one, the design isn't
+   holding the same text, with distinct `Time` and `String` colors, and
+   compare with v1. Any design that fails is out, whatever its benchmarks
+   say.
+2. **Find where the Go type exists before deciding where color is
+   applied.** Color by type can be applied only where the type is known,
+   which is inside encoding.
+3. **Write the side-by-side example early.** Import stdlib as `jsonv2` and
+   your package as `jsoncolor`, and pass the same options to both. If the
+   colored call doesn't look like the plain one, the design is not
    drop-in.
-4. **Rank the requirements in writing.** Here: v1 color parity and
-   drop-in call shape first, then failure modes, then speed.
-5. **Don't benchmark a design that doesn't yet meet the requirements.**
-   The prototype numbers that favored A measured designs without type
-   colors.
+4. **Rank the requirements in writing.** Here: color parity and drop-in
+   call shape first, then how each design fails, then speed.
+5. **Benchmark only designs that meet the requirements.** Our early
+   numbers favored the writer because neither prototype did the hard
+   part.
 
 ## References
 
+Commits in [neilotoole/jsoncolor](https://github.com/neilotoole/jsoncolor):
+
 | Commit | Branch | What it was |
 |---|---|---|
-| `5d3f799` | `neilotoole/jsoncolor-jsonv2` | D prototype with token colors |
-| `8e4a572` | `neilotoole/jsoncolor-jsonv2-option-a` | A prototype with token colors |
-| `a9defcf` | `neilotoole/jsoncolor-jsonv2-public-api` | Public A preview and benchmarks |
-| `92eeaef` | `neilotoole/jsoncolor-jsonv2-time-color` | Type-aware time colors through a directly passed writer |
-| `2404ad4` | `neilotoole/jsoncolor-jsonv2-option-c` | Option C: `ColorMarshaler` and token writer, with v1 parity |
-| `d585d73` | `neilotoole/jsoncolor-jsonv2-option-c` | Stdlib interop tests and example |
+| `5d3f799` | `neilotoole/jsoncolor-jsonv2` | Option prototype, token colors only |
+| `8e4a572` | `neilotoole/jsoncolor-jsonv2-option-a` | Writer prototype, token colors only |
+| `a9defcf` | `neilotoole/jsoncolor-jsonv2-public-api` | Public writer preview and benchmarks |
+| `92eeaef` | `neilotoole/jsoncolor-jsonv2-time-color` | Time colors through a writer passed directly |
+| `2404ad4` | `neilotoole/jsoncolor-jsonv2-option-c` | Configured marshaler plus writer, matching v1 |
+| `d585d73` | `neilotoole/jsoncolor-jsonv2-option-c` | Tests and example using stdlib alongside jsoncolor |
+
+The [design document](2026-12-08-jsonv2-api-design.md) labels the
+candidates: A for the writer, B1 for the configured marshaler, B2 for the
+v1-style Encoder, C for a combination, and D for the option.
