@@ -7,8 +7,8 @@ Guidance for AI agents working in this repository.
 - Only tag, push a tag, or create a GitHub Release when the maintainer asks.
 - A release is an annotated `vX.Y.Z` tag pushed to `origin`, and a GitHub Release for that tag.
 - Before tagging, rename the `## [Unreleased]` heading in `CHANGELOG.md` to
-  `## [vX.Y.Z](https://github.com/neilotoole/jsoncolor/releases/tag/vX.Y.Z)`, and bump the
-  README's release badge.
+  `## [vX.Y.Z](https://github.com/neilotoole/jsoncolor/releases/tag/vX.Y.Z)`. The README's
+  release badge follows the latest GitHub Release by itself.
 - The GitHub Release's notes are the body of that version's section of `CHANGELOG.md`: from under
   its `## ` heading to the next `## ` heading, without the heading itself, and with relative
   links made absolute. Create it after the tag is pushed, with
