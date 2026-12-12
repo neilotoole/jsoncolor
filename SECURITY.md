@@ -4,10 +4,10 @@
 
 Only the latest minor release line receives security fixes.
 
-| Version  | Supported          |
-| -------- | ------------------ |
-| v0.9.x   | :white_check_mark: |
-| < v0.9.0 | :x:                |
+| Version   | Supported          |
+| --------- | ------------------ |
+| v0.10.x   | :white_check_mark: |
+| < v0.10.0 | :x:                |
 
 ## Reporting a Vulnerability
 
