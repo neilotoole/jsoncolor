@@ -206,7 +206,6 @@ $ cat ./testdata/sakila_actor.json | jc
 
 | Encoder                    | Single-line | Indented | Allocations       |
 |----------------------------|------------:|---------:|------------------:|
-| `encoding/json`            | —           | —        | —                 |
 | `jsoncolor`                | −71%        | −70%     | −95%              |
 | `jsoncolor`, colored       | −64%        | −67%     | −95%              |
 | `nwidger/jsoncolor` v0.3.2 | +336%       | +350%    | +815% to +1,030%  |
