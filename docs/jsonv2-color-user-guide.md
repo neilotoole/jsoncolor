@@ -114,18 +114,45 @@ func writeReport(w io.Writer, report any, useColor bool) error {
 }
 ```
 
-## Share options with encoding/json/v2
+## Use alongside encoding/json/v2
 
-The palette belongs to the `ColorMarshaler`, so an option list holds only
-JSON v2 options. You can pass the same list to `encoding/json/v2`, to
-`jsoncolor/v2`, or to `jsontext.NewEncoder`.
+Every type in `jsoncolor/v2` is Go's own: `Options`, `Marshalers`,
+`MarshalerTo`, `SemanticError`, and the rest are aliases. Import both
+packages and mix them freely.
 
 ```go
-if err := stdjson.MarshalWrite(file, report, reportLayout); err != nil {
+import (
+	"encoding/json/jsontext"
+	jv2 "encoding/json/v2"
+
+	json "github.com/neilotoole/jsoncolor/v2"
+)
+
+// Options built with either package work with both.
+layout := jv2.JoinOptions(jsontext.WithIndent("  "), jv2.Deterministic(true))
+if err := jv2.MarshalWrite(file, report, layout); err != nil { // Plain, to a file.
 	return err
 }
-return m.MarshalWrite(os.Stdout, report, reportLayout)
+return m.MarshalWrite(os.Stdout, report, layout) // Colored, to the terminal.
 ```
+
+- **Options and marshalers** from `jv2`, such as `jv2.WithMarshalers`, work
+  in a colored call. Options from `jsoncolor/v2` work in a `jv2` call, and
+  `jv2.GetOption` reads them. The palette is not an option, so no option
+  list can surprise stdlib.
+- **Methods that call `jv2`.** A `MarshalJSONTo` method that encodes with
+  `jv2.MarshalEncode` on the encoder it is given keeps the type colors. A
+  `MarshalJSON` method that returns bytes from `jv2.Marshal`, and a
+  `jsontext.Value`, are already JSON, so they get token colors.
+- **Errors** are stdlib's types, so `errors.As(err, new(*jv2.SemanticError))`
+  works on a `ColorMarshaler`'s errors.
+- **Function values.** `m.Marshal` has the type of `jv2.Marshal`, and
+  `m.MarshalWrite` has the type of `jv2.MarshalWrite`, so either can be
+  passed where a stdlib function is expected.
+- **Stdlib output** can't carry type colors, because `jv2` never sees the
+  palette. Through a `ColorWriter`, it gets token colors (see below).
+- **Colored output is not JSON.** Decode the plain output, not the colored
+  bytes.
 
 ## Write through a buffered writer
 
