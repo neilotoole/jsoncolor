@@ -263,14 +263,19 @@ See [`CHANGELOG.md`](CHANGELOG.md).
 
 ### Go versions
 
-| jsoncolor          | Go             |
-|--------------------|----------------|
-| v0.11.0 and later  | 1.27 or later  |
-| v0.8.0 to v0.10.x  | 1.25 or later  |
-| v0.7.2             | 1.17 or later  |
-| v0.7.1 and earlier | 1.16 or later  |
+Each jsoncolor release needs a minimum Go version. Find the Go version your module builds with
+to see which jsoncolor to use.
 
-v0.11.0 tracks Go 1.27's json/v2-backed `encoding/json`. On Go 1.25 or 1.26, use v0.10.x.
+| Your Go version | Use jsoncolor     |
+|-----------------|-------------------|
+| 1.27 or later   | v0.11.0 or later  |
+| 1.25 or 1.26    | v0.10.x           |
+| 1.17 to 1.24    | v0.7.2            |
+| 1.16            | v0.7.1            |
+
+v0.11.0 tracks Go 1.27's `encoding/json`, which is backed by json/v2, so it can't build with
+older Go. The v0.10 line is the last for Go 1.25 and 1.26. To pin to it, run
+`go get github.com/neilotoole/jsoncolor@v0.10`, which picks the latest v0.10.x release.
 
 ## Acknowledgments
 
