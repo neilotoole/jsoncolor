@@ -82,5 +82,5 @@ opening a public issue.
 ## Releases
 
 Maintainers cut a release by pushing an annotated `vX.Y.Z` tag to `origin` and publishing a
-GitHub Release for it, with that version's section of [`CHANGELOG.md`](CHANGELOG.md) as its
-notes. [`CHANGELOG.md`](CHANGELOG.md) is the human-readable changelog.
+GitHub Release for it, with that version's section of [`CHANGELOG.md`](CHANGELOG.md), the
+human-readable changelog, as its notes.

@@ -4,8 +4,13 @@ Guidance for AI agents working in this repository.
 
 ## Releases
 
+- Only tag, push a tag, or create a GitHub Release when the maintainer asks.
 - A release is an annotated `vX.Y.Z` tag pushed to `origin`, and a GitHub Release for that tag.
-- Add an entry for each release to `CHANGELOG.md`. The GitHub Release's notes are that version's
-  section of `CHANGELOG.md`.
-- Create the GitHub Release, with `gh release create vX.Y.Z --notes-file <file>`, after the tag is
-  pushed.
+- Before tagging, rename the `## [Unreleased]` heading in `CHANGELOG.md` to
+  `## [vX.Y.Z](https://github.com/neilotoole/jsoncolor/releases/tag/vX.Y.Z)`, and bump the
+  README's release badge.
+- The GitHub Release's notes are the body of that version's section of `CHANGELOG.md`: from under
+  its `## ` heading to the next `## ` heading, without the heading itself, and with relative
+  links made absolute. Create it after the tag is pushed, with
+  `gh release create vX.Y.Z --verify-tag --notes-file <file>`, so that a missing tag fails
+  rather than being created on the default branch.
