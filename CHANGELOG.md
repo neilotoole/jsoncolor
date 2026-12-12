@@ -10,7 +10,7 @@ the codebases have diverged significantly by now.
 
 ## [Unreleased](https://github.com/neilotoole/jsoncolor/compare/v0.10.1...HEAD)
 
-`jsoncolor` now tracks Go 1.27's [`encoding/json`](https://pkg.go.dev/encoding/json), which is backed by json/v2, and requires Go 1.27. Output, decoding and errors closely follow its default behavior, apart from the differences under [Relationship to `encoding/json`](README.md#relationship-to-encodingjson). Encoding is about as fast as in v0.10.1 ([#126](https://github.com/neilotoole/jsoncolor/issues/126)). This release includes the fixes in v0.10.2.
+`jsoncolor` now tracks Go 1.27's [`encoding/json`](https://pkg.go.dev/encoding/json), which is backed by json/v2, and requires Go 1.27. Output, decoding and errors closely follow its default behavior, apart from the differences under [Relationship to `encoding/json`](https://github.com/neilotoole/jsoncolor#relationship-to-encodingjson). Encoding is about as fast as in v0.10.1 ([#126](https://github.com/neilotoole/jsoncolor/issues/126)). This release includes the fixes in v0.10.2.
 
 ### Added
 
