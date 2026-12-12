@@ -194,8 +194,9 @@ import:
 
 It tracks Go 1.27's `encoding/json`, which is backed by json/v2, and matches its output,
 decoding and errors apart from rare edge cases. Built with `GOEXPERIMENT=nojsonv2`, jsoncolor
-keeps that behavior, except where the standard library's own types, and its `Compact`, `Indent`
-and `HTMLEscape`, which jsoncolor calls, differ in that mode. The differences worth knowing:
+keeps that behavior, except where the standard library's own types, and its `Compact` and
+`Indent`, which jsoncolor calls, differ in that mode, and in a few error messages. The
+differences worth knowing:
 
 - [`Marshal`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#Marshal) and
   [`MarshalIndent`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#MarshalIndent) are
@@ -209,7 +210,7 @@ and `HTMLEscape`, which jsoncolor calls, differ in that mode. The differences wo
 - On malformed input, `Unmarshal` can leave the target partly or wholly decoded, where
   `encoding/json` checks the whole input first and leaves it untouched. A `Decoder` checks each
   value before decoding it, as `encoding/json` does.
-- A `Decoder` drops long runs of whitespace between the values or tokens it reads, rather
+- A `Decoder` drops long runs of whitespace while it looks for the next value or token, rather
   than buffering them ([#144](https://github.com/neilotoole/jsoncolor/issues/144)).
 
 ## Example app: `jc`
