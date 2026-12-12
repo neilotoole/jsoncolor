@@ -68,6 +68,9 @@ const (
 
 // ParseFlags is a type used to represent configuration options that can be
 // applied when parsing json input.
+//
+// Bits 15 to 30 hold the decoder's own state (see decodeInternalFlags),
+// which Parse ignores in the flags it's given, so new flags go below them.
 type ParseFlags int
 
 const (
@@ -120,6 +123,14 @@ const (
 // construct an [Indenter] via [NewIndenter] to indent the output. The clrs
 // argument may be nil to disable colorization.
 func Append(b []byte, x interface{}, flags AppendFlags, clrs *Colors, indentr *Indenter) ([]byte, error) {
+	return encoder{flags: flags &^ appendInternalFlags, clrs: clrs, indentr: indentr}.appendValue(b, x)
+}
+
+// appendValue is Append, for a value that e encodes within another, such as
+// one in an interface: it keeps e's own state (see appendInternalFlags and
+// cycleSet).
+func (e encoder) appendValue(b []byte, x interface{}) ([]byte, error) {
+	clrs, indentr := e.clrs, e.indentr
 	if x == nil {
 		// Special case for nil values because it makes the rest of the code
 		// simpler to assume that it won't be seeing nil pointers.
@@ -136,7 +147,7 @@ func Append(b []byte, x interface{}, flags AppendFlags, clrs *Colors, indentr *I
 		c = constructCachedCodec(t, cache)
 	}
 
-	b, err := c.encode(encoder{flags: flags, clrs: clrs, indentr: indentr}, b, p)
+	b, err := c.encode(e, b, p)
 	if err != nil && indentr != nil {
 		// A failed encode can return from inside a push/pop pair, leaving
 		// the Indenter at a stale depth that would poison later calls, since
@@ -201,7 +212,11 @@ func marshalPooled(x interface{}, indentr *Indenter) ([]byte, error) {
 
 // Unmarshal is documented at https://golang.org/pkg/encoding/json/#Unmarshal
 func Unmarshal(b []byte, x interface{}) error {
-	r, err := Parse(b, x, 0)
+	// As Parse does, without its call.
+	r, err := parse(b, x, 0)
+	if err != nil {
+		err = finishTypeErrorPath(err)
+	}
 	if len(r) != 0 {
 		var e *SyntaxError
 		if !errors.As(err, &e) {
@@ -217,11 +232,23 @@ func Unmarshal(b []byte, x interface{}) error {
 // Parse behaves like Unmarshal but the caller can pass a set of flags to
 // configure the parsing behavior.
 func Parse(b []byte, x interface{}, flags ParseFlags) ([]byte, error) {
+	r, err := parse(b, x, flags&^decodeInternalFlags)
+	if err != nil {
+		err = finishTypeErrorPath(err)
+	}
+	return r, err
+}
+
+// parse is Parse, for a value at the depth that flags holds, which a
+// decoder that decodes into an interface holding a pointer passes on. An
+// *UnmarshalTypeError's path is left in a *pathTypeError, for the decoders
+// around the value to add to.
+func parse(b []byte, x interface{}, flags ParseFlags) ([]byte, error) {
 	t := reflect.TypeOf(x)
 	p := (*iface)(unsafe.Pointer(&x)).ptr
 
 	if t == nil || p == nil || t.Kind() != reflect.Pointer {
-		_, r, err := parseValue(skipSpaces(b))
+		_, r, err := parseValueAt(skipSpaces(b), decoder{flags: flags}.depth())
 		r = skipSpaces(r)
 		if err != nil {
 			return r, err
@@ -274,7 +301,11 @@ func (dec *Decoder) Decode(v interface{}) error {
 	if err != nil {
 		return err
 	}
-	_, err = Parse(raw, v, dec.flags)
+	// As Parse does, without its call: the Decoder's flags are only those
+	// its methods set.
+	if _, err = parse(raw, v, dec.flags); err != nil {
+		err = finishTypeErrorPath(err)
+	}
 	return err
 }
 
@@ -292,12 +323,12 @@ func (dec *Decoder) readValue() (v []byte, err error) {
 	for {
 		if len(dec.remain) != 0 {
 			v, r, err = parseValue(dec.remain)
-			if err == nil {
+			if err == nil && dec.complete(v, r) {
 				dec.remain, n = skipSpacesN(r)
 				dec.inputOffset += int64(len(v) + n)
 				return v, nil
 			}
-			if len(r) != 0 {
+			if err != nil && len(r) != 0 {
 				// Parsing of the next JSON value stopped at a position other
 				// than the end of the input buffer, which indicaates that a
 				// syntax error was encountered.
@@ -339,6 +370,19 @@ func (dec *Decoder) readValue() (v []byte, err error) {
 		dec.err = err
 	}
 }
+
+// complete reports whether v, a value parsed from the input read so far,
+// with r after it, is the whole value. A number that ends at the end of the
+// input read so far may go on in input not read yet: it's taken only once
+// the input ends. Taken earlier, a number split by the end of the read
+// buffer was decoded as two values. Every other kind of value is complete
+// when its last byte is read.
+func (dec *Decoder) complete(v, r []byte) bool {
+	return len(r) != 0 || dec.err != nil || !isNumberStart(v[0])
+}
+
+// isNumberStart reports whether c starts a JSON number.
+func isNumberStart(c byte) bool { return c == '-' || ('0' <= c && c <= '9') }
 
 // DisallowUnknownFields is documented at https://golang.org/pkg/encoding/json/#Decoder.DisallowUnknownFields
 func (dec *Decoder) DisallowUnknownFields() { dec.flags |= DisallowUnknownFields }

@@ -18,7 +18,7 @@ func (d decoder) decodeNull(b []byte, _ unsafe.Pointer) ([]byte, error) {
 	if hasNullPrefix(b) {
 		return b[4:], nil
 	}
-	return inputError(b, nullType)
+	return d.inputError(b, nullType)
 }
 
 func (d decoder) decodeBool(b []byte, p unsafe.Pointer) ([]byte, error) {
@@ -35,7 +35,7 @@ func (d decoder) decodeBool(b []byte, p unsafe.Pointer) ([]byte, error) {
 		return b[4:], nil
 
 	default:
-		return inputError(b, boolType)
+		return d.inputError(b, boolType)
 	}
 }
 
@@ -44,7 +44,7 @@ func (d decoder) decodeInt(b []byte, p unsafe.Pointer) ([]byte, error) {
 		return b[4:], nil
 	}
 
-	v, r, err := parseInt(b, intType)
+	v, r, err := parseInt(b, intType, d.depth())
 	if err != nil {
 		return r, err
 	}
@@ -58,7 +58,7 @@ func (d decoder) decodeInt8(b []byte, p unsafe.Pointer) ([]byte, error) {
 		return b[4:], nil
 	}
 
-	v, r, err := parseInt(b, int8Type)
+	v, r, err := parseInt(b, int8Type, d.depth())
 	if err != nil {
 		return r, err
 	}
@@ -76,7 +76,7 @@ func (d decoder) decodeInt16(b []byte, p unsafe.Pointer) ([]byte, error) {
 		return b[4:], nil
 	}
 
-	v, r, err := parseInt(b, int16Type)
+	v, r, err := parseInt(b, int16Type, d.depth())
 	if err != nil {
 		return r, err
 	}
@@ -94,7 +94,7 @@ func (d decoder) decodeInt32(b []byte, p unsafe.Pointer) ([]byte, error) {
 		return b[4:], nil
 	}
 
-	v, r, err := parseInt(b, int32Type)
+	v, r, err := parseInt(b, int32Type, d.depth())
 	if err != nil {
 		return r, err
 	}
@@ -112,7 +112,7 @@ func (d decoder) decodeInt64(b []byte, p unsafe.Pointer) ([]byte, error) {
 		return b[4:], nil
 	}
 
-	v, r, err := parseInt(b, int64Type)
+	v, r, err := parseInt(b, int64Type, d.depth())
 	if err != nil {
 		return r, err
 	}
@@ -126,7 +126,7 @@ func (d decoder) decodeUint(b []byte, p unsafe.Pointer) ([]byte, error) {
 		return b[4:], nil
 	}
 
-	v, r, err := parseUint(b, uintType)
+	v, r, err := parseUint(b, uintType, d.depth())
 	if err != nil {
 		return r, err
 	}
@@ -140,7 +140,7 @@ func (d decoder) decodeUintptr(b []byte, p unsafe.Pointer) ([]byte, error) {
 		return b[4:], nil
 	}
 
-	v, r, err := parseUint(b, uintptrType)
+	v, r, err := parseUint(b, uintptrType, d.depth())
 	if err != nil {
 		return r, err
 	}
@@ -154,7 +154,7 @@ func (d decoder) decodeUint8(b []byte, p unsafe.Pointer) ([]byte, error) {
 		return b[4:], nil
 	}
 
-	v, r, err := parseUint(b, uint8Type)
+	v, r, err := parseUint(b, uint8Type, d.depth())
 	if err != nil {
 		return r, err
 	}
@@ -172,7 +172,7 @@ func (d decoder) decodeUint16(b []byte, p unsafe.Pointer) ([]byte, error) {
 		return b[4:], nil
 	}
 
-	v, r, err := parseUint(b, uint16Type)
+	v, r, err := parseUint(b, uint16Type, d.depth())
 	if err != nil {
 		return r, err
 	}
@@ -190,7 +190,7 @@ func (d decoder) decodeUint32(b []byte, p unsafe.Pointer) ([]byte, error) {
 		return b[4:], nil
 	}
 
-	v, r, err := parseUint(b, uint32Type)
+	v, r, err := parseUint(b, uint32Type, d.depth())
 	if err != nil {
 		return r, err
 	}
@@ -208,7 +208,7 @@ func (d decoder) decodeUint64(b []byte, p unsafe.Pointer) ([]byte, error) {
 		return b[4:], nil
 	}
 
-	v, r, err := parseUint(b, uint64Type)
+	v, r, err := parseUint(b, uint64Type, d.depth())
 	if err != nil {
 		return r, err
 	}
@@ -224,12 +224,12 @@ func (d decoder) decodeFloat32(b []byte, p unsafe.Pointer) ([]byte, error) {
 
 	v, r, err := parseNumber(b)
 	if err != nil {
-		return inputError(b, float32Type)
+		return d.inputError(b, float32Type)
 	}
 
 	f, err := strconv.ParseFloat(*(*string)(unsafe.Pointer(&v)), 32)
 	if err != nil {
-		return inputError(b, float32Type)
+		return d.inputError(b, float32Type)
 	}
 
 	*(*float32)(p) = float32(f)
@@ -243,12 +243,12 @@ func (d decoder) decodeFloat64(b []byte, p unsafe.Pointer) ([]byte, error) {
 
 	v, r, err := parseNumber(b)
 	if err != nil {
-		return inputError(b, float64Type)
+		return d.inputError(b, float64Type)
 	}
 
 	f, err := strconv.ParseFloat(*(*string)(unsafe.Pointer(&v)), 64)
 	if err != nil {
-		return inputError(b, float64Type)
+		return d.inputError(b, float64Type)
 	}
 
 	*(*float64)(p) = f
@@ -262,7 +262,7 @@ func (d decoder) decodeNumber(b []byte, p unsafe.Pointer) ([]byte, error) {
 
 	v, r, err := parseNumber(b)
 	if err != nil {
-		return inputError(b, numberType)
+		return d.inputError(b, numberType)
 	}
 
 	if (d.flags & DontCopyNumber) != 0 {
@@ -282,7 +282,7 @@ func (d decoder) decodeString(b []byte, p unsafe.Pointer) ([]byte, error) {
 	s, r, isNew, err := parseStringUnquote(b, nil)
 	if err != nil {
 		if len(b) == 0 || b[0] != '"' {
-			return inputError(b, stringType)
+			return d.inputError(b, stringType)
 		}
 		return r, err
 	}
@@ -303,10 +303,12 @@ func (d decoder) decodeFromString(b []byte, p unsafe.Pointer, decode decodeFunc)
 
 	v, b, _, err := parseStringUnquote(b, nil)
 	if err != nil {
-		return inputError(v, stringType)
+		return d.inputError(v, stringType)
 	}
 
-	if v, err = decode(d, v, p); err != nil {
+	// The string holds a JSON value of its own, which isn't part of the
+	// input around it: its depth starts at 0.
+	if v, err = decode(decoder{flags: d.flags &^ decodeInternalFlags}, v, p); err != nil {
 		return b, err
 	}
 
@@ -352,7 +354,7 @@ func (d decoder) decodeFromStringToInt(b []byte, p unsafe.Pointer, t reflect.Typ
 
 	v, b, _, err := parseStringUnquote(b, nil)
 	if err != nil {
-		return inputError(v, t)
+		return d.inputError(v, t)
 	}
 
 	if hasLeadingZeroes(v) {
@@ -375,7 +377,8 @@ func (d decoder) decodeFromStringToInt(b []byte, p unsafe.Pointer, t reflect.Typ
 	}
 
 	var r []byte
-	if r, err = decode(d, v, p); err != nil {
+	// As in decodeFromString, the string holds a JSON value of its own.
+	if r, err = decode(decoder{flags: d.flags &^ decodeInternalFlags}, v, p); err != nil {
 		var e *SyntaxError
 		if errors.As(err, &e) {
 			if hasPrefix(v, "-") {
@@ -409,7 +412,7 @@ func (d decoder) decodeBytes(b []byte, p unsafe.Pointer) ([]byte, error) {
 	}
 
 	if len(b) < 2 {
-		return inputError(b, bytesType)
+		return d.inputError(b, bytesType)
 	}
 
 	if b[0] != '"' {
@@ -417,14 +420,14 @@ func (d decoder) decodeBytes(b []byte, p unsafe.Pointer) ([]byte, error) {
 		if len(b) > 0 && b[0] == '[' {
 			return d.decodeSlice(b, p, 1, bytesType, decoder.decodeUint8)
 		}
-		return inputError(b, bytesType)
+		return d.inputError(b, bytesType)
 	}
 
 	// The input string contains escaped sequences, we need to parse it before
 	// decoding it to match the encoding/json package behvaior.
 	src, r, _, err := parseStringUnquote(b, nil)
 	if err != nil {
-		return inputError(b, bytesType)
+		return d.inputError(b, bytesType)
 	}
 
 	dst := make([]byte, base64.StdEncoding.DecodedLen(len(src)))
@@ -448,9 +451,9 @@ func (d decoder) decodeDuration(b []byte, p unsafe.Pointer) ([]byte, error) {
 	// flexible on how durations are formatted, but for the time being, it's
 	// been punted to go2 at the earliest: https://github.com/golang/go/issues/4712
 	if len(b) > 0 && b[0] != '"' {
-		v, r, err := parseInt(b, durationType)
+		v, r, err := parseInt(b, durationType, d.depth())
 		if err != nil {
-			return inputError(b, int32Type)
+			return d.inputError(b, int32Type)
 		}
 
 		*(*time.Duration)(p) = time.Duration(v)
@@ -458,19 +461,19 @@ func (d decoder) decodeDuration(b []byte, p unsafe.Pointer) ([]byte, error) {
 	}
 
 	if len(b) < 2 || b[0] != '"' {
-		return inputError(b, durationType)
+		return d.inputError(b, durationType)
 	}
 
 	i := bytes.IndexByte(b[1:], '"') + 1
 	if i <= 0 {
-		return inputError(b, durationType)
+		return d.inputError(b, durationType)
 	}
 
 	s := b[1:i] // trim quotes
 
 	v, err := time.ParseDuration(*(*string)(unsafe.Pointer(&s)))
 	if err != nil {
-		return inputError(b, durationType)
+		return d.inputError(b, durationType)
 	}
 
 	*(*time.Duration)(p) = v
@@ -483,19 +486,19 @@ func (d decoder) decodeTime(b []byte, p unsafe.Pointer) ([]byte, error) {
 	}
 
 	if len(b) < 2 || b[0] != '"' {
-		return inputError(b, timeType)
+		return d.inputError(b, timeType)
 	}
 
 	i := bytes.IndexByte(b[1:], '"') + 1
 	if i <= 0 {
-		return inputError(b, timeType)
+		return d.inputError(b, timeType)
 	}
 
 	s := b[1:i] // trim quotes
 
 	v, err := time.Parse(time.RFC3339Nano, *(*string)(unsafe.Pointer(&s)))
 	if err != nil {
-		return inputError(b, timeType)
+		return d.inputError(b, timeType)
 	}
 
 	*(*time.Time)(p) = v
@@ -508,11 +511,16 @@ func (d decoder) decodeArray(b []byte, p unsafe.Pointer, n int, size uintptr, t 
 	}
 
 	if len(b) < 2 || b[0] != '[' {
-		return inputError(b, t)
+		return d.inputError(b, t)
+	}
+	// An array doesn't parse itself again on an error (see afterError):
+	// its elements get d's flags, one level deeper.
+	inner, err := d.enter(b)
+	if err != nil {
+		return b, err
 	}
 	b = b[1:]
 
-	var err error
 	for i := 0; i < n; i++ {
 		b = skipSpaces(b)
 
@@ -530,14 +538,9 @@ func (d decoder) decodeArray(b []byte, p unsafe.Pointer, n int, size uintptr, t 
 			}
 		}
 
-		b, err = decode(d, b, unsafe.Pointer(uintptr(p)+(uintptr(i)*size)))
+		b, err = decode(inner, b, unsafe.Pointer(uintptr(p)+(uintptr(i)*size)))
 		if err != nil {
-			var e *UnmarshalTypeError
-			if errors.As(err, &e) {
-				e.Struct = t.String() + e.Struct
-				e.Field = strconv.Itoa(i) + "." + e.Field
-			}
-			return b, err
+			return b, withTypeErrorPath(err, t.String(), "", strconv.Itoa(i))
 		}
 	}
 
@@ -557,7 +560,7 @@ func (d decoder) decodeArray(b []byte, p unsafe.Pointer, n int, size uintptr, t 
 			return b[1:], nil
 		}
 
-		_, b, err = parseValue(b)
+		_, b, err = parseValueAt(b, inner.depth())
 		if err != nil {
 			return b, err
 		}
@@ -574,7 +577,7 @@ func (d decoder) decodeSlice(b []byte, p unsafe.Pointer, size uintptr, t reflect
 	}
 
 	if len(b) < 2 {
-		return inputError(b, t)
+		return d.inputError(b, t)
 	}
 
 	if b[0] != '[' {
@@ -584,16 +587,20 @@ func (d decoder) decodeSlice(b []byte, p unsafe.Pointer, size uintptr, t reflect
 		if t.Elem().Kind() == reflect.Uint8 {
 			return d.decodeBytes(b, p)
 		}
-		return inputError(b, t)
+		return d.inputError(b, t)
 	}
 
 	input := b
+	inner, err := d.enter(b)
+	if err != nil {
+		return b, err
+	}
+	inner.flags |= decodeReparsed // see afterError
 	b = b[1:]
 
 	s := (*slice)(p)
 	s.len = 0
 
-	var err error
 	for {
 		b = skipSpaces(b)
 
@@ -626,20 +633,13 @@ func (d decoder) decodeSlice(b []byte, p unsafe.Pointer, size uintptr, t reflect
 			*s = extendSlice(t, s, c)
 		}
 
-		b, err = decode(d, b, unsafe.Pointer(uintptr(s.data)+(uintptr(s.len)*size)))
+		b, err = decode(inner, b, unsafe.Pointer(uintptr(s.data)+(uintptr(s.len)*size)))
 		if err != nil {
-			_, r, err2 := parseValue(input)
-			if err2 != nil {
-				return r, err2
+			var serr error
+			if b, serr = d.afterError(input, b); serr != nil {
+				return b, serr
 			}
-			b = r
-
-			var e *UnmarshalTypeError
-			if errors.As(err, &e) {
-				e.Struct = t.String() + e.Struct
-				e.Field = strconv.Itoa(s.len) + "." + e.Field
-			}
-			return b, err
+			return b, withTypeErrorPath(err, t.String(), "", strconv.Itoa(s.len))
 		}
 
 		s.len++
@@ -653,8 +653,13 @@ func (d decoder) decodeMap(b []byte, p unsafe.Pointer, t, kt, vt reflect.Type, k
 	}
 
 	if len(b) < 2 || b[0] != '{' {
-		return inputError(b, t)
+		return d.inputError(b, t)
 	}
+	inner, err := d.enter(b)
+	if err != nil {
+		return b, err
+	}
+	inner.flags |= decodeReparsed // see afterError
 	i := 0
 	m := reflect.NewAt(t, p).Elem()
 
@@ -669,7 +674,6 @@ func (d decoder) decodeMap(b []byte, p unsafe.Pointer, t, kt, vt reflect.Type, k
 		m = reflect.MakeMap(t)
 	}
 
-	var err error
 	b = b[1:]
 	for {
 		k.Set(kz)
@@ -695,7 +699,7 @@ func (d decoder) decodeMap(b []byte, p unsafe.Pointer, t, kt, vt reflect.Type, k
 			return b, syntaxError(b, "cannot decode object key string from 'null' value")
 		}
 
-		if b, err = decodeKey(d, b, kptr); err != nil {
+		if b, err = decodeKey(inner, b, kptr); err != nil {
 			return objectKeyError(b, err)
 		}
 		b = skipSpaces(b)
@@ -708,16 +712,14 @@ func (d decoder) decodeMap(b []byte, p unsafe.Pointer, t, kt, vt reflect.Type, k
 		}
 		b = skipSpaces(b[1:])
 
-		if b, err = decodeValue(d, b, vptr); err != nil {
-			_, r, err2 := parseValue(input)
-			if err2 != nil {
-				return r, err2
+		if b, err = decodeValue(inner, b, vptr); err != nil {
+			var serr error
+			if b, serr = d.afterError(input, b); serr != nil {
+				return b, serr
 			}
-			b = r
-			var e *UnmarshalTypeError
-			if errors.As(err, &e) {
-				e.Struct = "map[" + kt.String() + "]" + vt.String() + "{" + e.Struct + "}"
-				e.Field = fmt.Sprint(k.Interface()) + "." + e.Field
+			if hasTypeErrorPath(err) {
+				// Only then: formatting the key may call its String method.
+				err = withTypeErrorPath(err, "map["+kt.String()+"]"+vt.String()+"{", "}", fmt.Sprint(k.Interface()))
 			}
 			return b, err
 		}
@@ -734,8 +736,13 @@ func (d decoder) decodeMapStringInterface(b []byte, p unsafe.Pointer) ([]byte, e
 	}
 
 	if len(b) < 2 || b[0] != '{' {
-		return inputError(b, mapStringInterfaceType)
+		return d.inputError(b, mapStringInterfaceType)
 	}
+	inner, err := d.enter(b)
+	if err != nil {
+		return b, err
+	}
+	inner.flags |= decodeReparsed // see afterError
 
 	m := *(*map[string]interface{})(p)
 	if m == nil {
@@ -747,7 +754,6 @@ func (d decoder) decodeMapStringInterface(b []byte, p unsafe.Pointer) ([]byte, e
 	for i := 0; ; i++ {
 		var key string
 		var val interface{}
-		var err error
 
 		b = skipSpaces(b)
 		if len(b) != 0 && b[0] == '}' {
@@ -760,19 +766,13 @@ func (d decoder) decodeMapStringInterface(b []byte, p unsafe.Pointer) ([]byte, e
 			return b, err
 		}
 
-		b, err = d.decodeInterface(b, unsafe.Pointer(&val))
+		b, err = inner.decodeInterface(b, unsafe.Pointer(&val))
 		if err != nil {
-			_, r, err2 := parseValue(input)
-			if err2 != nil {
-				return r, err2
+			var serr error
+			if b, serr = d.afterError(input, b); serr != nil {
+				return b, serr
 			}
-			b = r
-			var e *UnmarshalTypeError
-			if errors.As(err, &e) {
-				e.Struct = mapStringInterfaceType.String() + e.Struct
-				e.Field = key + "." + e.Field
-			}
-			return b, err
+			return b, withTypeErrorPath(err, mapStringInterfaceType.String(), "", key)
 		}
 
 		m[key] = val
@@ -786,8 +786,13 @@ func (d decoder) decodeMapStringRawMessage(b []byte, p unsafe.Pointer) ([]byte, 
 	}
 
 	if len(b) < 2 || b[0] != '{' {
-		return inputError(b, mapStringRawMessageType)
+		return d.inputError(b, mapStringRawMessageType)
 	}
+	inner, err := d.enter(b)
+	if err != nil {
+		return b, err
+	}
+	inner.flags |= decodeReparsed // see afterError
 
 	m := *(*map[string]RawMessage)(p)
 	if m == nil {
@@ -797,7 +802,6 @@ func (d decoder) decodeMapStringRawMessage(b []byte, p unsafe.Pointer) ([]byte, 
 	input := b
 	b = b[1:]
 	for i := 0; ; i++ {
-		var err error
 		var key string
 		var val RawMessage
 
@@ -813,20 +817,13 @@ func (d decoder) decodeMapStringRawMessage(b []byte, p unsafe.Pointer) ([]byte, 
 			return b, err
 		}
 
-		b, err = d.decodeRawMessage(b, unsafe.Pointer(&val))
+		b, err = inner.decodeRawMessage(b, unsafe.Pointer(&val))
 		if err != nil {
-			_, r, err2 := parseValue(input)
-			if err2 != nil {
-				return r, err2
+			var serr error
+			if b, serr = d.afterError(input, b); serr != nil {
+				return b, serr
 			}
-			b = r
-
-			var e *UnmarshalTypeError
-			if errors.As(err, &e) {
-				e.Struct = mapStringRawMessageType.String() + e.Struct
-				e.Field = key + "." + e.Field
-			}
-			return b, err
+			return b, withTypeErrorPath(err, mapStringRawMessageType.String(), "", key)
 		}
 
 		m[key] = val
@@ -871,10 +868,14 @@ func (d decoder) decodeStruct(b []byte, p unsafe.Pointer, st *structType) ([]byt
 	}
 
 	if len(b) < 2 || b[0] != '{' {
-		return inputError(b, st.typ)
+		return d.inputError(b, st.typ)
 	}
+	inner, err := d.enter(b)
+	if err != nil {
+		return b, err
+	}
+	inner.flags |= decodeReparsed // see afterError
 
-	var err error
 	var k []byte
 	var i int
 
@@ -931,25 +932,18 @@ func (d decoder) decodeStruct(b []byte, p unsafe.Pointer, st *structType) ([]byt
 			if (d.flags & DisallowUnknownFields) != 0 {
 				return b, fmt.Errorf("json: unknown field %q", k)
 			}
-			if _, b, err = parseValue(b); err != nil {
+			if _, b, err = parseValueAt(b, inner.depth()); err != nil {
 				return b, err
 			}
 			continue
 		}
 
-		if b, err = f.codec.decode(d, b, unsafe.Pointer(uintptr(p)+f.offset)); err != nil {
-			_, r, err2 := parseValue(input)
-			if err2 != nil {
-				return r, err2
+		if b, err = f.codec.decode(inner, b, unsafe.Pointer(uintptr(p)+f.offset)); err != nil {
+			var serr error
+			if b, serr = d.afterError(input, b); serr != nil {
+				return b, serr
 			}
-			b = r
-
-			var e *UnmarshalTypeError
-			if errors.As(err, &e) {
-				e.Struct = st.typ.String() + e.Struct
-				e.Field = string(k) + "." + e.Field
-			}
-			return b, err
+			return b, withTypeErrorPath(err, st.typ.String(), "", string(k))
 		}
 	}
 }
@@ -1002,16 +996,27 @@ func (d decoder) decodeInterface(b []byte, p unsafe.Pointer) ([]byte, error) {
 			}
 		}
 
-		parsedBytes, err := Parse(b, val, d.flags)
+		parsedBytes, err := parse(b, val, d.flags)
 		if err == nil {
 			*(*interface{})(p) = val
 		}
 		return parsedBytes, err
 	}
 
-	v, b, err := parseValue(b)
-	if err != nil {
-		return b, err
+	// The value is parsed first, which checks it, unless it's an object or
+	// array within one decoded here: parsing each nested value again took
+	// time quadratic in the depth. A scalar, which nests nothing, is parsed,
+	// so that its decoder gets the value alone.
+	var v []byte
+	var err error
+	checked := d.flags&decodeChecked != 0 && len(b) != 0 && (b[0] == '{' || b[0] == '[')
+	if checked {
+		v = b
+	} else {
+		if v, b, err = parseValueAt(b, d.depth()); err != nil {
+			return b, err
+		}
+		d.flags |= decodeChecked
 	}
 
 	switch v[0] {
@@ -1057,6 +1062,11 @@ func (d decoder) decodeInterface(b []byte, p unsafe.Pointer) ([]byte, error) {
 	if err != nil {
 		return b, err
 	}
+	if checked {
+		// v is the input after the value.
+		*(*interface{})(p) = val
+		return v, nil
+	}
 
 	if v = skipSpaces(v); len(v) != 0 {
 		return b, syntaxError(v, "unexpected trailing trailing tokens after json value")
@@ -1074,17 +1084,17 @@ func (d decoder) decodeMaybeEmptyInterface(b []byte, p unsafe.Pointer, t reflect
 
 	if x := reflect.NewAt(t, p).Elem(); !x.IsNil() {
 		if e := x.Elem(); e.Kind() == reflect.Pointer {
-			return Parse(b, e.Interface(), d.flags)
+			return parse(b, e.Interface(), d.flags)
 		}
 	} else if t.NumMethod() == 0 { // empty interface
-		return Parse(b, (*interface{})(p), d.flags)
+		return parse(b, (*interface{})(p), d.flags)
 	}
 
 	return d.decodeUnmarshalTypeError(b, p, t)
 }
 
 func (d decoder) decodeUnmarshalTypeError(b []byte, _ unsafe.Pointer, t reflect.Type) ([]byte, error) {
-	v, b, err := parseValue(b)
+	v, b, err := parseValueAt(b, d.depth())
 	if err != nil {
 		return b, err
 	}
@@ -1095,9 +1105,11 @@ func (d decoder) decodeUnmarshalTypeError(b []byte, _ unsafe.Pointer, t reflect.
 }
 
 func (d decoder) decodeRawMessage(b []byte, p unsafe.Pointer) ([]byte, error) {
-	v, r, err := parseValue(b)
+	v, r, err := parseValueAt(b, d.depth())
 	if err != nil {
-		return inputError(b, rawMessageType)
+		// inputError parses b again, at the same depth, and so returns a
+		// value nested too deeply as the *SyntaxError it is.
+		return d.inputError(b, rawMessageType)
 	}
 
 	if (d.flags & DontCopyRawMessage) == 0 {
@@ -1109,7 +1121,7 @@ func (d decoder) decodeRawMessage(b []byte, p unsafe.Pointer) ([]byte, error) {
 }
 
 func (d decoder) decodeJSONUnmarshaler(b []byte, p unsafe.Pointer, t reflect.Type, pointer bool) ([]byte, error) {
-	v, b, err := parseValue(b)
+	v, b, err := parseValueAt(b, d.depth())
 	if err != nil {
 		return b, err
 	}
@@ -1133,12 +1145,12 @@ func (d decoder) decodeJSONUnmarshaler(b []byte, p unsafe.Pointer, t reflect.Typ
 func (d decoder) decodeTextUnmarshaler(b []byte, p unsafe.Pointer, t reflect.Type, pointer bool) ([]byte, error) {
 	var value string
 
-	v, b, err := parseValue(b)
+	v, b, err := parseValueAt(b, d.depth())
 	if err != nil {
 		return b, err
 	}
 	if len(v) == 0 {
-		return inputError(v, t)
+		return d.inputError(v, t)
 	}
 
 	switch v[0] {

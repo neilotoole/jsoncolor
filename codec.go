@@ -96,7 +96,59 @@ func constructCachedCodec(t reflect.Type, cache map[unsafe.Pointer]codec) codec 
 	return c
 }
 
+// beginNamedCodec is called by constructCodec before it builds the codec of
+// t, for canAddr.
+//
+// A named slice, array, map or pointer type can refer to itself (type Tree
+// map[string]Tree), as a struct can. Building its codec recursed without
+// end, which overflowed the stack. Like a struct (see constructStructType),
+// it is registered in seen while its codec is built, and a reference back
+// to it gets a codec that calls the one being built, once that is done.
+// The entry is removed afterwards, so that only a recursive reference pays
+// for the indirection.
+//
+// For a reference back to such a type, beginNamedCodec returns back, the
+// codec being built. Otherwise, for such a type, it registers it, and
+// returns done, which constructCodec calls with the codec it built.
+func beginNamedCodec(t reflect.Type, seen map[reflect.Type]*structType, canAddr bool) (back *codec, done func(codec)) {
+	if seen == nil || t.Name() == "" {
+		return nil, nil
+	}
+	switch t.Kind() { //nolint:exhaustive // the kinds that can recurse other than structs
+	case reflect.Slice, reflect.Array, reflect.Map, reflect.Pointer:
+	default:
+		return nil, nil
+	}
+
+	i := 0
+	if canAddr {
+		i = 1
+	}
+	st := seen[t]
+	if st != nil && st.pending[i] != nil {
+		return st.pending[i], nil
+	}
+	if st == nil {
+		st = &structType{typ: t}
+		seen[t] = st
+	}
+	pending := new(codec)
+	st.pending[i] = pending
+	return nil, func(c codec) {
+		*pending = c
+		if st.pending[i] = nil; st.pending[1-i] == nil {
+			delete(seen, t)
+		}
+	}
+}
+
 func constructCodec(t reflect.Type, seen map[reflect.Type]*structType, canAddr bool) (c codec) {
+	if back, done := beginNamedCodec(t, seen, canAddr); back != nil {
+		return back.indirect()
+	} else if done != nil {
+		defer func() { done(c) }()
+	}
+
 	switch t {
 	case nullType, nil:
 		c = codec{encode: encoder.encodeNull, decode: decoder.decodeNull}
@@ -304,11 +356,11 @@ func constructSliceCodec(t reflect.Type, seen map[reflect.Type]*structType) code
 			c.encode = constructTextMarshalerEncodeFunc(e, true)
 		}
 
+		// The methods are called through a pointer to the element, as in
+		// constructCodec, whose method set includes the value-receiver
+		// methods too. Calling those with pointer false, which means that
+		// the element is itself a pointer, panicked (#119).
 		switch {
-		case e.Implements(jsonUnmarshalerType):
-			c.decode = constructJSONUnmarshalerDecodeFunc(e, false)
-		case e.Implements(textUnmarshalerType):
-			c.decode = constructTextUnmarshalerDecodeFunc(e, false)
 		case p.Implements(jsonUnmarshalerType):
 			c.decode = constructJSONUnmarshalerDecodeFunc(e, true)
 		case p.Implements(textUnmarshalerType):
@@ -351,6 +403,7 @@ func constructSliceDecodeFunc(size uintptr, t reflect.Type, decode decodeFunc) d
 
 func constructMapCodec(t reflect.Type, seen map[reflect.Type]*structType) codec {
 	var sortKeys sortFunc
+	var unequal bool
 	k := t.Key()
 	v := t.Elem()
 
@@ -386,57 +439,87 @@ func constructMapCodec(t reflect.Type, seen map[reflect.Type]*structType) codec 
 		encode = constructMapStringStringSliceEncodeFunc(vc.encode)
 	}
 
-	if k.Implements(textMarshalerType) || reflect.PointerTo(k).Implements(textUnmarshalerType) {
+	// A key is encoded with its MarshalText method, and decoded with its
+	// UnmarshalText method, if its type has it; otherwise as its kind is.
+	// Each direction is chosen on its own: a key type with only one of the
+	// methods once used it for both, and a nil method crashed the other.
+	var kindCodec codec
+	var kindSort sortFunc
+	switch k.Kind() { //nolint:exhaustive // other kinds are only text keys
+	case reflect.String:
+		kindCodec = codec{encode: encoder.encodeKey, decode: decoder.decodeString}
+		kindSort = func(keys []reflect.Value) {
+			sort.Slice(keys, func(i, j int) bool { return keys[i].String() < keys[j].String() })
+		}
+
+	case reflect.Int,
+		reflect.Int8,
+		reflect.Int16,
+		reflect.Int32,
+		reflect.Int64:
+		kindCodec = constructStringCodec(k, seen, false)
+		kindSort = func(keys []reflect.Value) {
+			sort.Slice(keys, func(i, j int) bool { return intStringsAreSorted(keys[i].Int(), keys[j].Int()) })
+		}
+
+	case reflect.Uint,
+		reflect.Uintptr,
+		reflect.Uint8,
+		reflect.Uint16,
+		reflect.Uint32,
+		reflect.Uint64:
+		kindCodec = constructStringCodec(k, seen, false)
+		kindSort = func(keys []reflect.Value) {
+			sort.Slice(keys, func(i, j int) bool { return uintStringsAreSorted(keys[i].Uint(), keys[j].Uint()) })
+		}
+	}
+
+	marshals := k.Implements(textMarshalerType)
+	unmarshals := reflect.PointerTo(k).Implements(textUnmarshalerType)
+	if !marshals && !unmarshals && kindCodec.encode == nil {
+		return constructUnsupportedTypeCodec(t)
+	}
+
+	switch {
+	case marshals:
 		kc.encode = constructTextMarshalerEncodeFunc(k, false)
-		kc.decode = constructTextUnmarshalerDecodeFunc(k, true)
+		if inlined(k) {
+			// The key reaches encodeKey as its reflect.Value's data word,
+			// which for a pointer-shaped key is the key itself, not its
+			// address, as for a map value (see below).
+			kc.encode = constructInlineKeyEncodeFunc(k, kc.encode)
+		}
 
 		sortKeys = func(keys []reflect.Value) {
-			sort.Slice(keys, func(i, j int) bool {
-				// This is a performance abomination but the use case is rare
-				// enough that it shouldn't be a problem in practice.
-				tm1, _ := keys[i].Interface().(encoding.TextMarshaler)
-				tm2, _ := keys[j].Interface().(encoding.TextMarshaler)
-				k1, _ := tm1.MarshalText()
-				k2, _ := tm2.MarshalText()
-				return string(k1) < string(k2)
-			})
+			sort.Slice(keys, func(i, j int) bool { return textKeyLess(keys[i], keys[j]) })
 		}
-	} else {
-		switch k.Kind() {
-		case reflect.String:
-			kc.encode = encoder.encodeKey
-			kc.decode = decoder.decodeString
+		// Only a key with MarshalText may be unequal: the kinds without it
+		// are strings and integers.
+		unequal = mayBeUnequal(k)
+	case kindCodec.encode != nil:
+		kc.encode, sortKeys = kindCodec.encode, kindSort
+	default:
+		// Only UnmarshalText, on a key of a kind without an encoding of its
+		// own. As in v0.10.1, an empty map is written; one with members,
+		// which crashed, fails as a map of such a key type without methods
+		// does.
+		kc.encode = constructUnsupportedTypeEncodeFunc(k)
+		encode = constructMembersUnsupportedEncodeFunc(t, constructMapEncodeFunc(t, kc.encode, vc.encode, nil, false))
+	}
 
-			sortKeys = func(keys []reflect.Value) {
-				sort.Slice(keys, func(i, j int) bool { return keys[i].String() < keys[j].String() })
-			}
-
-		case reflect.Int,
-			reflect.Int8,
-			reflect.Int16,
-			reflect.Int32,
-			reflect.Int64:
-			kc = constructStringCodec(k, seen, false)
-
-			sortKeys = func(keys []reflect.Value) {
-				sort.Slice(keys, func(i, j int) bool { return intStringsAreSorted(keys[i].Int(), keys[j].Int()) })
-			}
-
-		case reflect.Uint,
-			reflect.Uintptr,
-			reflect.Uint8,
-			reflect.Uint16,
-			reflect.Uint32,
-			reflect.Uint64:
-			kc = constructStringCodec(k, seen, false)
-
-			sortKeys = func(keys []reflect.Value) {
-				sort.Slice(keys, func(i, j int) bool { return uintStringsAreSorted(keys[i].Uint(), keys[j].Uint()) })
-			}
-
-		default:
-			return constructUnsupportedTypeCodec(t)
-		}
+	var decode decodeFunc
+	switch {
+	case unmarshals:
+		kc.decode = constructTextUnmarshalerDecodeFunc(k, true)
+	case kindCodec.decode != nil:
+		kc.decode = kindCodec.decode
+	default:
+		// Only MarshalText, on a key of a kind without a decoding of its
+		// own, such as a pointer. As in v0.10.1, an empty object decodes;
+		// one with members, which crashed, fails as for a map of such a key
+		// type without methods.
+		kc.decode = constructUnsupportedTypeDecodeFunc(k)
+		decode = constructMembersUnsupportedDecodeFunc(t, constructMapDecodeFunc(t, kc.decode, vc.decode))
 	}
 
 	if inlined(v) {
@@ -444,19 +527,76 @@ func constructMapCodec(t reflect.Type, seen map[reflect.Type]*structType) codec 
 	}
 
 	if encode == nil {
-		encode = constructMapEncodeFunc(t, kc.encode, vc.encode, sortKeys)
+		encode = constructMapEncodeFunc(t, kc.encode, vc.encode, sortKeys, unequal)
+	}
+	if decode == nil {
+		decode = constructMapDecodeFunc(t, kc.decode, vc.decode)
 	}
 
-	return codec{
-		encode: encode,
-		decode: constructMapDecodeFunc(t, kc.decode, vc.decode),
+	return codec{encode: encode, decode: decode}
+}
+
+// constructMembersUnsupportedEncodeFunc returns the encodeFunc for the map
+// type t, whose keys can't be encoded: one that encodes a nil or empty map
+// with encode, and fails for one with members as for an unsupported type.
+func constructMembersUnsupportedEncodeFunc(t reflect.Type, encode encodeFunc) encodeFunc {
+	unsupported := constructUnsupportedTypeEncodeFunc(t)
+	return func(e encoder, b []byte, p unsafe.Pointer) ([]byte, error) {
+		if reflect.NewAt(t, p).Elem().Len() != 0 {
+			return unsupported(e, b, p)
+		}
+		return encode(e, b, p)
 	}
 }
 
-func constructMapEncodeFunc(t reflect.Type, encodeKey, encodeValue encodeFunc, sortKeys sortFunc) encodeFunc {
+// constructMembersUnsupportedDecodeFunc returns the decodeFunc for the map
+// type t, whose keys can't be decoded: one that decodes any input with
+// decode but an object with members, for which it fails as for an
+// unsupported type.
+func constructMembersUnsupportedDecodeFunc(t reflect.Type, decode decodeFunc) decodeFunc {
+	unsupported := constructUnsupportedTypeDecodeFunc(t)
+	return func(d decoder, b []byte, p unsafe.Pointer) ([]byte, error) {
+		if len(b) != 0 && b[0] == '{' {
+			if r := skipSpaces(b[1:]); len(r) != 0 && r[0] != '}' {
+				return unsupported(d, b, p)
+			}
+		}
+		return decode(d, b, p)
+	}
+}
+
+// constructMapEncodeFunc returns the encodeFunc for the map type t. If
+// unequal, its keys, which have MarshalText, may not be equal to
+// themselves (see mayBeUnequal), and are sorted by their names
+// (textKeyLess), not with sortKeys (see encodeMapUnequal).
+func constructMapEncodeFunc(t reflect.Type, encodeKey, encodeValue encodeFunc, sortKeys sortFunc, unequal bool) encodeFunc {
+	if unequal {
+		return func(e encoder, b []byte, p unsafe.Pointer) ([]byte, error) {
+			return e.encodeMapUnequal(b, p, t, encodeKey, encodeValue)
+		}
+	}
 	return func(e encoder, b []byte, p unsafe.Pointer) ([]byte, error) {
 		return e.encodeMap(b, p, t, encodeKey, encodeValue, sortKeys)
 	}
+}
+
+// mayBeUnequal reports whether a value of type t may not be equal to
+// itself: whether it is, holds or may hold a float or a complex number,
+// any of which may be NaN. A map's value can't be looked up by such a key.
+func mayBeUnequal(t reflect.Type) bool {
+	switch t.Kind() { //nolint:exhaustive // the other kinds are equal to themselves
+	case reflect.Float32, reflect.Float64, reflect.Complex64, reflect.Complex128, reflect.Interface:
+		return true
+	case reflect.Array:
+		return mayBeUnequal(t.Elem())
+	case reflect.Struct:
+		for i := range t.NumField() {
+			if mayBeUnequal(t.Field(i).Type) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func constructMapDecodeFunc(t reflect.Type, decodeKey, decodeValue decodeFunc) decodeFunc {
@@ -658,6 +798,8 @@ func appendStructFields(fields []structField, t reflect.Type, offset uintptr, se
 				switch tag {
 				case "omitempty":
 					flags |= fieldOmitEmpty
+				case "omitzero":
+					flags |= fieldOmitZero
 				case "string":
 					stringifyEnabled = true
 				}
@@ -704,10 +846,11 @@ func appendStructFields(fields []structField, t reflect.Type, offset uintptr, se
 			c = stringify(&f, c)
 		}
 
+		empty, flags := omitFuncOf(f.Type, flags)
 		fields = append(fields, structField{
 			codec:  c,
 			offset: offset + f.Offset,
-			empty:  emptyFuncOf(f.Type),
+			empty:  empty,
 			tag:    isTag,
 			flags:  flags,
 			name:   name,
@@ -908,6 +1051,39 @@ func constructTextUnmarshalerDecodeFunc(t reflect.Type, pointer bool) decodeFunc
 	}
 }
 
+// constructInlineKeyEncodeFunc is constructInlineValueEncodeFunc for a map
+// key of type t, a pointer-shaped type with a MarshalText method. A nil
+// pointer key is named "", as in encoding/json, without calling the method.
+func constructInlineKeyEncodeFunc(t reflect.Type, encode encodeFunc) encodeFunc {
+	isPointer := t.Kind() == reflect.Pointer
+	return func(e encoder, b []byte, p unsafe.Pointer) ([]byte, error) {
+		if isPointer && p == nil {
+			return e.appendTextMarshalerText(b, nil), nil
+		}
+		return encode(e, b, noescape(unsafe.Pointer(&p)))
+	}
+}
+
+// textKeyName returns the name of k, a map key whose type has a MarshalText
+// method, by which the keys are sorted: "" for a nil pointer, as in
+// encoding/json, without calling the method.
+func textKeyName(k reflect.Value) []byte {
+	if k.Kind() == reflect.Pointer && k.IsNil() {
+		return nil
+	}
+	tm, _ := k.Interface().(encoding.TextMarshaler)
+	name, _ := tm.MarshalText()
+	return name
+}
+
+// textKeyLess reports whether map key a sorts before b, keys whose type has
+// a MarshalText method, by their names (see textKeyName).
+func textKeyLess(a, b reflect.Value) bool {
+	// This is a performance abomination but the use case is rare enough
+	// that it shouldn't be a problem in practice.
+	return string(textKeyName(a)) < string(textKeyName(b))
+}
+
 func constructInlineValueEncodeFunc(encode encodeFunc) encodeFunc {
 	return func(e encoder, b []byte, p unsafe.Pointer) ([]byte, error) {
 		return encode(e, b, noescape(unsafe.Pointer(&p)))
@@ -940,17 +1116,23 @@ func align(align, size uintptr) uintptr {
 	return size
 }
 
+// inlined reports whether an interface holding a value of type t holds the
+// value itself in its data word, rather than a pointer to it: whether t is
+// pointer-shaped. Such values reach the encoders as the value, not its
+// address, and constructInlineValueEncodeFunc adapts them.
 func inlined(t reflect.Type) bool {
-	switch t.Kind() {
-	case reflect.Pointer:
-		return true
-	case reflect.Map:
-		return true
-	case reflect.Struct:
-		return t.NumField() == 1 && inlined(t.Field(0).Type)
-	default:
+	// The runtime's rule (pointers, maps, chans, funcs, and arrays of one
+	// and structs of one such element, recursively) is asked rather than
+	// restated: an interface holding the zero value of a pointer-shaped
+	// type has a nil data word, and one holding any other type points to
+	// memory. Restating it missed arrays, so [1]*T values crashed. An
+	// interface type is never pointer-shaped (its values are two words),
+	// but its zero value converts to a nil interface, so it is excluded.
+	if t.Kind() == reflect.Interface {
 		return false
 	}
+	x := reflect.Zero(t).Interface()
+	return (*iface)(unsafe.Pointer(&x)).ptr == nil
 }
 
 func isValidTag(s string) bool {
@@ -1064,6 +1246,21 @@ type structType struct {
 
 	// typ is the Go struct type, used in error messages.
 	typ reflect.Type
+
+	// pending is set instead of the fields above when the entry stands for
+	// a named slice, array, map or pointer type whose codec is being built,
+	// for each value of canAddr: see constructCodec.
+	pending [2]*codec
+}
+
+// indirect returns a codec that calls c's functions as they are when it is
+// called, for a type whose codec refers to itself and so is not finished
+// when the reference is made.
+func (c *codec) indirect() codec {
+	return codec{
+		encode: func(e encoder, b []byte, p unsafe.Pointer) ([]byte, error) { return c.encode(e, b, p) },
+		decode: func(d decoder, b []byte, p unsafe.Pointer) ([]byte, error) { return c.decode(d, b, p) },
+	}
 }
 
 // structField is the per-field entry in a structType. It is computed once
@@ -1155,7 +1352,78 @@ const (
 	// is nil, as encoding/json does, and otherwise encode it at
 	// target+ptrOffset. See issues #56 and #70.
 	fieldViaPointer
+
+	// fieldOmitZero marks a field tagged omitzero while its struct type is
+	// built. omitFuncOf folds it into fieldOmitEmpty and the field's empty
+	// function, so the struct encoders never see it.
+	fieldOmitZero
 )
+
+// omitFuncOf returns the function that decides whether a field of type t,
+// with the tag options in flags, is omitted, and the flags to keep. A field
+// tagged omitzero is omitted when it is zero (see zeroFuncOf), and one
+// tagged omitempty too when it is empty, as in encoding/json since Go 1.24.
+func omitFuncOf(t reflect.Type, flags fieldFlags) (emptyFunc, fieldFlags) {
+	empty := emptyFuncOf(t)
+	if flags&fieldOmitZero == 0 {
+		return empty, flags
+	}
+	isZero := zeroFuncOf(t)
+	if flags&fieldOmitEmpty != 0 {
+		isEmpty := empty
+		empty = func(p unsafe.Pointer) bool { return isEmpty(p) || isZero(p) }
+	} else {
+		empty = isZero
+	}
+	return empty, flags&^fieldOmitZero | fieldOmitEmpty
+}
+
+// isZeroerType is the type of a value with an IsZero method, which the
+// omitzero option calls.
+var isZeroerType = reflect.TypeFor[interface{ IsZero() bool }]()
+
+// zeroFuncOf returns the function that reports whether the value of type t
+// at an address is zero for the omitzero option, as encoding/json does
+// since Go 1.24: by its IsZero method, with a value or a pointer receiver,
+// if t has one, and otherwise if it is its type's zero value. A nil
+// pointer or interface, or an interface holding a nil pointer, is zero
+// without a call of its IsZero method, which could panic.
+//
+// The method is called through the field's address, which jsoncolor always
+// has, even for an unexported field, where encoding/json, before Go 1.27,
+// panics.
+func zeroFuncOf(t reflect.Type) emptyFunc {
+	switch {
+	case t.Kind() == reflect.Interface && t.Implements(isZeroerType):
+		return func(p unsafe.Pointer) bool {
+			v := reflect.NewAt(t, p).Elem()
+			if v.IsNil() || (v.Elem().Kind() == reflect.Pointer && v.Elem().IsNil()) {
+				return true
+			}
+			z, _ := v.Interface().(interface{ IsZero() bool })
+			return z.IsZero()
+		}
+
+	case t.Kind() == reflect.Pointer && t.Implements(isZeroerType):
+		return func(p unsafe.Pointer) bool {
+			if *(*unsafe.Pointer)(p) == nil {
+				return true
+			}
+			z, _ := reflect.NewAt(t, p).Elem().Interface().(interface{ IsZero() bool })
+			return z.IsZero()
+		}
+
+	case reflect.PointerTo(t).Implements(isZeroerType):
+		// A pointer's method set includes the value-receiver methods.
+		return func(p unsafe.Pointer) bool {
+			z, _ := reflect.NewAt(t, p).Interface().(interface{ IsZero() bool })
+			return z.IsZero()
+		}
+
+	default:
+		return func(p unsafe.Pointer) bool { return reflect.NewAt(t, p).Elem().IsZero() }
+	}
+}
 
 func unmarshalTypeError(b []byte, t reflect.Type) error {
 	return &UnmarshalTypeError{Value: strconv.Quote(prefix(b)), Type: t}
@@ -1178,11 +1446,18 @@ func syntaxError(b []byte, msg string, args ...interface{}) error {
 	return e
 }
 
-func inputError(b []byte, t reflect.Type) ([]byte, error) {
+// inputError returns the error for b, a JSON value that can't be decoded
+// into a t, with the input after it. The value is parsed at d's depth.
+func (d decoder) inputError(b []byte, t reflect.Type) ([]byte, error) {
+	return inputErrorAt(b, t, d.depth())
+}
+
+// inputErrorAt is inputError for a value depth objects and arrays deep.
+func inputErrorAt(b []byte, t reflect.Type, depth int) ([]byte, error) {
 	if len(b) == 0 {
 		return nil, unexpectedEOF(b)
 	}
-	_, r, err := parseValue(b)
+	_, r, err := parseValueAt(b, depth)
 	if err != nil {
 		return r, err
 	}
