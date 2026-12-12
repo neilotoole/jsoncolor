@@ -268,21 +268,28 @@ func (e encoder) rawDepthError(b, s []byte, v reflect.Value, method string, inva
 // place; its offset, less those arrays' bytes, is the one to report. If it
 // does not fail the same way (a method whose output varies), the offset
 // rawDepthError computed stands.
-func (e encoder) marshalerToDepthOffset(err error, x any) error {
+func (e encoder) marshalerToDepthOffset(err error, x any, stringTag bool) error {
 	de, ok := err.(*depthError) //nolint:errorlint // internal type, never wrapped
 	if !ok {
 		return err
 	}
 	n := e.depth()
-	for range n {
-		x = []any{x}
+	html := e.flags&EscapeHTML != 0
+	var replayErr error
+	if stringTag {
+		replayErr = marshalStringTaggedTo(io.Discard, x, html, n)
+	} else {
+		for range n {
+			x = []any{x}
+		}
+		enc := stdjson.NewEncoder(io.Discard)
+		enc.SetEscapeHTML(html)
+		replayErr = enc.Encode(x)
 	}
-	enc := stdjson.NewEncoder(io.Discard)
-	enc.SetEscapeHTML(e.flags&EscapeHTML != 0)
 	// Take the offset only of the depth error: a method whose output varies
 	// with where it is called can fail some other way when replayed there.
 	var se *SyntaxError
-	if errors.As(enc.Encode(x), &se) && se.Error() == maxDepthMessage && se.Offset > int64(n) {
+	if errors.As(replayErr, &se) && se.Error() == maxDepthMessage && se.Offset > int64(n) {
 		de.extra = int(se.Offset) - n
 	}
 	return de

@@ -82,21 +82,23 @@ var (
 //     it gets the path of the value, as jsoncolor's own errors do.
 //
 // Where there's no document decoder, the method reads a decoder of the
-// value alone, whose state is that of a top-level value: with the string
-// option; for a value decoded through an interface that holds a pointer to
-// it, if the type decoded into doesn't otherwise hold a value with the
-// method (see reachesUnmarshalerFrom); for a value a method read past; and
-// once the document decoder fails to read the input.
+// value alone, whose state is that of a top-level value. That happens for
+// a value reached only through an interface (see reachesUnmarshalerFrom),
+// for a value a method read past, or after the document decoder fails.
 func (d decoder) decodeJSONUnmarshalerFrom(b []byte, p unsafe.Pointer, t reflect.Type, next decodeFunc, stringTag bool) ([]byte, error) {
 	v, r, err := d.parseValue(b)
 	if err != nil {
 		return r, err
 	}
-	opts := unmarshalerFromOptions(d.flags, stringTag)
 	x := reflect.NewAt(t, p).Interface()
 	u, _ := x.(jsonv2.UnmarshalerFrom)
-	dec := d.doc.at(v, stringTag, opts)
+	opts := unmarshalerFromOptions(d.flags, false)
+	dec := d.doc.at(v, opts)
 	shared := dec != nil
+	if stringTag {
+		opts = unmarshalerFromOptions(d.flags, true)
+	}
+	var scopedOpts jsonv2.Options
 	if !shared {
 		// A decoder of each value, since a decoder passed to a method
 		// can't be reset for the next (Decoder.Reset panics for it). It
@@ -109,18 +111,12 @@ func (d decoder) decodeJSONUnmarshalerFrom(b []byte, p unsafe.Pointer, t reflect
 		md.buf = *bytes.NewBuffer(append(md.small[:0], v...))
 		md.dec.Reset(&md.buf, opts)
 		dec = &md.dec
+	} else if stringTag {
+		scopedOpts = opts
 	}
-	// As encoding/json checks the call: by the depth of the decoder's
-	// stack, and the number of tokens in the innermost object or array,
-	// or of values at the top level.
-	depth := dec.StackDepth()
-	_, length := dec.StackIndex(depth)
-	err = u.UnmarshalJSONFrom(dec)
-	currDepth := dec.StackDepth()
-	_, currLength := dec.StackIndex(currDepth)
-	read := currDepth != depth || currLength != length
+	read, single, err := callUnmarshalerFrom(dec, u, scopedOpts)
 	if err == nil {
-		if currDepth != depth || currLength != length+1 {
+		if !single {
 			return r, errNonSingularValue
 		}
 		return r, nil
@@ -144,6 +140,50 @@ func (d decoder) decodeJSONUnmarshalerFrom(b []byte, p unsafe.Pointer, t reflect
 	return r, d.methodErr(x, err)
 }
 
+// callUnmarshalerFrom checks what the method read by the change in stack
+// depth and token count, as encoding/json does. When opts is set,
+// UnmarshalDecode applies the field's options for the duration of the
+// call, preserving the document decoder's position and restoring its
+// options for the next field.
+func callUnmarshalerFrom(dec *jsontext.Decoder, u jsonv2.UnmarshalerFrom, opts jsonv2.Options) (read, single bool, err error) {
+	depth := dec.StackDepth()
+	_, length := dec.StackIndex(depth)
+	var currDepth int
+	var currLength int64
+	if opts == nil {
+		err = u.UnmarshalJSONFrom(dec)
+		currDepth = dec.StackDepth()
+		_, currLength = dec.StackIndex(currDepth)
+	} else {
+		call := scopedUnmarshalerFrom{method: u}
+		if callErr := jsonv2.UnmarshalDecode(dec, &call, opts); !call.called {
+			return false, false, callErr
+		}
+		err, currDepth, currLength = call.err, call.depth, call.length
+	}
+	read = currDepth != depth || currLength != length
+	single = currDepth == depth && currLength == length+1
+	return read, single, err
+}
+
+type scopedUnmarshalerFrom struct {
+	method jsonv2.UnmarshalerFrom
+	err    error
+	depth  int
+	length int64
+	called bool
+}
+
+func (c *scopedUnmarshalerFrom) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+	// Capture the method's result and position before UnmarshalDecode
+	// checks the read and converts errors for the adapter's type.
+	c.called = true
+	c.err = c.method.UnmarshalJSONFrom(dec)
+	c.depth = dec.StackDepth()
+	_, c.length = dec.StackIndex(c.depth)
+	return nil
+}
+
 // guardsInput reports whether a method that may change the input it gets,
 // UnmarshalJSON or UnmarshalText, gets a copy of it instead: while a
 // document decoder may yet read the input (see docDecoder), which a change
@@ -164,10 +204,8 @@ func (dd *docDecoder) guardsInput() bool { return dd != nil && !dd.lost }
 // input, takes longer to decode than it did with a decoder of each value
 // alone. A docDecoder is made for each decode whose type may hold a value
 // with the method, but its jsontext.Decoder only when the first method is
-// called, with that call's options, which are the same for every call but
-// one with the string option. jsontext clears that option's flag in an
-// object or array, and a decoder's options can't change once it's made, so
-// such a call reads a decoder of its value alone.
+// called, with the options shared by every call. A field's string option
+// is applied for the duration of its call (see callUnmarshalerFrom).
 type docDecoder struct {
 	input []byte
 	dec   *jsontext.Decoder
@@ -186,12 +224,11 @@ func newDocDecoder(input []byte, whole bool) *docDecoder {
 	return &docDecoder{input: input, whole: whole}
 }
 
-// at returns the document decoder, made with opts, having read up to v,
-// the value of a method with the string option if stringTag is set, or nil
-// if there's none for the method: if dd is nil, stringTag is set, v isn't
-// in the input the decoder reads, the decoder is past v, or it failed.
-func (dd *docDecoder) at(v []byte, stringTag bool, opts jsonv2.Options) *jsontext.Decoder {
-	if dd == nil || dd.lost || stringTag || len(v) == 0 {
+// at returns the document decoder, made with opts, having read up to v.
+// It returns nil if dd is nil, v isn't in its input, the decoder is
+// past v, or it failed.
+func (dd *docDecoder) at(v []byte, opts jsonv2.Options) *jsontext.Decoder {
+	if dd == nil || dd.lost || len(v) == 0 {
 		return nil
 	}
 	start := uintptr(unsafe.Pointer(unsafe.SliceData(dd.input)))
@@ -508,4 +545,23 @@ func marshalerToValue(v reflect.Value, p unsafe.Pointer, t reflect.Type, pointer
 		}
 	}
 	return v.Interface()
+}
+
+// marshalStringTaggedTo calls the method with encoding/json's string tag
+// options, which apply only to the value being encoded. During depth-error
+// replay, opening arrays put that value at its original depth.
+func marshalStringTaggedTo(w io.Writer, x any, escapeHTML bool, depth int) error {
+	// Both directions use the same legacy string tag flag.
+	opts := unmarshalerFromOptions(0, true)
+	html := jsontext.EscapeForHTML(escapeHTML)
+	if depth == 0 {
+		return jsonv2.MarshalWrite(w, x, opts, html)
+	}
+	enc := jsontext.NewEncoder(w, stdjson.DefaultOptionsV1(), html)
+	for range depth {
+		if err := enc.WriteToken(jsontext.BeginArray); err != nil {
+			return err
+		}
+	}
+	return jsonv2.MarshalEncode(enc, x, opts, html)
 }

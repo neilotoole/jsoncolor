@@ -3,6 +3,7 @@
 package jsoncolor
 
 import (
+	"io"
 	"reflect"
 	"unsafe"
 )
@@ -90,4 +91,9 @@ func (*docDecoder) guardsInput() bool { return false }
 // type has MarshalJSONTo (see the jsonv2.go version).
 func marshalerToValue(v reflect.Value, _ unsafe.Pointer, _ reflect.Type, _, _ bool) any {
 	return v.Interface()
+}
+
+// marshalStringTaggedTo is unreachable without the jsonv2 experiment.
+func marshalStringTaggedTo(io.Writer, any, bool, int) error {
+	panic("jsoncolor: MarshalJSONTo requires jsonv2")
 }
