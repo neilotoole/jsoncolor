@@ -13,6 +13,7 @@ the codebases have diverged significantly by now.
 ### Fixed
 
 - A `*jsontext.SyntacticError` that a `MarshalJSON`, `MarshalText` or `AppendText` method returns is converted to a `*SyntaxError` in the `*MarshalerError`, and a `jsontext` I/O error to the error the reader returned, as `encoding/json` does. Previously they were returned as they were.
+- A nested `MarshalJSONTo` method that returns a typed-nil `*SyntaxError` no longer panics.
 
 ## [v0.11.0](https://github.com/neilotoole/jsoncolor/releases/tag/v0.11.0)
 

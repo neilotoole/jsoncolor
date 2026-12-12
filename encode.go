@@ -2097,7 +2097,7 @@ func (e encoder) encodeJSONMarshalerTo(b []byte, p unsafe.Pointer, t reflect.Typ
 		// the top level; encoding/json reports it in place, past the
 		// output before it, and sooner by the depth around it.
 		var se *SyntaxError
-		if e.depth() > 0 && errors.As(err, &se) && se.Error() == maxDepthMessage {
+		if e.depth() > 0 && errors.As(err, &se) && se != nil && se.Error() == maxDepthMessage {
 			de := &depthError{out: append([]byte(nil), b...), extra: int(se.Offset), v: v, method: "MarshalJSONTo"}
 			return b, e.marshalerToDepthOffset(de, x)
 		}

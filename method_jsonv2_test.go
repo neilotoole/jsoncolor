@@ -2461,6 +2461,8 @@ type (
 	mSynIO     struct{} // a jsontext I/O error
 	mSynWrapIO struct{} // a SyntacticError holding a jsontext I/O error
 	mSynShared struct{} // a SyntacticError the caller keeps
+	mSynFmtW   struct{} // a SyntacticError wrapped with %w, not converted
+	mToNilSE   struct{} // MarshalJSONTo returning a typed-nil *SyntaxError
 )
 
 var (
@@ -2483,10 +2485,15 @@ func (mSynIO) MarshalJSON() ([]byte, error) {
 }
 
 func (mSynWrapIO) MarshalJSON() ([]byte, error) {
-	r := io.MultiReader(strings.NewReader("[1,"), iotest.ErrReader(errMSynRead))
-	_, err := jsontext.NewDecoder(r).ReadValue()
-	return nil, err
+	_, ioErr := jsontext.NewDecoder(iotest.ErrReader(errMSynRead)).ReadToken()
+	return nil, &jsontext.SyntacticError{ByteOffset: 2, Err: ioErr}
 }
+
+func (mSynFmtW) MarshalJSON() ([]byte, error) {
+	return nil, fmt.Errorf("wrapped: %w", mSynErr())
+}
+
+func (mToNilSE) MarshalJSONTo(*jsontext.Encoder) error { return (*stdjson.SyntaxError)(nil) }
 
 func (mSynShared) MarshalJSON() ([]byte, error) { return nil, mSynSharedErr }
 
@@ -2505,6 +2512,7 @@ func TestMarshal_MethodSyntacticErrorMatchesStdlib(t *testing.T) {
 		{"value_unexpected_EOF", mSynEOF{}},
 		{"value_io_error", mSynIO{}},
 		{"value_syntactic_io_error", mSynWrapIO{}},
+		{"value_wrapped_not_converted", mSynFmtW{}},
 		{"nested", struct{ A []any }{[]any{1, mSynJSON{}}}},
 		{"key_MarshalText", map[mSynText]int{{}: 1}},
 		{"key_AppendText", map[mSynApp]int{{}: 1}},
@@ -2530,6 +2538,12 @@ func TestMarshal_MethodSyntacticErrorMatchesStdlib(t *testing.T) {
 			require.Equal(t, wantME.Err.Error(), gotME.Err.Error())
 		})
 	}
+
+	// A nested MarshalJSONTo returning a typed-nil *SyntaxError fails as
+	// in encoding/json, rather than panicking.
+	_, wantErr := stdjson.Marshal([]mToNilSE{{}})
+	_, gotErr := jsoncolor.Marshal([]mToNilSE{{}})
+	require.Equal(t, fmt.Sprint(wantErr), fmt.Sprint(gotErr))
 
 	// The method's error is converted in a copy: the caller's is unchanged.
 	// (encoding/json changes it in place.)
