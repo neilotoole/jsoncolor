@@ -613,6 +613,67 @@ func (e encoder) encodeMap(b []byte, p unsafe.Pointer, t reflect.Type, encodeKey
 	return b, nil
 }
 
+// mapMember is a member of a map: a key, and its value.
+type mapMember struct{ key, val reflect.Value }
+
+// encodeMapUnequal is encodeMap for a map whose keys have MarshalText and
+// may not be equal to themselves, as a NaN float isn't (see mayBeUnequal):
+// such a key can't be used to look its value up, which finds nothing for a
+// NaN, so the members are read through a MapIter, and sorted by their keys'
+// names (textKeyLess) if e sorts map keys. Other maps keep encodeMap's
+// faster lookup by key. It writes the map as encodeMap does with colors,
+// which writes it as encodeMapFast does without them.
+func (e encoder) encodeMapUnequal(b []byte, p unsafe.Pointer, t reflect.Type, encodeKey, encodeValue encodeFunc) ([]byte, error) {
+	m := reflect.NewAt(t, p).Elem()
+	if m.IsNil() {
+		return e.clrs.appendNull(b), nil
+	}
+
+	entries := make([]mapMember, 0, m.Len())
+	for it := m.MapRange(); it.Next(); {
+		entries = append(entries, mapMember{key: it.Key(), val: it.Value()})
+	}
+	if (e.flags & SortMapKeys) != 0 {
+		sort.Slice(entries, func(i, j int) bool { return textKeyLess(entries[i].key, entries[j].key) })
+	}
+
+	start := len(b)
+	var err error
+	b = e.clrs.appendPunc(b, '{')
+
+	if len(entries) != 0 {
+		b = e.indentr.appendByte(b, '\n')
+
+		e.indentr.push()
+		for i := range entries {
+			k, v := entries[i].key, entries[i].val
+
+			if i != 0 {
+				b = e.clrs.appendPunc(b, ',')
+				b = e.indentr.appendByte(b, '\n')
+			}
+
+			b = e.indentr.appendIndent(b)
+			if b, err = encodeKey(e, b, (*iface)(unsafe.Pointer(&k)).ptr); err != nil {
+				return b[:start], err
+			}
+
+			b = e.clrs.appendPunc(b, ':')
+			b = e.indentr.appendByte(b, ' ')
+
+			if b, err = encodeValue(e, b, (*iface)(unsafe.Pointer(&v)).ptr); err != nil {
+				return b[:start], err
+			}
+		}
+		b = e.indentr.appendByte(b, '\n')
+		e.indentr.pop()
+		b = e.indentr.appendIndent(b)
+	}
+
+	b = e.clrs.appendPunc(b, '}')
+	return b, nil
+}
+
 // encodeMapFast is the colorless path for encodeMap. The caller must have
 // checked that e.clrs is nil; indentation is decided here once.
 func (e encoder) encodeMapFast(b []byte, p unsafe.Pointer, t reflect.Type, encodeKey, encodeValue encodeFunc, sortKeys sortFunc) ([]byte, error) {

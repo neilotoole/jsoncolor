@@ -403,6 +403,7 @@ func constructSliceDecodeFunc(size uintptr, t reflect.Type, decode decodeFunc) d
 
 func constructMapCodec(t reflect.Type, seen map[reflect.Type]*structType) codec {
 	var sortKeys sortFunc
+	var unequal bool
 	k := t.Key()
 	v := t.Elem()
 
@@ -490,12 +491,11 @@ func constructMapCodec(t reflect.Type, seen map[reflect.Type]*structType) codec 
 		}
 
 		sortKeys = func(keys []reflect.Value) {
-			sort.Slice(keys, func(i, j int) bool {
-				// This is a performance abomination but the use case is rare
-				// enough that it shouldn't be a problem in practice.
-				return string(textKeyName(keys[i])) < string(textKeyName(keys[j]))
-			})
+			sort.Slice(keys, func(i, j int) bool { return textKeyLess(keys[i], keys[j]) })
 		}
+		// Only a key with MarshalText may be unequal: the kinds without it
+		// are strings and integers.
+		unequal = mayBeUnequal(k)
 	case kindCodec.encode != nil:
 		kc.encode, sortKeys = kindCodec.encode, kindSort
 	default:
@@ -504,7 +504,7 @@ func constructMapCodec(t reflect.Type, seen map[reflect.Type]*structType) codec 
 		// which crashed, fails as a map of such a key type without methods
 		// does.
 		kc.encode = constructUnsupportedTypeEncodeFunc(k)
-		encode = constructMembersUnsupportedEncodeFunc(t, constructMapEncodeFunc(t, kc.encode, vc.encode, nil))
+		encode = constructMembersUnsupportedEncodeFunc(t, constructMapEncodeFunc(t, kc.encode, vc.encode, nil, false))
 	}
 
 	var decode decodeFunc
@@ -527,7 +527,7 @@ func constructMapCodec(t reflect.Type, seen map[reflect.Type]*structType) codec 
 	}
 
 	if encode == nil {
-		encode = constructMapEncodeFunc(t, kc.encode, vc.encode, sortKeys)
+		encode = constructMapEncodeFunc(t, kc.encode, vc.encode, sortKeys, unequal)
 	}
 	if decode == nil {
 		decode = constructMapDecodeFunc(t, kc.decode, vc.decode)
@@ -565,10 +565,38 @@ func constructMembersUnsupportedDecodeFunc(t reflect.Type, decode decodeFunc) de
 	}
 }
 
-func constructMapEncodeFunc(t reflect.Type, encodeKey, encodeValue encodeFunc, sortKeys sortFunc) encodeFunc {
+// constructMapEncodeFunc returns the encodeFunc for the map type t. If
+// unequal, its keys, which have MarshalText, may not be equal to
+// themselves (see mayBeUnequal), and are sorted by their names
+// (textKeyLess), not with sortKeys (see encodeMapUnequal).
+func constructMapEncodeFunc(t reflect.Type, encodeKey, encodeValue encodeFunc, sortKeys sortFunc, unequal bool) encodeFunc {
+	if unequal {
+		return func(e encoder, b []byte, p unsafe.Pointer) ([]byte, error) {
+			return e.encodeMapUnequal(b, p, t, encodeKey, encodeValue)
+		}
+	}
 	return func(e encoder, b []byte, p unsafe.Pointer) ([]byte, error) {
 		return e.encodeMap(b, p, t, encodeKey, encodeValue, sortKeys)
 	}
+}
+
+// mayBeUnequal reports whether a value of type t may not be equal to
+// itself: whether it is, holds or may hold a float or a complex number,
+// any of which may be NaN. A map's value can't be looked up by such a key.
+func mayBeUnequal(t reflect.Type) bool {
+	switch t.Kind() { //nolint:exhaustive // the other kinds are equal to themselves
+	case reflect.Float32, reflect.Float64, reflect.Complex64, reflect.Complex128, reflect.Interface:
+		return true
+	case reflect.Array:
+		return mayBeUnequal(t.Elem())
+	case reflect.Struct:
+		for i := range t.NumField() {
+			if mayBeUnequal(t.Field(i).Type) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func constructMapDecodeFunc(t reflect.Type, decodeKey, decodeValue decodeFunc) decodeFunc {
@@ -1046,6 +1074,14 @@ func textKeyName(k reflect.Value) []byte {
 	tm, _ := k.Interface().(encoding.TextMarshaler)
 	name, _ := tm.MarshalText()
 	return name
+}
+
+// textKeyLess reports whether map key a sorts before b, keys whose type has
+// a MarshalText method, by their names (see textKeyName).
+func textKeyLess(a, b reflect.Value) bool {
+	// This is a performance abomination but the use case is rare enough
+	// that it shouldn't be a problem in practice.
+	return string(textKeyName(a)) < string(textKeyName(b))
 }
 
 func constructInlineValueEncodeFunc(encode encodeFunc) encodeFunc {
