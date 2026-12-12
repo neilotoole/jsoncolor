@@ -231,7 +231,8 @@ To report a security vulnerability, see [`SECURITY.md`](SECURITY.md).
 
 ## CHANGELOG
 
-See [`CHANGELOG.md`](CHANGELOG.md).
+See [`CHANGELOG.md`](CHANGELOG.md), especially before upgrading: it marks each breaking change
+with ☢️.
 
 ### Go versions
 
