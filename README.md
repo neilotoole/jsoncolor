@@ -114,52 +114,25 @@ disable colorization for that JSON element.
 
 ### Punctuation
 
-[`Colors.Punc`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#Colors) is the
-fallback color for punctuation (`[]{},:`). The individual classes can also be set via
-`Colors.Brackets`, `Colors.Braces`, `Colors.Comma`, and `Colors.Colon`, each falling back
-to `Colors.Punc` when unset. The structural `"` around strings and keys is colored by
-`Colors.String` and `Colors.Key`, not `Colors.Punc`.
+[`Colors.Punc`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#Colors) colors punctuation
+(`[]{},:`). `Colors.Brackets`, `Colors.Braces`, `Colors.Comma` and `Colors.Colon` override it
+for each class. The quotes around strings and keys take `Colors.String` and `Colors.Key`.
 
 ### Color reset
 
-`Color` is the prefix only. The encoder closes every colorized token with the
-fixed sequence `\x1b[0m` (SGR 0), and there is no way for a caller to supply a
-different closer.
-
-`\x1b[0m` resets *every* terminal attribute, not just the ones the prefix set.
-That is the safe default: no attribute can leak out of a token. The trade-off is
-composability. jsoncolor output is not safe to nest inside a region that is
-already styled, because the first colorized token clears that styling for the
-remainder of the output. Rendering colorized JSON inside a diff line that has a
-background color, inside a TUI panel with an inherited style, or after a styled
-log prefix will each drop the surrounding style.
-
-An attribute-specific closer (`\x1b[39m` for "default foreground", `\x1b[22m`
-for "normal intensity", and so on) would leave untouched attributes alone, but
-jsoncolor cannot compute one. `Color` arrives as already-rendered opaque bytes,
-so given `\x1b[34;1m` the encoder has no way to know that those parameters mean
-blue and bold. See [#75](https://github.com/neilotoole/jsoncolor/issues/75) for
-the full analysis, including the API options if this is ever addressed.
+Each colored token ends with `\x1b[0m`, which resets every terminal attribute. So output
+nested inside already-styled text, such as a colored diff line, clears that style. See
+[#75](https://github.com/neilotoole/jsoncolor/issues/75).
 
 ### Detecting color support
 
 [`IsColorTerminal`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#IsColorTerminal)
-reports whether a writer is a terminal that can display color. It checks `NO_COLOR`, then
-`FORCE_COLOR`, then `TERM=dumb`, and finally whether the writer is a terminal. It returns
-false whenever output is piped or redirected, which is the desired behavior: escape codes
-should not end up in a file or in a downstream program. Set `FORCE_COLOR` to colorize
-anyway, e.g. when piping to a pager that renders escape codes (`jc | less -R`).
-
-`IsColorTerminal` likewise returns false in an IDE's run-configuration console, which is not
-a terminal at all: it does not set `TERM`, and is a pipe rather than a TTY. In JetBrains IDEs,
-ticking *Emulate terminal in output console* in the run configuration gives the process a real
-terminal, and color then works. An IDE's embedded terminal, such as GoLand's Terminal tool
-window, is already a real terminal and needs nothing.
-
-On Windows, `IsColorTerminal` also enables virtual terminal processing on the console. The
-usage example additionally wraps stdout with
-[`colorable.NewColorable`](https://pkg.go.dev/github.com/mattn/go-colorable#NewColorable),
-which translates escape codes for Windows consoles that do not process them natively.
+reports whether a writer is a color terminal. It honors `NO_COLOR`, `FORCE_COLOR` and
+`TERM=dumb`, and returns false when output is piped or redirected; set `FORCE_COLOR` to
+colorize anyway, as in `jc | less -R`. An IDE's run console isn't a terminal: in JetBrains
+IDEs, enable *Emulate terminal in output console*. On Windows, `IsColorTerminal` enables
+virtual terminal processing; for older consoles, wrap stdout with
+[`colorable.NewColorable`](https://pkg.go.dev/github.com/mattn/go-colorable#NewColorable).
 
 ### Helper for `fatih/color`
 
