@@ -3,7 +3,6 @@ package jsoncolor_test
 import (
 	"bytes"
 	"encoding/base64"
-	"encoding/json"
 	stdjson "encoding/json"
 	"errors"
 	"fmt"
@@ -2147,10 +2146,10 @@ func TestUnmarshal_StringTaggedNumber(t *testing.T) {
 func TestParse_DontCopyQuotedNumber(t *testing.T) {
 	for _, in := range []string{`12.5`, `"12.5"`} {
 		b := []byte(in)
-		var n json.Number
+		var n stdjson.Number
 		_, err := jsoncolor.Parse(b, &n, jsoncolor.DontCopyNumber)
 		require.NoError(t, err, in)
-		require.Equal(t, json.Number("12.5"), n, in)
+		require.Equal(t, stdjson.Number("12.5"), n, in)
 		start := uintptr(unsafe.Pointer(&b[0]))
 		data := uintptr(unsafe.Pointer(unsafe.StringData(string(n))))
 		require.True(t, data >= start && data < start+uintptr(len(b)), "%s: Number not in the input", in)

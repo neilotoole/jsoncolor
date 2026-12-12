@@ -282,7 +282,7 @@ func (e encoder) marshalerToDepthOffset(err error, x any) error {
 	// Take the offset only of the depth error: a method whose output varies
 	// with where it is called can fail some other way when replayed there.
 	var se *SyntaxError
-	if errors.As(enc.Encode(x), &se) && se.Error() == maxDepthMessage && se.Offset > int64(n) {
+	if errors.As(enc.Encode(x), &se) && se != nil && se.Error() == maxDepthMessage && se.Offset > int64(n) {
 		de.extra = int(se.Offset) - n
 	}
 	return de
