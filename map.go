@@ -15,9 +15,9 @@ import (
 	"unsafe"
 )
 
-// This file writes map keys as encoding/json does as of Go 1.27, for every
-// key type except plain strings and integers, which constructMapCodec
-// handles directly. encoding/json marshals a key with its type's ordinary
+// keyName and the code down to the string-keyed map encoders below write map
+// keys as encoding/json does as of Go 1.27, for every key type except plain
+// strings and integers, which constructMapCodec handles directly. encoding/json marshals a key with its type's ordinary
 // encoder in the position of an object member name, where:
 //
 //   - MarshalJSONTo and MarshalJSON are never called;

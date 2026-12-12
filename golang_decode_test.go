@@ -2475,8 +2475,8 @@ func BenchmarkNumberIsValidRegexp(b *testing.B) {
 	}
 }
 
-// What follows is a shim for dependencies of golang_*_test.go files that are normally provided by the standard library.
-// It helps importing those files with minimal changes.
+// What follows is jsoncolor's own, not from Go: a shim for dependencies of golang_*_test.go files that are normally
+// provided by the standard library. It helps importing those files with minimal changes.
 
 // Fake scanner for golang_decode_test.go
 type scanner struct{}
