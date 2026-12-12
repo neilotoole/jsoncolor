@@ -114,52 +114,27 @@ disable colorization for that JSON element.
 
 ### Punctuation
 
-[`Colors.Punc`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#Colors) is the
-fallback color for punctuation (`[]{},:`). The individual classes can also be set via
-`Colors.Brackets`, `Colors.Braces`, `Colors.Comma`, and `Colors.Colon`, each falling back
-to `Colors.Punc` when unset. The structural `"` around strings and keys is colored by
-`Colors.String` and `Colors.Key`, not `Colors.Punc`.
+[`Colors.Punc`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#Colors) colors punctuation
+(`[]{},:`). `Colors.Brackets`, `Colors.Braces`, `Colors.Comma` and `Colors.Colon`, when set,
+override it for each class. The quotes around strings and keys take `Colors.String` and
+`Colors.Key`.
 
 ### Color reset
 
-`Color` is the prefix only. The encoder closes every colorized token with the
-fixed sequence `\x1b[0m` (SGR 0), and there is no way for a caller to supply a
-different closer.
-
-`\x1b[0m` resets *every* terminal attribute, not just the ones the prefix set.
-That is the safe default: no attribute can leak out of a token. The trade-off is
-composability. jsoncolor output is not safe to nest inside a region that is
-already styled, because the first colorized token clears that styling for the
-remainder of the output. Rendering colorized JSON inside a diff line that has a
-background color, inside a TUI panel with an inherited style, or after a styled
-log prefix will each drop the surrounding style.
-
-An attribute-specific closer (`\x1b[39m` for "default foreground", `\x1b[22m`
-for "normal intensity", and so on) would leave untouched attributes alone, but
-jsoncolor cannot compute one. `Color` arrives as already-rendered opaque bytes,
-so given `\x1b[34;1m` the encoder has no way to know that those parameters mean
-blue and bold. See [#75](https://github.com/neilotoole/jsoncolor/issues/75) for
-the full analysis, including the API options if this is ever addressed.
+Each colored token ends with `\x1b[0m`, which resets all text styling. So output
+nested inside already-styled text, such as a colored diff line, clears that style. See
+[#75](https://github.com/neilotoole/jsoncolor/issues/75).
 
 ### Detecting color support
 
-[`IsColorTerminal`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#IsColorTerminal)
-reports whether a writer is a terminal that can display color. It checks `NO_COLOR`, then
-`FORCE_COLOR`, then `TERM=dumb`, and finally whether the writer is a terminal. It returns
-false whenever output is piped or redirected, which is the desired behavior: escape codes
-should not end up in a file or in a downstream program. Set `FORCE_COLOR` to colorize
-anyway, e.g. when piping to a pager that renders escape codes (`jc | less -R`).
-
-`IsColorTerminal` likewise returns false in an IDE's run-configuration console, which is not
-a terminal at all: it does not set `TERM`, and is a pipe rather than a TTY. In JetBrains IDEs,
-ticking *Emulate terminal in output console* in the run configuration gives the process a real
-terminal, and color then works. An IDE's embedded terminal, such as GoLand's Terminal tool
-window, is already a real terminal and needs nothing.
-
-On Windows, `IsColorTerminal` also enables virtual terminal processing on the console. The
-usage example additionally wraps stdout with
-[`colorable.NewColorable`](https://pkg.go.dev/github.com/mattn/go-colorable#NewColorable),
-which translates escape codes for Windows consoles that do not process them natively.
+[`IsColorTerminal`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#IsColorTerminal) reports
+whether a writer is a color terminal. It honors `NO_COLOR`, `FORCE_COLOR` and `TERM=dumb`, and
+returns false when output is piped or redirected; set `FORCE_COLOR` to colorize anyway, as in
+`FORCE_COLOR=1 jc | less -R`. An IDE's run console isn't a terminal: in JetBrains IDEs, enable
+*Emulate terminal in output console*. On Windows, `IsColorTerminal` enables virtual terminal
+processing, and returns false on consoles that lack it; to color those anyway, set
+`FORCE_COLOR` and wrap stdout with
+[`colorable.NewColorable`](https://pkg.go.dev/github.com/mattn/go-colorable#NewColorable).
 
 ### Helper for `fatih/color`
 
@@ -233,7 +208,7 @@ four encoders:
 - Stdlib [`encoding/json`](https://pkg.go.dev/encoding/json).
 - [`segmentio/encoding`](https://github.com/segmentio/encoding) `v0.5.4`, the upstream this
   package is forked from (as `segmentj`).
-- `neilotoole/jsoncolor` (this package) `v0.10.0`, with and without color.
+- `neilotoole/jsoncolor` (this package) `v0.11.0`, with and without color.
 - [`nwidger/jsoncolor`](https://github.com/nwidger/jsoncolor) `v0.3.2`.
 
 Two other Go JSON colorization packages,
@@ -241,38 +216,40 @@ Two other Go JSON colorization packages,
 [`TylerBrock/colorjson`](https://github.com/TylerBrock/colorjson), are excluded because
 they do not provide a stdlib-compatible `Encoder`.
 
-Apple M1 Max, Go 1.26.5, `-benchtime=2s -count=10`, summarized by
-[`benchstat`](https://pkg.go.dev/golang.org/x/perf/cmd/benchstat). Rows are named by
-sub-benchmark, without the `Encode/` prefix and `-10` GOMAXPROCS suffix. Variation across the
-ten runs was within 2% on every row and is omitted. `vs stdlib` is the change in `sec/op`
-relative to the `encoding/json` row with the same indentation setting; negative is faster.
+Apple M1 Max, Go 1.27.4, `-benchtime=1s -count=10`. Rows are named by sub-benchmark, without the
+`Encode/` prefix and `-10` GOMAXPROCS suffix. The machine was busy when these were measured, so
+each `sec/op` is the fastest of the ten runs rather than the median; `B/op` and `allocs/op`
+don't depend on load. `vs stdlib` is the change in `sec/op` relative to the `encoding/json` row
+with the same indentation setting; negative is faster. In Go 1.27, `encoding/json` is backed by
+json/v2.
 
 | Benchmark | sec/op | vs stdlib | B/op | allocs/op |
 |---|---:|---:|---:|---:|
-| `stdlib_NoIndent` | 9.663m | — | 6.061Mi | 70.02k |
-| `stdlib_Indent` | 16.53m | — | 8.058Mi | 70.03k |
-| `segmentj_NoIndent` | 4.991m | −48.3% | 4.232Mi | 10.02k |
-| `segmentj_Indent` | 11.39m | −31.1% | 3.226Mi | 10.02k |
-| `neilotoole_NoIndent_NoColor` | 5.245m | −45.7% | 4.232Mi | 10.02k |
-| `neilotoole_Indent_NoColor` | 6.066m | −63.3% | 6.225Mi | 10.02k |
-| `neilotoole_NoIndent_Color` | 5.921m | −38.7% | 8.232Mi | 10.03k |
-| `neilotoole_Indent_Color` | 6.932m | −58.1% | 10.23Mi | 10.03k |
-| `nwidger_NoIndent_NoColor` | 102.5m | +960.7% | 55.08Mi | 2.270M |
-| `nwidger_Indent_NoColor` | 123.7m | +648.3% | 59.96Mi | 2.700M |
-| `nwidger_NoIndent_Color` | 103.8m | +974.2% | 55.08Mi | 2.270M |
-| `nwidger_Indent_Color` | 123.7m | +648.3% | 59.96Mi | 2.700M |
+| `stdlib_NoIndent` | 16.1m | — | 6.82Mi | 200.0k |
+| `stdlib_Indent` | 20.6m | — | 8.82Mi | 200.0k |
+| `segmentj_NoIndent` | 4.86m | −69.8% | 4.23Mi | 10.02k |
+| `segmentj_Indent` | 8.23m | −60.1% | 3.23Mi | 10.02k |
+| `neilotoole_NoIndent_NoColor` | 5.21m | −67.7% | 4.23Mi | 10.02k |
+| `neilotoole_Indent_NoColor` | 5.93m | −71.3% | 6.23Mi | 10.02k |
+| `neilotoole_NoIndent_Color` | 5.71m | −64.6% | 8.23Mi | 10.03k |
+| `neilotoole_Indent_Color` | 6.82m | −66.9% | 10.2Mi | 10.03k |
+| `nwidger_NoIndent_NoColor` | 76.3m | +373.4% | 46.0Mi | 1.830M |
+| `nwidger_Indent_NoColor` | 94.8m | +360.1% | 50.7Mi | 2.260M |
+| `nwidger_NoIndent_Color` | 76.0m | +371.0% | 46.0Mi | 1.830M |
+| `nwidger_Indent_Color` | 98.9m | +379.5% | 50.7Mi | 2.260M |
 
 What these particular results say:
 
-- Indentation is where the inline approach pays off. jsoncolor's indented output is 2.7×
-  faster than `encoding/json`'s and 1.9× faster than the segmentio upstream's, both of which
-  indent in a second pass. Indenting adds 16% to jsoncolor's compact time, against 71% for
-  `encoding/json` and 128% for segmentio.
-- Compact, uncolored output runs about 5% behind the segmentio upstream, which is the cost of
-  the color-capable walk. It is still 1.8× faster than `encoding/json`, with a seventh of the
+- jsoncolor is about 3× faster than Go 1.27's `encoding/json`, with a twentieth of the
   allocations.
-- Color adds 13–14% and about ten allocations.
-- `nwidger/jsoncolor` is roughly 20× slower, with over 200× the allocations.
+- Indentation is where the inline approach pays off. jsoncolor's indented output is 3.5× faster
+  than `encoding/json`'s and 1.4× faster than the segmentio upstream's, both of which indent in
+  a second pass. Indenting adds 14% to jsoncolor's compact time, against 28% for
+  `encoding/json` and 69% for segmentio.
+- Compact, uncolored output runs about 7% behind the segmentio upstream, which is the cost of
+  the color-capable walk.
+- Color adds 10–15% and about ten allocations.
+- `nwidger/jsoncolor` is roughly 15× slower, with over 180× the allocations.
 
 This is one synthetic document; benchmark your own workload. For a per-shape comparison
 against the segmentio upstream, see `BenchmarkCmp` and the table in the
@@ -288,6 +265,22 @@ To report a security vulnerability, see [`SECURITY.md`](SECURITY.md).
 
 See [`CHANGELOG.md`](CHANGELOG.md).
 
+### Go versions
+
+Each jsoncolor release needs a minimum Go version. Find the Go version your module builds with
+to see which jsoncolor to use.
+
+| Your Go version | Use jsoncolor    | Support status      | Why?                                                                      |
+|-----------------|------------------|---------------------|---------------------------------------------------------------------------|
+| 1.27 or later   | v0.11.0 or later | Supported           | The current line, which tracks Go 1.27's `encoding/json`.                 |
+| 1.25 or 1.26    | v0.10.x          | Security fixes only | The last line for Go 1.25 and 1.26, and the Go team still supports 1.26.  |
+| 1.17 to 1.24    | v0.7.2           | Unsupported         | The Go team no longer supports these Go versions.                         |
+| 1.16            | v0.6.0           | Unsupported         | The Go team no longer supports this Go version.                           |
+
+v0.11.0 tracks Go 1.27's `encoding/json`, so it requires Go 1.27. The v0.10 line is the last
+for Go 1.25 and 1.26. To use it, run `go get github.com/neilotoole/jsoncolor@v0.10`, which selects the latest v0.10.x
+release.
+
 ## Acknowledgments
 
 - [`jq`](https://jqlang.github.io/jq/): sine qua non.
@@ -296,7 +289,7 @@ See [`CHANGELOG.md`](CHANGELOG.md).
 - [`sq`](https://github.com/neilotoole/sq): `jsoncolor` is effectively an extract of code created specifically for `sq`.
 - [`mattn/go-colorable`](https://github.com/mattn/go-colorable): no project is complete without `mattn` having played a role.
 - [`fatih/color`](https://github.com/fatih/color): the color library.
-- [`@hermannm`](https://github.com/hermannm): for several PRs.
+- Special shout out to [`@hermannm`](https://github.com/hermannm) for all his help over the years.
 
 ### Related
 

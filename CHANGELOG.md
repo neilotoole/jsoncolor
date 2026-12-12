@@ -1,5 +1,7 @@
 # Changelog
 
+Breaking changes are annotated with ☢️.
+
 History: this package started as an extract of [`sq`](https://github.com/neilotoole/sq)'s JSON
 encoding package, which itself was a fork of the
 [`segmentio/encoding`](https://github.com/segmentio/encoding) JSON encoding package. Note that the
@@ -13,28 +15,28 @@ jsoncolor now tracks Go 1.27's [`encoding/json`](https://pkg.go.dev/encoding/jso
 ### Added
 
 - [`Decoder.Token`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#Decoder.Token) and [`Decoder.More`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#Decoder.More) ([#135](https://github.com/neilotoole/jsoncolor/issues/135)).
-- The `omitzero` ([#88](https://github.com/neilotoole/jsoncolor/issues/88)) and json/v2 `embed` ([#103](https://github.com/neilotoole/jsoncolor/issues/103)) struct tag options.
-- `encoding.TextAppender`, and json/v2's `MarshalJSONTo` and `UnmarshalJSONFrom` methods ([#90](https://github.com/neilotoole/jsoncolor/issues/90)).
+- ☢️ The `omitzero` ([#88](https://github.com/neilotoole/jsoncolor/issues/88)) and json/v2 `embed` ([#103](https://github.com/neilotoole/jsoncolor/issues/103)) struct tag options.
+- ☢️ `encoding.TextAppender`, and json/v2's `MarshalJSONTo` and `UnmarshalJSONFrom` methods ([#90](https://github.com/neilotoole/jsoncolor/issues/90)).
 - Map keys of more types, including floats, interfaces and pointers ([#90](https://github.com/neilotoole/jsoncolor/issues/90), [#107](https://github.com/neilotoole/jsoncolor/issues/107)).
 
 ### Changed
 
-- The minimum Go version is 1.27 (was 1.25).
-- Some output, and many error types, messages and offsets, now match `encoding/json`. If your code compares output byte for byte, or checks errors, test it against this release ([#90](https://github.com/neilotoole/jsoncolor/issues/90), [#107](https://github.com/neilotoole/jsoncolor/issues/107), [#116](https://github.com/neilotoole/jsoncolor/issues/116), [#128](https://github.com/neilotoole/jsoncolor/issues/128)).
-- Decoding goes on past an error such as a type mismatch, and returns the first, as `encoding/json` does. Previously it stopped at the first error ([#129](https://github.com/neilotoole/jsoncolor/issues/129)).
-- A `Decoder` treats its reader's `io.EOF` as `encoding/json` does: after a complete value, it ends the stream. Previously it could read on ([#135](https://github.com/neilotoole/jsoncolor/issues/135)).
-- Struct tags are parsed by json/v2's rules, and a field with the `format` option fails to encode or decode, as in `encoding/json` ([#104](https://github.com/neilotoole/jsoncolor/issues/104)).
-- A `time.Duration` decodes only from a number of nanoseconds, not from a string such as `"1s"` ([#108](https://github.com/neilotoole/jsoncolor/issues/108)).
+- ☢️ The minimum Go version is 1.27 (was 1.25).
+- ☢️ Some output, and many error types, messages and offsets, now match `encoding/json`. If your code compares output byte for byte, or checks errors, test it against this release ([#90](https://github.com/neilotoole/jsoncolor/issues/90), [#107](https://github.com/neilotoole/jsoncolor/issues/107), [#116](https://github.com/neilotoole/jsoncolor/issues/116), [#128](https://github.com/neilotoole/jsoncolor/issues/128)).
+- ☢️ Decoding goes on past an error such as a type mismatch, and returns the first, as `encoding/json` does. Previously it stopped at the first error ([#129](https://github.com/neilotoole/jsoncolor/issues/129)).
+- ☢️ A `Decoder` treats its reader's `io.EOF` as `encoding/json` does: after a complete value, it ends the stream. Previously it could read on ([#135](https://github.com/neilotoole/jsoncolor/issues/135)).
+- ☢️ Struct tags are parsed by json/v2's rules, and a field with the `format` option fails to encode or decode, as in `encoding/json` ([#104](https://github.com/neilotoole/jsoncolor/issues/104)).
+- ☢️ A `time.Duration` decodes only from a number of nanoseconds, not from a string such as `"1s"` ([#108](https://github.com/neilotoole/jsoncolor/issues/108)).
 - Encoding values with marshaling methods, and some maps, allocates much less ([#99](https://github.com/neilotoole/jsoncolor/issues/99), [#100](https://github.com/neilotoole/jsoncolor/issues/100), [#162](https://github.com/neilotoole/jsoncolor/issues/162)).
 - The changelog moved from `README.md` to `CHANGELOG.md`.
 
 ### Fixed
 
-- Crashes, stack overflows and slow decoding on deeply nested input, which now fails past 10,000 levels, as in `encoding/json` ([#134](https://github.com/neilotoole/jsoncolor/issues/134)).
+- ☢️ Crashes, stack overflows and slow decoding on deeply nested input, which now fails past 10,000 levels, as in `encoding/json` ([#134](https://github.com/neilotoole/jsoncolor/issues/134)).
 - Crashes on values that contain themselves, and on some map key, array and slice types ([#119](https://github.com/neilotoole/jsoncolor/issues/119), [#134](https://github.com/neilotoole/jsoncolor/issues/134), [#172](https://github.com/neilotoole/jsoncolor/pull/172)).
 - `Decoder.Decode` returns as soon as a value is complete, rather than waiting for more input ([#114](https://github.com/neilotoole/jsoncolor/issues/114)).
 - Appending to bytes taken from the input, such as those passed to `UnmarshalJSON`, no longer overwrites the rest of it ([#152](https://github.com/neilotoole/jsoncolor/issues/152), [#156](https://github.com/neilotoole/jsoncolor/issues/156), [#157](https://github.com/neilotoole/jsoncolor/issues/157)).
-- Errors from unmarshal methods are no longer changed in place ([#125](https://github.com/neilotoole/jsoncolor/issues/125), [#139](https://github.com/neilotoole/jsoncolor/issues/139), [#154](https://github.com/neilotoole/jsoncolor/issues/154), [#158](https://github.com/neilotoole/jsoncolor/issues/158)).
+- ☢️ Errors from unmarshal methods are no longer changed in place ([#125](https://github.com/neilotoole/jsoncolor/issues/125), [#139](https://github.com/neilotoole/jsoncolor/issues/139), [#154](https://github.com/neilotoole/jsoncolor/issues/154), [#158](https://github.com/neilotoole/jsoncolor/issues/158)).
 - Smaller fixes: `Encoder` write errors, numbers split across reads, coloring of `,string` fields, and struct field selection ([#94](https://github.com/neilotoole/jsoncolor/issues/94), [#97](https://github.com/neilotoole/jsoncolor/issues/97), [#109](https://github.com/neilotoole/jsoncolor/issues/109)).
 
 ## [v0.10.2](https://github.com/neilotoole/jsoncolor/releases/tag/v0.10.2)
@@ -48,14 +50,14 @@ is unchanged from v0.10.1. v0.11.0 will require Go 1.27 and match its
 
 ### Fixed
 
-- [#134](https://github.com/neilotoole/jsoncolor/issues/134): Security: deeply nested input no longer overflows the stack, which crashed the process. Decoding fails past 10,000 levels of nesting with a `*SyntaxError`, and deep input decodes in linear rather than quadratic time.
+- ☢️ [#134](https://github.com/neilotoole/jsoncolor/issues/134): Security: deeply nested input no longer overflows the stack, which crashed the process. Decoding fails past 10,000 levels of nesting with a `*SyntaxError`, and deep input decodes in linear rather than quadratic time.
 - [#134](https://github.com/neilotoole/jsoncolor/issues/134): Fixed a number of encoder and decoder crashes, involving self-referential types, values that contain themselves, deeply nested `MarshalJSON` output, some map key and array types, and slices of a byte type with value-receiver unmarshal methods ([#119](https://github.com/neilotoole/jsoncolor/issues/119)).
 - [#125](https://github.com/neilotoole/jsoncolor/issues/125): Fixed a data race when a value's unmarshal method returns the same `*UnmarshalTypeError` more than once.
 - [#109](https://github.com/neilotoole/jsoncolor/issues/109): A number split by the end of the `Decoder`'s read buffer is no longer decoded as two values.
 
 ### Added
 
-- [#88](https://github.com/neilotoole/jsoncolor/issues/88): The `omitzero` struct tag option, as in `encoding/json` since Go 1.24. Fields already tagged `omitzero` are now omitted when zero.
+- ☢️ [#88](https://github.com/neilotoole/jsoncolor/issues/88): The `omitzero` struct tag option, as in `encoding/json` since Go 1.24. Fields already tagged `omitzero` are now omitted when zero.
 
 ## [v0.10.1](https://github.com/neilotoole/jsoncolor/releases/tag/v0.10.1)
 
@@ -77,18 +79,18 @@ regenerating; in particular, colored output from a partially populated
 palette changes (see [#54](https://github.com/neilotoole/jsoncolor/issues/54)),
 though nothing visible changes on a terminal.
 
-- [#73](https://github.com/neilotoole/jsoncolor/pull/73): Backspace and form feed in strings are now written as `\b` and `\f` instead of `\u0008` and `\u000c`. This matches [`encoding/json`](https://pkg.go.dev/encoding/json) since [Go 1.22](https://go.dev/doc/go1.22#encoding/json), which made the same change; this package had kept the older spelling. Both forms decode to the same bytes, so nothing changes semantically, but output containing either character differs byte-for-byte from earlier releases. Anything that compares encoder output against stored fixtures, golden files or checksums may need those regenerated.
+- ☢️ [#73](https://github.com/neilotoole/jsoncolor/pull/73): Backspace and form feed in strings are now written as `\b` and `\f` instead of `\u0008` and `\u000c`. This matches [`encoding/json`](https://pkg.go.dev/encoding/json) since [Go 1.22](https://go.dev/doc/go1.22#encoding/json), which made the same change; this package had kept the older spelling. Both forms decode to the same bytes, so nothing changes semantically, but output containing either character differs byte-for-byte from earlier releases. Anything that compares encoder output against stored fixtures, golden files or checksums may need those regenerated.
 - [#44](https://github.com/neilotoole/jsoncolor/issues/44): Fast-path the encode walk when no colors and no indenter are set, skipping the per-token nil-receiver dispatch. Output is byte-identical to the general walk, enforced by a parity test that also covers error paths.
-- [#53](https://github.com/neilotoole/jsoncolor/issues/53): [`Colors.TextMarshaler`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#Colors.TextMarshaler) falls back to [`Colors.String`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#Colors.String) when unset, the same way the granular punctuation fields fall back to [`Colors.Punc`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#Colors.Punc). Previously an unset field produced an uncolored token followed by a stray ANSI reset.
-- [#54](https://github.com/neilotoole/jsoncolor/issues/54): An empty [`Color`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#Color) now emits neither a prefix nor a reset, as the [`Color`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#Color) docs always promised. `&Colors{}` produces output identical to a nil palette, and [`DefaultColors()`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#DefaultColors) no longer emits a reset after every punctuation mark.
-- [#56](https://github.com/neilotoole/jsoncolor/issues/56): A nil embedded struct pointer no longer leaves a double or trailing comma behind, and an indented struct whose every field is omitted encodes as `{}`, matching [`encoding/json`](https://pkg.go.dev/encoding/json).
+- ☢️ [#53](https://github.com/neilotoole/jsoncolor/issues/53): [`Colors.TextMarshaler`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#Colors.TextMarshaler) falls back to [`Colors.String`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#Colors.String) when unset, the same way the granular punctuation fields fall back to [`Colors.Punc`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#Colors.Punc). Previously an unset field produced an uncolored token followed by a stray ANSI reset.
+- ☢️ [#54](https://github.com/neilotoole/jsoncolor/issues/54): An empty [`Color`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#Color) now emits neither a prefix nor a reset, as the [`Color`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#Color) docs always promised. `&Colors{}` produces output identical to a nil palette, and [`DefaultColors()`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#DefaultColors) no longer emits a reset after every punctuation mark.
+- ☢️ [#56](https://github.com/neilotoole/jsoncolor/issues/56): A nil embedded struct pointer no longer leaves a double or trailing comma behind, and an indented struct whose every field is omitted encodes as `{}`, matching [`encoding/json`](https://pkg.go.dev/encoding/json).
 - [#58](https://github.com/neilotoole/jsoncolor/issues/58): A failed [`Encode`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#Encoder.Encode) no longer leaks indenter depth into later [`Encode`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#Encoder.Encode) calls on the same [`Encoder`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#Encoder).
-- [#59](https://github.com/neilotoole/jsoncolor/issues/59): `omitempty` on a field promoted through an embedded struct pointer is evaluated on the promoted field, not on the pointer word. Previously zero-valued fields were emitted, and with the embedded pointer as the last field the check could read past the end of the struct.
+- ☢️ [#59](https://github.com/neilotoole/jsoncolor/issues/59): `omitempty` on a field promoted through an embedded struct pointer is evaluated on the promoted field, not on the pointer word. Previously zero-valued fields were emitted, and with the embedded pointer as the last field the check could read past the end of the struct.
 - [#62](https://github.com/neilotoole/jsoncolor/issues/62): `map[string]RawMessage` with an invalid value now returns an error when map keys are unsorted instead of silently emitting invalid JSON. All map branches now roll the output buffer back to its entry length on error.
 - CI runs the test suite under the race detector as well, which enables `checkptr` and would have caught the out-of-bounds read fixed in #59.
 - [#65](https://github.com/neilotoole/jsoncolor/pull/65): Updated dependencies: `mattn/go-colorable` v0.1.15, `golang.org/x/sys` v0.47.0, and `golang.org/x/term` v0.45.0 (plus test-only `stretchr/testify` v1.12.1).
 - [#66](https://github.com/neilotoole/jsoncolor/issues/66): A trusted [`RawMessage`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#RawMessage) that is not well-formed JSON no longer leaks indenter depth into later [`Encode`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#Encoder.Encode) calls. End of input inside a container is now reported as a syntax error internally, so the verbatim fallback starts from a clean depth.
-- [#67](https://github.com/neilotoole/jsoncolor/issues/67): A nil `[]byte` is now a single null token colored by [`Colors.Null`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#Colors.Null), instead of a null nested inside the [`Colors.Bytes`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#Colors.Bytes) prefix with two resets.
+- ☢️ [#67](https://github.com/neilotoole/jsoncolor/issues/67): A nil `[]byte` is now a single null token colored by [`Colors.Null`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#Colors.Null), instead of a null nested inside the [`Colors.Bytes`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#Colors.Bytes) prefix with two resets.
 - [#70](https://github.com/neilotoole/jsoncolor/issues/70): Fields promoted through an embedded struct pointer are skipped before anything is written when the pointer is nil, replacing the write-then-truncate rollback. No behavior change.
 - [#73](https://github.com/neilotoole/jsoncolor/pull/73): Encoder performance. Strings are scanned for escapes eight bytes at a time and copied whole when clean; integers use a dedicated base-10 formatter; `map[string]string`, `map[string]bool` and `map[string][]string` no longer go through reflect and encode with zero allocations; struct member prefixes are precomputed; and the colorized walk decides indentation once per container. A per-shape head-to-head benchmark against the segmentio upstream, `BenchmarkCmp`, is included.
 
@@ -123,12 +125,12 @@ Documentation and repository housekeeping; no functional changes to the library.
 ## [v0.9.0](https://github.com/neilotoole/jsoncolor/releases/tag/v0.9.0)
 
 - [#16](https://github.com/neilotoole/jsoncolor/issues/16): Add individually-configurable punctuation color fields — `Colors.Brackets`, `Colors.Braces`, `Colors.Comma`, and `Colors.Colon` — each falling back to `Colors.Punc` when unset, so existing configs are unaffected.
-- [#19](https://github.com/neilotoole/jsoncolor/issues/19): Fix nondeterministic object key order when encoding `RawMessage`. Values are now re-encoded via on-the-fly tokenization, preserving source key order, instead of round-tripping through a `map`.
+- ☢️ [#19](https://github.com/neilotoole/jsoncolor/issues/19): Fix nondeterministic object key order when encoding `RawMessage`. Values are now re-encoded via on-the-fly tokenization, preserving source key order, instead of round-tripping through a `map`.
 - [#37](https://github.com/neilotoole/jsoncolor/issues/37): Exported the `indenter` type (now `Indenter`) and added the `NewIndenter` constructor, so external callers can construct the indenter argument accepted by `Append`. The `Append` signature now reads `Append(b []byte, x interface{}, flags AppendFlags, clrs *Colors, indentr *Indenter)`.
 
 ## [v0.8.0](https://github.com/neilotoole/jsoncolor/releases/tag/v0.8.0)
 
-- Bumped minimum Go version from 1.17 to 1.25.
+- ☢️ Bumped minimum Go version from 1.17 to 1.25.
 - Updated dependencies to latest: `fatih/color` v1.19.0, `mattn/go-colorable` v0.1.14, `golang.org/x/sys` v0.45.0, and `golang.org/x/term` v0.43.0 (plus test-only `stretchr/testify` v1.11.1 and `segmentio/encoding` v0.5.4).
 - Migrated the `golangci-lint` config to the v2 format; CI now runs `golangci-lint` v2.12.2 (action `v8`) and the test matrix targets Go 1.25 and 1.26.
 - Modernized internal code to satisfy the updated linters (e.g. `reflect.Ptr`→`reflect.Pointer`, `io/ioutil`→`io`, `unsafe.Slice`/`unsafe.StringData` for string/byte conversion). No behavior change.
@@ -137,7 +139,7 @@ Documentation and repository housekeeping; no functional changes to the library.
 
 - [#38](https://github.com/neilotoole/jsoncolor/issues/38): Fix `TestCodec` failure on Go 1.22+ and update CI.
   - Use semantic JSON comparison in `TestCodec` to handle stdlib escape sequence changes.
-  - Bump minimum Go version from 1.16 to 1.17.
+  - ☢️ Bump minimum Go version from 1.16 to 1.17.
   - Update CI workflows: expand test matrix to Go 1.17/1.24/1.26, fix `golangci-lint` workflow.
 
 ## [v0.7.1](https://github.com/neilotoole/jsoncolor/releases/tag/v0.7.1)
@@ -146,6 +148,6 @@ Documentation and repository housekeeping; no functional changes to the library.
 
 ## [v0.7.0](https://github.com/neilotoole/jsoncolor/releases/tag/v0.7.0)
 
-- [#21](https://github.com/neilotoole/jsoncolor/pull/21): Support for [`encoding.TextMarshaler`](https://pkg.go.dev/encoding#TextMarshaler).
+- ☢️ [#21](https://github.com/neilotoole/jsoncolor/pull/21): Support for [`encoding.TextMarshaler`](https://pkg.go.dev/encoding#TextMarshaler).
 - [#22](https://github.com/neilotoole/jsoncolor/pull/22): Removed redundant dependencies.
-- [#26](https://github.com/neilotoole/jsoncolor/pull/26): Updated dependencies.
+- ☢️ [#26](https://github.com/neilotoole/jsoncolor/pull/26): Updated dependencies, which need Go 1.17 or later.
