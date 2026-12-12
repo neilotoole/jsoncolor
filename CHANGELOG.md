@@ -15,9 +15,7 @@ differences summarized under [Relationship to
 `encoding/json`](README.md#relationship-to-encodingjson). Encoding speed is about the same as
 in v0.10.1, and decoding costs a few nanoseconds more per call
 ([#126](https://github.com/neilotoole/jsoncolor/issues/126)). It includes the fixes released in
-v0.10.2 but one: a value that contains itself through pointers and interfaces alone, such as an
-`any` holding a pointer to itself, overflows the stack again, as in `encoding/json`'s default
-build.
+v0.10.2.
 
 Some output and errors change. If your code compares output byte for byte, or checks error
 types or messages, read the lists below.
@@ -158,8 +156,11 @@ types or messages, read the lists below.
   `*MarshalerError` when it comes from a method or `RawMessage`, and `Valid` returns false for
   such input. A cycle that jsoncolor finds fails with an `*UnsupportedValueError` whose `Value`
   is the value found again, as in Go 1.27.5
-  ([#167](https://github.com/neilotoole/jsoncolor/issues/167)); as in `encoding/json`, a cycle
-  through pointers and interfaces alone, less than 1000 levels deep, still overflows the stack.
+  ([#167](https://github.com/neilotoole/jsoncolor/issues/167)). A value that contains itself
+  through pointers and interfaces alone, such as an `any` holding a pointer to itself, fails so
+  at any depth, as in v0.10.2, where Go 1.27's `encoding/json` overflows the stack unless it is
+  past 1000 levels deep; past 8191 pointers in a row that aren't a cycle, jsoncolor gives up
+  with its own error.
 - [#114](https://github.com/neilotoole/jsoncolor/issues/114): `Decoder.Decode` returns as soon
   as a value is complete, rather than waiting for more input from a pipe or network connection.
 - [#152](https://github.com/neilotoole/jsoncolor/issues/152),

@@ -24,11 +24,12 @@ const (
 // encodeFunc, stays three words. The 14 bits hold depths up to 16383, past
 // maxDepth+1, the most enter allows.
 //
-// Past depth startDetectingCyclesAfter, a cycle can also run through
-// pointers and interfaces alone (c = &c, for an any c), which opens no
-// containers and so never reaches maxDepth. The encoder therefore also
-// counts, in bits 3 to 15, the pointers followed since the last container
-// opened, and fails once maxPointerHops are followed in a row; see hop.
+// A cycle can also run through pointers and interfaces alone (c = &c, for an
+// any c), which opens no containers and so never reaches maxDepth, nor, if
+// it starts shallower, startDetectingCyclesAfter. The encoder therefore
+// also counts, in bits 3 to 15, the pointers followed since the last
+// container opened, at any depth, and fails once 8191 are followed in a
+// row; see hop.
 const (
 	depthShift             = 16
 	depthUnit  AppendFlags = 1 << depthShift
@@ -74,11 +75,14 @@ func (e *encoder) enterMaybeEmpty(b []byte, n int) error {
 	return e.enter(b)
 }
 
-// hop records that the encoder, past depth startDetectingCyclesAfter, is
-// following a pointer, failing once it has followed as many in a row, with
-// no container opened between them, as its 13 bits count (8191). A chain
-// that long is in practice a cycle, which finishError finds among the
-// pointers the error unwinds through.
+// hop records that the encoder is following a pointer, failing once it has
+// followed as many in a row, with no container opened between them, as its
+// 13 bits count (8191). A chain that long is in practice a cycle, which
+// finishError finds among the pointers the error unwinds through.
+// encoding/json follows such a chain until it is past depth
+// startDetectingCyclesAfter, and so overflows the stack on a cycle that
+// starts shallower; jsoncolor fails on it as on one past that depth, as
+// v0.10.2 did.
 func (e *encoder) hop() error {
 	if e.flags += hopUnit; e.flags&hopMask == hopMask {
 		return &depthError{chain: true}
@@ -138,13 +142,21 @@ func (e *depthError) Error() string { return maxDepthMessage }
 const maxDepthMessage = "exceeded max depth"
 
 // withVisit records v, a pointer, map or slice that err, if it is a
-// depthError, unwinds through. The encoders call it only past depth
-// startDetectingCyclesAfter, on their error paths.
+// depthError, unwinds through. The encoders call it on their error paths,
+// past depth startDetectingCyclesAfter, and for pointers, below it too for
+// an error from hop (see isPointerChainError).
 func withVisit(err error, v reflect.Value) error {
 	if de, ok := err.(*depthError); ok { //nolint:errorlint // internal type, never wrapped
 		de.visits = append(de.visits, v)
 	}
 	return err
+}
+
+// isPointerChainError reports whether err is hop's error, for too many
+// pointers in a row.
+func isPointerChainError(err error) bool {
+	de, ok := err.(*depthError) //nolint:errorlint // internal type, never wrapped
+	return ok && de.chain
 }
 
 // cycleError returns the error encoding/json returns for a cyclic value, if

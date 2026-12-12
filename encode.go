@@ -1615,16 +1615,20 @@ func (e encoder) encodeEmbeddedStructPointer(b []byte, p unsafe.Pointer, _ refle
 
 // encodePointer encodes the pointer of type t at p, whose target encode
 // encodes.
+//
+// It counts the pointers followed in a row at any depth, not only past
+// startDetectingCyclesAfter as encoding/json does, so that a cycle through
+// pointers and interfaces alone, which opens no containers, fails rather than
+// overflowing the stack (see hop). Below that depth, the pointers are
+// recorded only for that error, so that other errors, and the cycles
+// encoding/json reports, are as in encoding/json.
 func (e encoder) encodePointer(b []byte, p unsafe.Pointer, t reflect.Type, encode encodeFunc) ([]byte, error) {
 	if q := *(*unsafe.Pointer)(p); q != nil {
-		if !e.detectingCycles() {
-			return encode(e, b, q)
-		}
 		err := e.hop()
 		if err == nil {
 			b, err = encode(e, b, q)
 		}
-		if err != nil {
+		if err != nil && (e.detectingCycles() || isPointerChainError(err)) {
 			err = withVisit(err, visitedPointer(t, q))
 		}
 		return b, err
