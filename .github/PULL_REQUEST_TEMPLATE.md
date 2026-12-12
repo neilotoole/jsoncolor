@@ -10,4 +10,4 @@ Closes #
 - [ ] `go build ./...` passes
 - [ ] `go test ./...` passes
 - [ ] `golangci-lint run ./...` passes
-- [ ] CHANGELOG entry added to `README.md` under the current version heading
+- [ ] Entry added to `CHANGELOG.md` under the current version heading

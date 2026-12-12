@@ -8,5 +8,5 @@ Guidance for Claude Code (and other AI agents) working in this repository.
   use any release-creation API or MCP tool — not proactively, not as a
   follow-up suggestion.
 - Tagging is the release mechanism: an annotated `vX.Y.Z` tag pushed to
-  `origin`. The `## CHANGELOG` section in `README.md` is the human-readable
-  changelog; add an entry there for each release.
+  `origin`. `CHANGELOG.md` is the human-readable changelog; add an entry
+  there for each release.
