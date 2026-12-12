@@ -266,12 +266,12 @@ See [`CHANGELOG.md`](CHANGELOG.md).
 Each jsoncolor release needs a minimum Go version. Find the Go version your module builds with
 to see which jsoncolor to use.
 
-| Your Go version | Use jsoncolor    | Support status      |
-|-----------------|------------------|---------------------|
-| 1.27 or later   | v0.11.0 or later | Supported           |
-| 1.25 or 1.26    | v0.10.x          | Security fixes only |
-| 1.17 to 1.24    | v0.7.2           | Unsupported         |
-| 1.16            | v0.7.1           | Unsupported         |
+| Your Go version | Use jsoncolor    | Support status      | Why?                                                                      |
+|-----------------|------------------|---------------------|---------------------------------------------------------------------------|
+| 1.27 or later   | v0.11.0 or later | Supported           | The current line, which tracks Go 1.27's `encoding/json`.                 |
+| 1.25 or 1.26    | v0.10.x          | Security fixes only | The last line for Go 1.25 and 1.26, and the Go team still supports 1.26.  |
+| 1.17 to 1.24    | v0.7.2           | Unsupported         | The Go team no longer supports these Go versions.                         |
+| 1.16            | v0.7.1           | Unsupported         | The Go team no longer supports this Go version.                           |
 
 v0.11.0 tracks Go 1.27's `encoding/json`, which is backed by json/v2, so it can't build with
 older Go. The v0.10 line is the last for Go 1.25 and 1.26. To pin to it, run
