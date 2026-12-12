@@ -13,6 +13,14 @@ import (
 // pcP is a pointer type that refers to itself.
 type pcP *pcP
 
+// pcA to pcD are pointer types that refer to each other in a cycle of four.
+type (
+	pcA *pcB
+	pcB *pcC
+	pcC *pcD
+	pcD *pcA
+)
+
 // pcChain returns 1 behind n distinct pointers, each held by an any.
 func pcChain(n int) any { return pcChainAround(1, n) }
 
@@ -130,6 +138,11 @@ func TestMarshal_MapKeyPointerCycle(t *testing.T) {
 	selfAny = &selfAny
 	var selfP pcP
 	selfP = &selfP
+	var a pcA
+	var b pcB
+	var c pcC
+	var d pcD
+	a, b, c, d = &b, &c, &d, &a
 
 	tests := []struct {
 		name    string
@@ -137,6 +150,8 @@ func TestMarshal_MapKeyPointerCycle(t *testing.T) {
 		wantVia string
 	}{
 		{"named_pointer", map[pcP]int{selfP: 1}, "jsoncolor_test.pcP"},
+		// 8190 isn't a multiple of 4: the cycle is named from the key in.
+		{"cycle_of_four", map[pcA]int{a: 1}, "jsoncolor_test.pcA"},
 		{"any", map[any]int{selfAny: 1}, "*interface {}"},
 		{"any_nested", struct{ M map[any]int }{map[any]int{"a": 1, selfAny: 2}}, "*interface {}"},
 	}

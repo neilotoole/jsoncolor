@@ -199,8 +199,19 @@ var errNonStringName = errors.New("non-string member name")
 // methods apply. Map keys themselves, and values held by interfaces, are
 // not.
 func keyName(v reflect.Value, addr bool) (string, error) {
-	return keyNameAfter(v, addr, 0)
+	name, err := keyNameAfter(v, addr, 0)
+	if err == errKeyPointerChain { //nolint:errorlint // own sentinel, never wrapped
+		// Look for the cycle from the key itself, as cycleError does from
+		// the outermost value, so that the pointer found again is the one
+		// encoding/json names.
+		err = keyPointerChainError(v)
+	}
+	return name, err
 }
+
+// errKeyPointerChain is keyNameAfter's report that a key was reached through
+// maxKeyPointerHops pointers in a row; keyName turns it into the error.
+var errKeyPointerChain = errors.New("too many pointers in a row")
 
 // maxKeyPointerHops is how many pointers in a row keyNameAfter follows in a
 // key, as the encoder does in a value (see hop), before it looks for a
@@ -250,7 +261,7 @@ func keyNameAfter(v reflect.Value, addr bool, hops int) (string, error) {
 			return "", errNonStringName
 		}
 		if hops++; hops >= maxKeyPointerHops {
-			return "", keyPointerChainError(v)
+			return "", errKeyPointerChain
 		}
 		return keyNameAfter(v.Elem(), true, hops)
 	}
@@ -318,8 +329,9 @@ const tooManyPointersMessage = "jsoncolor: too many pointers in a row"
 // keyPointerChainError returns the error for a key, v, reached through
 // maxKeyPointerHops pointers in a row: if the pointers and interfaces from
 // v lead back to one already met, the *UnsupportedValueError encoding/json
-// returns for a cyclic value, naming the pointer found again, as
-// cycleError does; otherwise jsoncolor's own error for too many pointers.
+// returns for a cyclic value, naming the first pointer found again from v
+// in, as cycleError does; otherwise jsoncolor's own error for too many
+// pointers.
 func keyPointerChainError(v reflect.Value) error {
 	type seenPointer struct {
 		typ reflect.Type
