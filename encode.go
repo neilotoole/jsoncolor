@@ -2281,7 +2281,7 @@ func marshalerError(v reflect.Value, err error, sourceFunc string) error {
 		// (#98).
 		err = errors.New(sourceFunc + " method may not return errors.ErrUnsupported")
 	}
-	me := &MarshalerError{Type: t, Err: err}
+	me := &MarshalerError{Type: t, Err: legacyMarshalMethodError(err)}
 	setMarshalerErrorSource(me, sourceFunc)
 	return me
 }

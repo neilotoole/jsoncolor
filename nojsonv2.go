@@ -91,3 +91,8 @@ func (*docDecoder) guardsInput() bool { return false }
 func marshalerToValue(v reflect.Value, _ unsafe.Pointer, _ reflect.Type, _, _ bool) any {
 	return v.Interface()
 }
+
+// legacyMarshalMethodError returns err. Without the jsonv2 experiment there
+// is no jsontext, so no marshaling method can return its errors, and
+// encoding/json converts none.
+func legacyMarshalMethodError(err error) error { return err }

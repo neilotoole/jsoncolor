@@ -2,7 +2,6 @@ package jsoncolor_test
 
 import (
 	"bytes"
-	"encoding/json"
 	stdjson "encoding/json"
 	"errors"
 	"fmt"
@@ -357,7 +356,7 @@ func methodErrorCases() []methodErrorCase {
 		{name: "map-in-slice", in: `[{"k":1}]`, dst: func() any { return &[]map[string]meJSON{} }},
 		{
 			name: "interface-field", in: `{"X":1}`,
-			dst: func() any { return &struct{ X json.Unmarshaler }{X: &meJSON{}} },
+			dst: func() any { return &struct{ X stdjson.Unmarshaler }{X: &meJSON{}} },
 		},
 		{
 			name: "any-field", in: `{"X":1}`,

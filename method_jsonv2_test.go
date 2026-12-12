@@ -9,7 +9,6 @@ package jsoncolor_test
 import (
 	"bytes"
 	"encoding"
-	"encoding/json"
 	stdjson "encoding/json"
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
@@ -1215,7 +1214,7 @@ func TestUnmarshal_MethodErrorMatchesStdlib(t *testing.T) {
 	)
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			wantErr := json.Unmarshal([]byte(tc.in), tc.dst())
+			wantErr := stdjson.Unmarshal([]byte(tc.in), tc.dst())
 			require.Empty(t, errMethod.Field)
 			require.Empty(t, errMethod.Struct)
 			if tc.want == "" {
@@ -1261,15 +1260,15 @@ func TestUnmarshal_UnmarshalJSONFromErrorPath(t *testing.T) {
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			var want, got *json.UnmarshalTypeError
-			wantErr := json.Unmarshal([]byte(tc.in), tc.dst())
+			var want, got *stdjson.UnmarshalTypeError
+			wantErr := stdjson.Unmarshal([]byte(tc.in), tc.dst())
 			gotErr := jsoncolor.Unmarshal([]byte(tc.in), tc.dst())
 			require.True(t, errors.As(wantErr, &want), "encoding/json: %v", wantErr)
 			require.True(t, errors.As(gotErr, &got), "jsoncolor: %v", gotErr)
 			require.Equal(t, *want, *got)
 			require.Equal(t, wantErr.Error(), gotErr.Error())
 
-			wantErr = json.NewDecoder(strings.NewReader(tc.in)).Decode(tc.dst())
+			wantErr = stdjson.NewDecoder(strings.NewReader(tc.in)).Decode(tc.dst())
 			gotErr = jsoncolor.NewDecoder(strings.NewReader(tc.in)).Decode(tc.dst())
 			require.True(t, errors.As(wantErr, &want), "encoding/json Decoder: %v", wantErr)
 			require.True(t, errors.As(gotErr, &got), "jsoncolor Decoder: %v", gotErr)
@@ -2447,6 +2446,54 @@ func TestUnmarshal_UnmarshalJSONFromFallbackErrorPath(t *testing.T) {
 			require.Equal(t, want.Field, got.Field)
 			require.Equal(t, want.Struct, got.Struct)
 			require.Equal(t, want.Value, got.Value)
+		})
+	}
+}
+
+// Types whose marshaling methods return a *jsontext.SyntacticError, for
+// TestMarshal_MethodSyntacticErrorMatchesStdlib.
+type (
+	mSynText struct{}
+	mSynApp  struct{}
+	mSynJSON struct{}
+	mSynEOF  struct{}
+)
+
+var mSynErr = func() error { return &jsontext.SyntacticError{ByteOffset: 3, Err: errors.New("boom")} }
+
+func (mSynText) MarshalText() ([]byte, error)       { return nil, mSynErr() }
+func (mSynApp) AppendText(b []byte) ([]byte, error) { return nil, mSynErr() }
+func (mSynJSON) MarshalJSON() ([]byte, error)       { return nil, mSynErr() }
+func (mSynEOF) MarshalJSON() ([]byte, error) {
+	return nil, &jsontext.SyntacticError{Err: io.ErrUnexpectedEOF}
+}
+
+// TestMarshal_MethodSyntacticErrorMatchesStdlib verifies that a
+// *jsontext.SyntacticError from a marshaling method, of a value or a map
+// key, is returned as Go 1.27's encoding/json returns it: converted to a
+// *SyntaxError inside the *MarshalerError.
+func TestMarshal_MethodSyntacticErrorMatchesStdlib(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		v    any
+	}{
+		{"value_MarshalText", mSynText{}},
+		{"value_AppendText", mSynApp{}},
+		{"value_MarshalJSON", mSynJSON{}},
+		{"value_unexpected_EOF", mSynEOF{}},
+		{"nested", struct{ A []any }{[]any{1, mSynJSON{}}}},
+		{"key_MarshalText", map[mSynText]int{{}: 1}},
+		{"key_AppendText", map[mSynApp]int{{}: 1}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			want, wantErr := stdjson.Marshal(tc.v)
+			got, gotErr := jsoncolor.Marshal(tc.v)
+			requireSameResult(t, want, wantErr, got, gotErr)
+
+			var wantSE, gotSE *stdjson.SyntaxError
+			require.ErrorAs(t, wantErr, &wantSE)
+			require.ErrorAs(t, gotErr, &gotSE)
+			require.Equal(t, wantSE.Offset, gotSE.Offset)
 		})
 	}
 }
