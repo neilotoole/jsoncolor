@@ -241,7 +241,9 @@ json/v2.
 What these particular results say:
 
 - jsoncolor is about 3× faster than Go 1.27's `encoding/json`, with a twentieth of the
-  allocations.
+  allocations. Go 1.27 also has [`encoding/json/v2`](https://pkg.go.dev/encoding/json/v2), which
+  performs much better than `encoding/json` and isn't in this comparison. A future
+  `jsoncolor/v2` package will compete with it; it isn't available yet.
 - Indentation is where the inline approach pays off. jsoncolor's indented output is 3.5× faster
   than `encoding/json`'s and 1.4× faster than the segmentio upstream's, both of which indent in
   a second pass. Indenting adds 14% to jsoncolor's compact time, against 28% for
