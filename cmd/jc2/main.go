@@ -113,9 +113,16 @@ func doMain() (err error) {
 		// it names, if it has a symlink followed by "..".
 		fpath := *flagOutputFile
 
-		// Ensure the parent dir exists
-		if err = os.MkdirAll(filepath.Dir(fpath), os.ModePerm); err != nil {
-			return fmt.Errorf("failed to make parent dir for -o %q: %w", *flagOutputFile, err)
+		// Ensure the parent dir exists. Unlike filepath.Dir, filepath.Split
+		// doesn't clean the path.
+		dir, file := filepath.Split(fpath)
+		if file == "" {
+			return fmt.Errorf("-o %q must name a file, not a directory", *flagOutputFile)
+		}
+		if dir != "" {
+			if err = os.MkdirAll(dir, os.ModePerm); err != nil {
+				return fmt.Errorf("failed to make parent dir for -o %q: %w", *flagOutputFile, err)
+			}
 		}
 
 		var f *os.File
