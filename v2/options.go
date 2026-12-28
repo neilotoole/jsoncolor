@@ -51,7 +51,12 @@ func selectPalette(opts []Options, lookup func(Options) (*Palette, bool)) ([]Opt
 	var palette *Palette
 	var joinedPalette *Palette
 	for i, opt := range opts {
-		if direct, ok := opt.(*Palette); ok {
+		direct, isPalette := opt.(*Palette)
+		if value, ok := opt.(Palette); ok {
+			// The embedded Options makes a Palette value an option too.
+			direct, isPalette = &value, true
+		}
+		if isPalette {
 			if forwarded == nil {
 				forwarded = make([]Options, 0, len(opts)-1)
 				forwarded = append(forwarded, opts[:i]...)

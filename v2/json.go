@@ -57,12 +57,22 @@ func MarshalWrite(out io.Writer, in any, opts ...Options) error {
 	if err != nil {
 		return err
 	}
-	n, err := out.Write(b)
-	if err == nil && n != len(b) {
-		return io.ErrShortWrite
+	// As stdlib does, ignore a short write that reports no error.
+	if _, err := out.Write(b); err != nil {
+		return writeError(err)
 	}
-	return err
+	return nil
 }
+
+// writeError wraps err as stdlib's MarshalWrite does, in jsontext's
+// unexported I/O error type, by having a jsontext.Encoder meet it.
+func writeError(err error) error {
+	return jsontext.NewEncoder(errWriter{err}).WriteToken(jsontext.Null)
+}
+
+type errWriter struct{ err error }
+
+func (w errWriter) Write([]byte) (int, error) { return 0, w.err }
 
 // MarshalEncode encodes in as a JSON value on out. Its options apply
 // for the duration of this call. Output is plain JSON. See [stdjson2.MarshalEncode].

@@ -82,5 +82,10 @@ On toolchains that support third-party options, `JoinOptions` can also
 store the palette with the layout, and
 `jsoncolor2.GetOption(layout, jsoncolor2.WithPalette)` reads it back.
 
+On Go 1.27, stdlib panics on any option it doesn't know. So don't pass
+`WithPalette` to stdlib's functions, to `jsoncolor2.JoinOptions`, or to
+`jsontext.NewEncoder`. `jsoncolor2.GetOption(opts, jsoncolor2.WithPalette)`
+panics too, even if `opts` has no palette.
+
 `Unmarshal` reads plain JSON. `MarshalEncode` writes plain JSON to the
 caller-owned `*jsontext.Encoder`.

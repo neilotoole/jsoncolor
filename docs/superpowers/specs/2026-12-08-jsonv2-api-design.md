@@ -152,6 +152,8 @@ New fields, such as `Duration`, can come later.
 - **The pointer is kept,** as v1's `SetPalette` keeps it. `jsoncolor`
   never writes to a palette. Callers must not change one during a call
   that uses it.
+- **A `Palette` value is an option too,** since the embedded `Options`
+  is promoted to it. It acts as a pointer to a copy.
 - **The last setting wins,** whether direct or joined. `WithPalette(nil)`
   turns colors off.
 - **Plain by default.** A nil `Options` argument is skipped. No palette,
@@ -236,8 +238,10 @@ stdjson2.MarshalWrite(file, report, terminal)        // plain, from stdlib
 With colors stripped, output bytes are stdlib's. Errors have stdlib's
 type, message and exported fields. These are the only differences:
 
-1. **Key order, in colored calls on stdlib routes.** A sorted map with
-   invalid UTF-8 in its keys may differ in key order or error offset
+1. **Maps, in colored calls on stdlib routes with type colors.** A
+   sorted map with invalid UTF-8 in its keys may differ in key order or
+   error offset. A caller's marshal function that changes a map while it
+   is encoded may see its values read earlier than stdlib reads them
    ([4.4](#44-type-aware-colors-on-stdlib-routes)).
 2. **Inside a `MarshalJSONTo` method** ([4.3](#43-encoding-behavior)):
    - `StackPointer`, `StackDepth` and `OutputOffset` describe a separate
@@ -313,11 +317,19 @@ stdlib.
 Where stdlib encodes, `jsoncolor` sees only JSON text. It recovers the
 `Time`, `Bytes` and `TextMarshaler` colors like this:
 
-- **How.** A hidden catch-all marshal function goes in front of the
-  caller's. It records where each such value starts, then declines, so
-  stdlib encodes the value as usual ([constraint 13][c13]).
-- **Only when needed.** The function is joined only when the palette
-  sets `Time`, `Bytes` or `TextMarshaler`.
+- **How.** A hidden catch-all marshal function goes after the caller's,
+  so the caller's take precedence. It records where each such value
+  starts, then declines, so stdlib encodes the value as usual
+  ([constraint 13][c13]).
+- **Only when needed.** The function is joined only when a type color
+  differs from `String`, which the token gets anyway. An unset `Time` or
+  `Bytes` means plain, so it differs whenever `String` is set.
+- **Never on an empty string.** `omitempty` may drop an empty value, and
+  an embedded fallback may then write a member with the same name at the
+  same offset.
+- **Legacy method rules.** Under `CallMethodsWithLegacySemantics`, stdlib
+  skips a pointer-receiver text method on an unaddressable value. There a
+  mark must match the method's text.
 - **Only when verified.** A mark colors a string token only after its
   [checks][marks] pass. Otherwise the token keeps its plain color.
 - **Costs.** Stdlib loses three fast paths on these routes, and known
@@ -490,7 +502,7 @@ Decisions this document makes that the maintainer has not:
 
 | Decision | Why | See |
 |---|---|---|
-| Join the recovery function only when `Time`, `Bytes` or `TextMarshaler` is set | Plain calls match stdlib exactly | [4.4](#44-type-aware-colors-on-stdlib-routes) |
+| Join the recovery function only when a type color differs from `String` | Calls with token colors only match stdlib exactly | [4.4](#44-type-aware-colors-on-stdlib-routes) |
 | `v2/` is a preview until the gates pass | Root releases can be tagged meanwhile | [5.3](#53-delivery-and-go-releases) |
 | `MarshalEncode` is plain, and no color writer is exported | The caller's encoder accepts only JSON | [2.3](#23-palette-rules) |
 | The palette pointer is kept, not copied | As v1's `SetPalette` | [2.3](#23-palette-rules) |

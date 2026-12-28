@@ -83,8 +83,9 @@ type Palette struct {
 	TextMarshaler Color
 
 	// options makes *Palette satisfy encoding/json/v2's sealed Options.
-	// It is always nil.
-	options
+	// It is always nil. The tag keeps encoding/json/v2 from rejecting a
+	// Palette as a value to marshal or unmarshal.
+	options `json:"-"`
 }
 
 // Default returns a new palette, the default one.

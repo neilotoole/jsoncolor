@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding"
 	"encoding/base64"
+	stdjson "encoding/json"
 	"encoding/json/jsontext"
 	stdjson2 "encoding/json/v2"
 	"errors"
@@ -75,10 +76,43 @@ func (o *observer) observeText(active *jsontext.Encoder, v any) error {
 	if color.IsZero() {
 		color = o.palette.String
 	}
+	if t.Kind() == reflect.Pointer && !t.Elem().Implements(textAppenderType) && !t.Elem().Implements(textMarshalerType) {
+		if legacy, _ := stdjson2.GetOption(active.Options(), stdjson.CallMethodsWithLegacySemantics); legacy {
+			// Under the legacy semantics, stdlib doesn't call a pointer
+			// method on an unaddressable value, but still calls this
+			// function with a pointer to a copy. So the token must have the
+			// method's text. A string that happens to equal it is colored
+			// too, with its text unchanged.
+			if token, ok := textToken(v); ok {
+				o.mark(active, token, color)
+			}
+			return errors.ErrUnsupported
+		}
+	}
 	// The text comes from user code, so only the token's kind and path are
 	// verified, not its text.
 	o.mark(active, nil, color)
 	return errors.ErrUnsupported
+}
+
+// textToken returns the JSON string of v's text method, with default
+// escaping. If stdlib escapes it differently, the mark is dropped.
+func textToken(v any) ([]byte, bool) {
+	var text []byte
+	var err error
+	switch v := v.(type) {
+	case encoding.TextAppender:
+		text, err = v.AppendText(nil)
+	case encoding.TextMarshaler:
+		text, err = v.MarshalText()
+	default:
+		return nil, false
+	}
+	if err != nil {
+		return nil, false
+	}
+	token, err := jsontext.AppendQuote(nil, text)
+	return token, err == nil
 }
 
 // observeBytes marks a byte slice or byte array, including a named one, that
@@ -91,9 +125,10 @@ func (o *observer) observeBytes(active *jsontext.Encoder, v any) error {
 		// pointer also implements any.
 		rv = rv.Elem()
 	}
+	// Stdlib uses base64 only for elements of type byte itself: a slice of
+	// a named byte type is an array of numbers.
 	if (rv.Kind() != reflect.Slice && rv.Kind() != reflect.Array) ||
-		rv.Type().Elem().Kind() != reflect.Uint8 ||
-		hasAnyMethod(rv.Type()) || hasAnyMethod(rv.Type().Elem()) {
+		rv.Type().Elem() != byteType || hasAnyMethod(rv.Type()) {
 		return errors.ErrUnsupported
 	}
 	b := make([]byte, rv.Len())
@@ -136,6 +171,8 @@ func (o *observer) mark(active *jsontext.Encoder, token []byte, color Color) {
 // describe. A mark is dropped unless a string token at its path starts at
 // its offset, after punctuation and whitespace only, with the expected text
 // where that is known.
+var emptyString = []byte(`""`)
+
 func (o *observer) verify(plain []byte) map[int]Color {
 	if len(o.marks) == 0 {
 		return nil
@@ -155,6 +192,11 @@ func (o *observer) verify(plain []byte) map[int]Color {
 		}
 		end := int(dec.InputOffset())
 		raw := bytes.TrimLeft(plain[offset:end], ",: \t\r\n")
+		if bytes.Equal(raw, emptyString) {
+			// omitempty may have dropped the marked value, and an embedded
+			// fallback then written a member with the same name in its place.
+			continue
+		}
 		if mark.token == nil || bytes.Equal(raw, mark.token) {
 			starts[end-len(raw)] = mark.color
 		}
@@ -164,6 +206,7 @@ func (o *observer) verify(plain []byte) map[int]Color {
 
 var (
 	timeType          = reflect.TypeFor[time.Time]()
+	byteType          = reflect.TypeFor[byte]()
 	marshalerToType   = reflect.TypeFor[stdjson2.MarshalerTo]()
 	marshalerType     = reflect.TypeFor[stdjson2.Marshaler]()
 	textAppenderType  = reflect.TypeFor[encoding.TextAppender]()
