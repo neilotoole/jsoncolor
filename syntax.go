@@ -17,16 +17,14 @@ import (
 	"unsafe"
 )
 
-// compactError returns the error that Go 1.27's encoding/json, as built by
-// default (backed by json/v2), returns from Compact for src: nil if src is
-// one valid JSON value with optional surrounding whitespace, and otherwise
-// a *SyntaxError with its message and offset. The encoder reports invalid
-// MarshalJSON output and RawMessage values with it.
+// compactError returns the error that Go 1.27's encoding/json returns from
+// Compact for src: nil if src is one valid JSON value with optional
+// surrounding whitespace, and otherwise a *SyntaxError with its message and
+// offset. The encoder reports invalid MarshalJSON output and RawMessage
+// values with it.
 //
-// It is computed here rather than by calling Compact, because with
-// GOEXPERIMENT=nojsonv2 Compact is the older implementation, whose messages
-// and offsets differ, and jsoncolor keeps the default behavior in that mode
-// too (#98). It follows encoding/json/jsontext's AppendFormat with the
+// It is computed here rather than by calling Compact, which also writes the
+// compacted JSON. It follows encoding/json/jsontext's AppendFormat with the
 // options Compact passes (legacy error semantics, duplicate names and
 // invalid UTF-8 allowed), then encoding/json's transformSyntacticError.
 func compactError(src []byte) error {

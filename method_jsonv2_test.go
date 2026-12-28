@@ -1,8 +1,5 @@
-//go:build goexperiment.jsonv2
-
 // These tests compare jsoncolor with encoding/json as of Go 1.27, whose
-// behavior they pin; under GOEXPERIMENT=nojsonv2, encoding/json is the older
-// implementation, and they are not built.
+// behavior they pin.
 
 package jsoncolor_test
 
@@ -394,7 +391,7 @@ func TestMarshal_MethodsMatchStdlib(t *testing.T) {
 			want, wantErr = stdjson.MarshalIndent(tc.v, "", "  ")
 			gotBuf.Reset()
 			gotEnc = jsoncolor.NewEncoder(&gotBuf)
-			gotEnc.SetColors(jsoncolor.DefaultColors())
+			gotEnc.SetPalette(jsoncolor.DefaultPalette())
 			gotEnc.SetIndent("", "  ")
 			gotErr = gotEnc.Encode(tc.v)
 			got = bytes.TrimSuffix([]byte(methodANSI.ReplaceAllString(gotBuf.String(), "")), []byte("\n"))
@@ -479,16 +476,16 @@ func TestMarshal_MethodErrorsUnwrap(t *testing.T) {
 // TestEncode_TextAppenderColor verifies that AppendText output is colored like
 // MarshalText output.
 func TestEncode_TextAppenderColor(t *testing.T) {
-	clrs := jsoncolor.DefaultColors()
+	clrs := jsoncolor.DefaultPalette()
 	for _, v := range []any{mAppV(1), mAppAndText(1)} {
 		var buf bytes.Buffer
 		enc := jsoncolor.NewEncoder(&buf)
-		enc.SetColors(clrs)
+		enc.SetPalette(clrs)
 		require.NoError(t, enc.Encode(v))
 
 		text, err := v.(interface{ AppendText([]byte) ([]byte, error) }).AppendText(nil)
 		require.NoError(t, err)
-		want := string(clrs.TextMarshaler) + `"` + string(text) + `"` + "\x1b[0m\n"
+		want := clrs.TextMarshaler.Prefix() + `"` + string(text) + `"` + "\x1b[0m\n"
 		require.Equal(t, want, buf.String())
 	}
 }
@@ -549,13 +546,13 @@ func TestMarshal_NilInterfaceKey(t *testing.T) {
 // TestEncode_TextKeyColor verifies that keys written through AppendText or
 // MarshalText are colored as keys, like every other key.
 func TestEncode_TextKeyColor(t *testing.T) {
-	clrs := jsoncolor.DefaultColors()
+	clrs := jsoncolor.DefaultPalette()
 	for _, v := range []any{map[mAppKey]int{{"k"}: 1}, map[mTextKey]int{{"k"}: 1}, map[string]int{"k": 1}} {
 		var buf bytes.Buffer
 		enc := jsoncolor.NewEncoder(&buf)
-		enc.SetColors(clrs)
+		enc.SetPalette(clrs)
 		require.NoError(t, enc.Encode(v))
-		require.Contains(t, buf.String(), string(clrs.Key)+`"k"`+"\x1b[0m")
+		require.Contains(t, buf.String(), clrs.Key.Prefix()+`"k"`+"\x1b[0m")
 	}
 }
 
@@ -835,7 +832,7 @@ func TestMarshal_MarshalJSONToStringOption(t *testing.T) {
 			gotEnc := jsoncolor.NewEncoder(&gotBuf)
 			gotEnc.SetEscapeHTML(false)
 			gotEnc.SetIndent("", "  ")
-			gotEnc.SetColors(jsoncolor.DefaultColors())
+			gotEnc.SetPalette(jsoncolor.DefaultPalette())
 			require.NoError(t, gotEnc.Encode(tc.v))
 			require.Equal(t, wantBuf.String(), methodANSI.ReplaceAllString(gotBuf.String(), ""))
 		})
@@ -843,10 +840,10 @@ func TestMarshal_MarshalJSONToStringOption(t *testing.T) {
 
 	var buf bytes.Buffer
 	enc := jsoncolor.NewEncoder(&buf)
-	colors := jsoncolor.DefaultColors()
-	enc.SetColors(colors)
+	colors := jsoncolor.DefaultPalette()
+	enc.SetPalette(colors)
 	require.NoError(t, enc.Encode(stringTaggedField(n)))
-	require.Contains(t, buf.String(), string(colors.String)+`"5"`+"\x1b[0m")
+	require.Contains(t, buf.String(), colors.String.Prefix()+`"5"`+"\x1b[0m")
 }
 
 type uFromStringTag struct{ N int }
@@ -1071,8 +1068,8 @@ func BenchmarkEncodeMarshalJSONTo(b *testing.B) {
 	v := make([]rec, 64)
 	for _, f := range []struct {
 		name string
-		clrs *jsoncolor.Colors
-	}{{"plain", nil}, {"color", jsoncolor.DefaultColors()}} {
+		clrs *jsoncolor.Palette
+	}{{"plain", nil}, {"color", jsoncolor.DefaultPalette()}} {
 		b.Run(f.name, func(b *testing.B) {
 			b.ReportAllocs()
 			buf := make([]byte, 0, 1<<16)
@@ -2695,7 +2692,7 @@ func TestMarshal_MethodSyntacticErrorMatchesStdlib(t *testing.T) {
 			// A colored, indented Encoder fails the same way.
 			var buf bytes.Buffer
 			enc := jsoncolor.NewEncoder(&buf)
-			enc.SetColors(jsoncolor.DefaultColors())
+			enc.SetPalette(jsoncolor.DefaultPalette())
 			enc.SetIndent("", "  ")
 			encErr := enc.Encode(tc.v)
 			require.ErrorAs(t, encErr, &gotME)

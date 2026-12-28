@@ -17,6 +17,7 @@ import (
 	"unsafe"
 
 	"github.com/neilotoole/jsoncolor"
+	"github.com/neilotoole/jsoncolor/colors"
 	"github.com/segmentio/encoding/json"
 	"github.com/stretchr/testify/require"
 )
@@ -149,8 +150,8 @@ func TestEncode(t *testing.T) {
 				enc.SetIndent("", "  ")
 			}
 			if tc.color {
-				clrs := jsoncolor.DefaultColors()
-				enc.SetColors(clrs)
+				clrs := jsoncolor.DefaultPalette()
+				enc.SetPalette(clrs)
 			}
 
 			require.NoError(t, enc.Encode(tc.v))
@@ -186,7 +187,7 @@ func TestEncode_Slice(t *testing.T) {
 				enc.SetIndent("", "  ")
 			}
 			if tc.color {
-				enc.SetColors(jsoncolor.DefaultColors())
+				enc.SetPalette(jsoncolor.DefaultPalette())
 			}
 
 			require.NoError(t, enc.Encode(tc.v))
@@ -230,7 +231,7 @@ func TestEncode_SmallStruct(t *testing.T) {
 				enc.SetIndent("", "  ")
 			}
 			if tc.color {
-				enc.SetColors(jsoncolor.DefaultColors())
+				enc.SetPalette(jsoncolor.DefaultPalette())
 			}
 
 			require.NoError(t, enc.Encode(v))
@@ -276,7 +277,7 @@ func TestEncode_Map_Nested(t *testing.T) {
 				enc.SetIndent("", "  ")
 			}
 			if tc.color {
-				enc.SetColors(jsoncolor.DefaultColors())
+				enc.SetPalette(jsoncolor.DefaultPalette())
 			}
 
 			require.NoError(t, enc.Encode(v))
@@ -320,7 +321,7 @@ func TestEncode_Map_StringNotInterface(t *testing.T) {
 				enc.SetIndent("", "  ")
 			}
 			if tc.color {
-				enc.SetColors(jsoncolor.DefaultColors())
+				enc.SetPalette(jsoncolor.DefaultPalette())
 			}
 
 			require.NoError(t, enc.Encode(tc.v))
@@ -363,7 +364,7 @@ func TestEncode_RawMessage(t *testing.T) {
 				enc.SetIndent("", "  ")
 			}
 			if tc.color {
-				enc.SetColors(jsoncolor.DefaultColors())
+				enc.SetPalette(jsoncolor.DefaultPalette())
 			}
 
 			err := enc.Encode(tc.v)
@@ -409,7 +410,7 @@ func TestEncode_Map_StringRawMessage(t *testing.T) {
 				enc.SetIndent("", "  ")
 			}
 			if tc.color {
-				enc.SetColors(jsoncolor.DefaultColors())
+				enc.SetPalette(jsoncolor.DefaultPalette())
 			}
 
 			require.NoError(t, enc.Encode(tc.v))
@@ -443,7 +444,7 @@ func TestEncode_BigStruct(t *testing.T) {
 				enc.SetIndent("", "  ")
 			}
 			if tc.color {
-				enc.SetColors(jsoncolor.DefaultColors())
+				enc.SetPalette(jsoncolor.DefaultPalette())
 			}
 
 			require.NoError(t, enc.Encode(v))
@@ -464,7 +465,7 @@ func TestEncode_Map_Not_StringInterface(t *testing.T) {
 	enc := jsoncolor.NewEncoder(buf)
 	enc.SetEscapeHTML(false)
 	enc.SetSortMapKeys(true)
-	enc.SetColors(jsoncolor.DefaultColors())
+	enc.SetPalette(jsoncolor.DefaultPalette())
 	enc.SetIndent("", "  ")
 
 	v := map[int32]string{
@@ -589,21 +590,21 @@ func (t TextMarshaler) MarshalText() ([]byte, error) {
 func TestEncode_TextMarshaler(t *testing.T) {
 	buf := &bytes.Buffer{}
 	enc := jsoncolor.NewEncoder(buf)
-	enc.SetColors(&jsoncolor.Colors{
-		TextMarshaler: jsoncolor.Color("\x1b[36m"),
+	enc.SetPalette(&jsoncolor.Palette{
+		TextMarshaler: colors.Raw("\x1b[36m", colors.Reset),
 	})
 
 	text := TextMarshaler{Text: "example text"}
 
 	require.NoError(t, enc.Encode(text))
 	require.Equal(t, "\x1b[36m\"example text\"\x1b[0m\n", buf.String(),
-		"expected TextMarshaler encoding to use Colors.TextMarshaler")
+		"expected TextMarshaler encoding to use Palette.TextMarshaler")
 }
 
 // TestEncode_TextMarshaler_FallbackToString verifies that when
-// Colors.TextMarshaler is unset (the zero value), values implementing
-// encoding.TextMarshaler are colored with Colors.String, and that an
-// explicitly set Colors.TextMarshaler takes precedence over Colors.String.
+// Palette.TextMarshaler is unset (the zero value), values implementing
+// encoding.TextMarshaler are colored with Palette.String, and that an
+// explicitly set Palette.TextMarshaler takes precedence over Palette.String.
 // See issue #53.
 func TestEncode_TextMarshaler_FallbackToString(t *testing.T) {
 	const (
@@ -614,19 +615,19 @@ func TestEncode_TextMarshaler_FallbackToString(t *testing.T) {
 
 	testCases := []struct {
 		name string
-		clrs *jsoncolor.Colors
+		clrs *jsoncolor.Palette
 		want string
 	}{
 		{
 			name: "unset TextMarshaler falls back to String",
-			clrs: &jsoncolor.Colors{String: jsoncolor.Color(str)},
+			clrs: &jsoncolor.Palette{String: colors.Raw(str, colors.Reset)},
 			want: str + `"example text"` + reset + "\n",
 		},
 		{
 			name: "explicit TextMarshaler overrides String",
-			clrs: &jsoncolor.Colors{
-				String:        jsoncolor.Color(str),
-				TextMarshaler: jsoncolor.Color(tmClr),
+			clrs: &jsoncolor.Palette{
+				String:        colors.Raw(str, colors.Reset),
+				TextMarshaler: colors.Raw(tmClr, colors.Reset),
 			},
 			want: tmClr + `"example text"` + reset + "\n",
 		},
@@ -636,7 +637,7 @@ func TestEncode_TextMarshaler_FallbackToString(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			buf := &bytes.Buffer{}
 			enc := jsoncolor.NewEncoder(buf)
-			enc.SetColors(tc.clrs)
+			enc.SetPalette(tc.clrs)
 
 			require.NoError(t, enc.Encode(TextMarshaler{Text: "example text"}))
 			require.Equal(t, tc.want, buf.String())
@@ -644,25 +645,25 @@ func TestEncode_TextMarshaler_FallbackToString(t *testing.T) {
 	}
 }
 
-// puncEncode encodes v with the given Colors and returns the output, using
+// puncEncode encodes v with the given Palette and returns the output, using
 // no-HTML-escaping and sorted map keys so output is deterministic.
-func puncEncode(t *testing.T, clrs *jsoncolor.Colors, v interface{}) string {
+func puncEncode(t *testing.T, clrs *jsoncolor.Palette, v interface{}) string {
 	t.Helper()
 	buf := &bytes.Buffer{}
 	enc := jsoncolor.NewEncoder(buf)
 	enc.SetEscapeHTML(false)
 	enc.SetSortMapKeys(true)
 	enc.SetIndent("", "  ")
-	enc.SetColors(clrs)
+	enc.SetPalette(clrs)
 	require.NoError(t, enc.Encode(v))
 	return buf.String()
 }
 
 // TestEncode_Punc_OnlyPunc verifies the backward-compatible behavior: when only
-// Colors.Punc is set, all punctuation ([ ] { } , :) is colored with Punc.
+// Palette.Punc is set, all punctuation ([ ] { } , :) is colored with Punc.
 func TestEncode_Punc_OnlyPunc(t *testing.T) {
 	const punc = "\x1b[1m" // bold
-	clrs := &jsoncolor.Colors{Punc: jsoncolor.Color(punc)}
+	clrs := &jsoncolor.Palette{Punc: colors.Raw(punc, colors.Reset)}
 
 	// Object inside an array exercises [ ] { } , and : .
 	v := []interface{}{
@@ -698,9 +699,9 @@ func TestEncode_Punc_GranularOverride(t *testing.T) {
 		brackets = "\x1b[31m" // red (override for [ ])
 		reset    = "\x1b[0m"
 	)
-	clrs := &jsoncolor.Colors{
-		Punc:     jsoncolor.Color(punc),
-		Brackets: jsoncolor.Color(brackets),
+	clrs := &jsoncolor.Palette{
+		Punc:     colors.Raw(punc, colors.Reset),
+		Brackets: colors.Raw(brackets, colors.Reset),
 	}
 
 	v := []interface{}{
@@ -732,12 +733,12 @@ func TestEncode_Punc_AllGranular(t *testing.T) {
 		colon    = "\x1b[34m" // :
 		reset    = "\x1b[0m"
 	)
-	clrs := &jsoncolor.Colors{
+	clrs := &jsoncolor.Palette{
 		// Punc deliberately unset; every class has its own color.
-		Brackets: jsoncolor.Color(brackets),
-		Braces:   jsoncolor.Color(braces),
-		Comma:    jsoncolor.Color(comma),
-		Colon:    jsoncolor.Color(colon),
+		Brackets: colors.Raw(brackets, colors.Reset),
+		Braces:   colors.Raw(braces, colors.Reset),
+		Comma:    colors.Raw(comma, colors.Reset),
+		Colon:    colors.Raw(colon, colors.Reset),
 	}
 
 	v := []interface{}{
@@ -860,10 +861,10 @@ func TestEncode_NilEmbeddedStructPointer(t *testing.T) {
 
 	palettes := []struct {
 		name string
-		clrs *jsoncolor.Colors
+		clrs *jsoncolor.Palette
 	}{
 		{name: "nocolor", clrs: nil},
-		{name: "color", clrs: jsoncolor.DefaultColors()},
+		{name: "color", clrs: jsoncolor.DefaultPalette()},
 	}
 
 	for i, v := range values {
@@ -882,7 +883,7 @@ func TestEncode_NilEmbeddedStructPointer(t *testing.T) {
 
 					buf := &bytes.Buffer{}
 					enc := jsoncolor.NewEncoder(buf)
-					enc.SetColors(pal.clrs)
+					enc.SetPalette(pal.clrs)
 					if indent {
 						enc.SetIndent("", "  ")
 					}
@@ -1086,12 +1087,12 @@ var emptyColorValue = map[string]interface{}{
 	"nested": []interface{}{1, "x", map[string]interface{}{"y": false}},
 }
 
-func encodeWith(t *testing.T, clrs *jsoncolor.Colors, indent bool, v interface{}) string {
+func encodeWith(t *testing.T, clrs *jsoncolor.Palette, indent bool, v interface{}) string {
 	t.Helper()
 	buf := &bytes.Buffer{}
 	enc := jsoncolor.NewEncoder(buf)
 	enc.SetSortMapKeys(true)
-	enc.SetColors(clrs)
+	enc.SetPalette(clrs)
 	if indent {
 		enc.SetIndent("", "  ")
 	}
@@ -1107,7 +1108,7 @@ func TestEncode_EmptyColors_NoReset(t *testing.T) {
 	for _, indent := range []bool{false, true} {
 		t.Run(fmt.Sprintf("indent=%v", indent), func(t *testing.T) {
 			want := encodeWith(t, nil, indent, emptyColorValue)
-			got := encodeWith(t, &jsoncolor.Colors{}, indent, emptyColorValue)
+			got := encodeWith(t, &jsoncolor.Palette{}, indent, emptyColorValue)
 			require.Equal(t, want, got)
 			require.NotContains(t, got, "\x1b[")
 		})
@@ -1122,7 +1123,7 @@ func TestEncode_PartialColors_OnlySetFieldsEmit(t *testing.T) {
 		green = "\x1b[32m"
 		reset = "\x1b[0m"
 	)
-	clrs := &jsoncolor.Colors{String: jsoncolor.Color(green)}
+	clrs := &jsoncolor.Palette{String: colors.Raw(green, colors.Reset)}
 	got := encodeWith(t, clrs, false, emptyColorValue)
 
 	// Strip the string coloring and the result must equal the plain output.
@@ -1135,11 +1136,11 @@ func TestEncode_PartialColors_OnlySetFieldsEmit(t *testing.T) {
 	require.Equal(t, 4, strings.Count(got, green), "str, tm (falls back to String), nested x, and v inside raw")
 }
 
-// TestEncode_DefaultColors_NoPuncReset verifies that DefaultColors, whose
+// TestEncode_DefaultPalette_NoPuncReset verifies that DefaultPalette, whose
 // Punc is intentionally empty, emits no reset after punctuation.
-func TestEncode_DefaultColors_NoPuncReset(t *testing.T) {
+func TestEncode_DefaultPalette_NoPuncReset(t *testing.T) {
 	const reset = "\x1b[0m"
-	got := encodeWith(t, jsoncolor.DefaultColors(), false, map[string]interface{}{"a": 1, "b": []interface{}{true}})
+	got := encodeWith(t, jsoncolor.DefaultPalette(), false, map[string]interface{}{"a": 1, "b": []interface{}{true}})
 	for _, punc := range []string{"{", "}", "[", "]", ",", ":"} {
 		require.NotContains(t, got, punc+reset, "bare reset after %q in %q", punc, got)
 	}
@@ -1184,15 +1185,15 @@ func TestEncode_TrustedMalformedRawMessage_NoDepthLeak(t *testing.T) {
 }
 
 // TestEncode_NilBytes_SingleColor verifies that a nil []byte is a single null
-// token colored by Colors.Null alone, and a non-nil []byte a single bytes
-// token colored by Colors.Bytes alone, with exactly one reset each.
+// token colored by Palette.Null alone, and a non-nil []byte a single bytes
+// token colored by Palette.Bytes alone, with exactly one reset each.
 func TestEncode_NilBytes_SingleColor(t *testing.T) {
 	const reset = "\x1b[0m"
-	clrs := &jsoncolor.Colors{Bytes: jsoncolor.Color("B"), Null: jsoncolor.Color("N")}
+	clrs := &jsoncolor.Palette{Bytes: colors.Raw("B", colors.Reset), Null: colors.Raw("N", colors.Reset)}
 
 	buf := &bytes.Buffer{}
 	enc := jsoncolor.NewEncoder(buf)
-	enc.SetColors(clrs)
+	enc.SetPalette(clrs)
 
 	require.NoError(t, enc.Encode(struct{ B []byte }{}))
 	require.Equal(t, `{"B":Nnull`+reset+"}\n", buf.String())
@@ -1204,7 +1205,7 @@ func TestEncode_NilBytes_SingleColor(t *testing.T) {
 
 // TestEncode_RawMessageLineTerminators checks that U+2028 and U+2029 in a
 // RawMessage's strings and keys are escaped also without HTML escaping, as
-// Go 1.27's encoding/json does, in both experiment modes, with colors, and
+// Go 1.27's encoding/json does, with colors, and
 // for a trusted RawMessage that isn't valid JSON.
 func TestEncode_RawMessageLineTerminators(t *testing.T) {
 	raw := jsoncolor.RawMessage("{\"k\u2029\": [\"a\u2028b\", 1]}")
@@ -1220,7 +1221,7 @@ func TestEncode_RawMessageLineTerminators(t *testing.T) {
 	require.NoError(t, enc.Encode(raw))
 	require.Equal(t, want+"\n", buf.String())
 
-	got, err = jsoncolor.Append(nil, raw, 0, jsoncolor.DefaultColors(), nil)
+	got, err = jsoncolor.Append(nil, raw, 0, jsoncolor.DefaultPalette(), nil)
 	require.NoError(t, err)
 	require.NotContains(t, string(got), "\u2028")
 	require.NotContains(t, string(got), "\u2029")
@@ -1275,13 +1276,13 @@ func TestAppend_RawMessageInSpareCapacity(t *testing.T) {
 		for _, tc := range []struct {
 			name  string
 			flags jsoncolor.AppendFlags
-			clrs  *jsoncolor.Colors
+			clrs  *jsoncolor.Palette
 			ind   *jsoncolor.Indenter
 		}{
 			{"plain", 0, nil, nil},
 			{"trusted", jsoncolor.TrustRawMessage, nil, nil},
 			{"html", jsoncolor.EscapeHTML, nil, nil},
-			{"colors", 0, jsoncolor.DefaultColors(), nil},
+			{"colors", 0, jsoncolor.DefaultPalette(), nil},
 			{"indent", 0, nil, jsoncolor.NewIndenter("", "  ")},
 		} {
 			want, err := jsoncolor.Append(nil, jsoncolor.RawMessage(in), tc.flags, tc.clrs, tc.ind)
@@ -1391,7 +1392,7 @@ type (
 
 // TestMarshal_UnsupportedFloatValue checks that the *UnsupportedValueError
 // for NaN or an infinity holds the value in its own type, as encoding/json
-// does (Go issue 81176), in both experiment modes. jsoncolor gave every
+// does (Go issue 81176). jsoncolor gave every
 // float as a float64.
 func TestMarshal_UnsupportedFloatValue(t *testing.T) {
 	for _, v := range []any{
@@ -1462,9 +1463,9 @@ func BenchmarkEncodeString(b *testing.B) {
 }
 
 // TestUnmarshal_MapKey pins how map keys decode, as in Go 1.27's
-// encoding/json (#107), in both experiment modes.
+// encoding/json (#107).
 // TestUnmarshal_MapKeyMatchesStdlib compares many more keys with
-// encoding/json directly, under the jsonv2 experiment.
+// encoding/json directly.
 func TestUnmarshal_MapKey(t *testing.T) {
 	testCases := []struct {
 		name string
@@ -1536,7 +1537,7 @@ func TestMarshal_MapNaNKey(t *testing.T) {
 			enc := jsoncolor.NewEncoder(&buf)
 			enc.SetSortMapKeys(sorted)
 			if colors {
-				enc.SetColors(jsoncolor.DefaultColors())
+				enc.SetPalette(jsoncolor.DefaultPalette())
 			}
 			require.NoError(t, enc.Encode(m))
 			got := buf.String()
@@ -1553,10 +1554,10 @@ func TestMarshal_MapNaNKey(t *testing.T) {
 }
 
 // TestMarshal_MapBytesKey pins that a byte slice reached through a pointer
-// or interface key is named in base64, as in Go 1.27's encoding/json, in
-// both experiment modes, and that the result decodes back to the same map.
+// or interface key is named in base64, as in Go 1.27's encoding/json,
+// and that the result decodes back to the same map.
 // TestMarshal_MapKeysMatchStdlib compares more such keys with
-// encoding/json directly, under the jsonv2 experiment.
+// encoding/json directly.
 func TestMarshal_MapBytesKey(t *testing.T) {
 	hi, other := []byte("hi"), []byte("\xfb\xff?>")
 	in := map[*[]byte]int{&hi: 1, &other: 2}
@@ -1766,9 +1767,8 @@ func BenchmarkEncodeMap(b *testing.B) {
 	}
 }
 
-// These tests pin errors whose messages jsoncolor keeps the same with
-// GOEXPERIMENT=nojsonv2, where encoding/json's differ (#98). They do not
-// compare against encoding/json, so they run in both modes.
+// These tests pin the messages of errors, without comparing against
+// encoding/json.
 
 // xMarshaled's MarshalJSON returns the string as its output.
 type xMarshaled string
@@ -1786,10 +1786,10 @@ func (xUnsupJSON) MarshalJSON() ([]byte, error)       { return nil, errors.ErrUn
 func (xUnsupText) MarshalText() ([]byte, error)       { return nil, errors.ErrUnsupported }
 func (xUnsupApp) AppendText(b []byte) ([]byte, error) { return b, errors.ErrUnsupported }
 
-// TestMarshal_ExperimentIndependentErrors verifies that an invalid Number
-// and errors.ErrUnsupported from a marshaling method fail with Go 1.27's
-// default encoding/json errors, whatever the jsonv2 experiment setting.
-func TestMarshal_ExperimentIndependentErrors(t *testing.T) {
+// TestMarshal_UnsupportedErrors verifies that an invalid Number and
+// errors.ErrUnsupported from a marshaling method fail with Go 1.27's
+// encoding/json errors.
+func TestMarshal_UnsupportedErrors(t *testing.T) {
 	testCases := []struct {
 		name string
 		v    any
@@ -1833,12 +1833,10 @@ func TestMarshal_ExperimentIndependentErrors(t *testing.T) {
 	}
 }
 
-// TestMarshal_ExperimentIndependentSyntaxErrors verifies that invalid
-// MarshalJSON output and RawMessage values fail with Go 1.27's default
-// encoding/json *SyntaxError message and offset, whatever the jsonv2
-// experiment setting. (The *MarshalerError around it names the type, which
-// for RawMessage is *jsontext.Value only with the experiment.)
-func TestMarshal_ExperimentIndependentSyntaxErrors(t *testing.T) {
+// TestMarshal_InvalidOutputSyntaxErrors verifies that invalid MarshalJSON
+// output and RawMessage values fail with Go 1.27's encoding/json
+// *SyntaxError message and offset.
+func TestMarshal_InvalidOutputSyntaxErrors(t *testing.T) {
 	testCases := []struct {
 		v       any
 		wantMsg string
@@ -1999,7 +1997,7 @@ func TestMarshal_ShallowPointerCycle(t *testing.T) {
 
 			var buf bytes.Buffer
 			enc := jsoncolor.NewEncoder(&buf)
-			enc.SetColors(jsoncolor.DefaultColors())
+			enc.SetPalette(jsoncolor.DefaultPalette())
 			enc.SetIndent("", "  ")
 			require.ErrorAs(t, enc.Encode(tc.v), &uv)
 			require.Equal(t, "encountered a cycle via "+tc.wantVia, uv.Str)

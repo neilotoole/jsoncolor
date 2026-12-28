@@ -15,10 +15,7 @@ import (
 
 // jsonTag is a struct field's json tag, parsed as Go 1.27's encoding/json
 // parses it: with json/v2's parseFieldOptions, whose errors the old API
-// ignores. Under GOEXPERIMENT=nojsonv2, encoding/json parses tags by its
-// older rules, accepting fewer names and no case options, and also chooses
-// among fields matching a member in another case in declaration order;
-// jsoncolor keeps the default in both (#98).
+// ignores.
 type jsonTag struct {
 	// name is the JSON name the tag gives, if hasName. A name is any text
 	// up to the first comma without a backslash, quote or backtick. If

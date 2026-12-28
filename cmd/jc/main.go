@@ -125,12 +125,12 @@ func doMain() error {
 		outFile, _ := out.(*os.File)
 		out = colorable.NewColorable(outFile) // colorable is needed for Windows
 		enc = json.NewEncoder(out)
-		clrs := json.DefaultColors()
-		enc.SetColors(clrs)
+		clrs := json.DefaultPalette()
+		enc.SetPalette(clrs)
 	} else {
 		// We are NOT doing color output: either flag not set, or we
 		// could be outputting to a file etc.
-		// Therefore DO NOT call enc.SetColors.
+		// Therefore DO NOT call enc.SetPalette.
 		enc = json.NewEncoder(out)
 	}
 

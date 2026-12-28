@@ -39,11 +39,14 @@ type codec struct {
 // encoder carries the per-call state of an encode walk: the AppendFlags in
 // effect, the color palette, and the indenter. It is passed by value to
 // every encodeFunc. A nil clrs selects the colorless fast paths; a nil or
-// disabled indentr produces compact output.
+// disabled indentr produces compact output. puncClrs is clrs, or nil if clrs
+// doesn't color punctuation, as DefaultPalette doesn't, so that writing it
+// takes no more than a nil check.
 type encoder struct {
-	flags   AppendFlags
-	clrs    *Colors
-	indentr *Indenter
+	flags    AppendFlags
+	clrs     *Palette
+	puncClrs *Palette
+	indentr  *Indenter
 }
 
 // decoder carries the per-call state of a decode walk: the ParseFlags in
@@ -130,7 +133,7 @@ const (
 // reachesUnmarshalerFrom checks whether t can reach an UnmarshalJSONFrom
 // method by its concrete types or only through a pointer in an interface.
 func reachesUnmarshalerFrom(t reflect.Type, seen map[reflect.Type]bool) unmarshalerFromReach {
-	if jsonUnmarshalerFromType == nil || seen[t] {
+	if seen[t] {
 		return noUnmarshalerFrom
 	}
 	seen[t] = true
@@ -339,11 +342,11 @@ func constructIntKeyEncodeFunc(t reflect.Type, seen structTypeCache) encodeFunc 
 // encode as a JSON string colored by color (see encodeToString). When
 // nilPtr is set, the value is a pointer, and a nil pointer is written as
 // null, not quoted, as encoding/json does for the "string" option.
-func constructStringEncodeFunc(encode encodeFunc, color func(*Colors) []byte, nilPtr bool) encodeFunc {
+func constructStringEncodeFunc(encode encodeFunc, color func(*Palette) *Color, nilPtr bool) encodeFunc {
 	if nilPtr {
 		return func(e encoder, b []byte, p unsafe.Pointer) ([]byte, error) {
 			if *(*unsafe.Pointer)(p) == nil {
-				return e.clrs.appendNull(b), nil
+				return appendNull(b, e.clrs), nil
 			}
 			return e.encodeToString(b, p, encode, color)
 		}
@@ -353,10 +356,10 @@ func constructStringEncodeFunc(encode encodeFunc, color func(*Colors) []byte, ni
 	}
 }
 
-func keyColor(c *Colors) []byte    { return c.Key }
-func numberColor(c *Colors) []byte { return c.Number }
-func boolColor(c *Colors) []byte   { return c.Bool }
-func stringColor(c *Colors) []byte { return c.String }
+func keyColor(c *Palette) *Color    { return &c.Key }
+func numberColor(c *Palette) *Color { return &c.Number }
+func boolColor(c *Palette) *Color   { return &c.Bool }
+func stringColor(c *Palette) *Color { return &c.String }
 
 func constructArrayCodec(t reflect.Type, seen structTypeCache, canAddr bool) codec {
 	e := t.Elem()
@@ -1342,7 +1345,7 @@ func constructMethodEncodeFunc(t reflect.Type, canAddr, stringTag bool) encodeFu
 		// nil pointer: it calls that interface's method on the nil pointer,
 		// which may handle a nil receiver.
 		for _, m := range methods {
-			if !stringTag && m.iface != nil && t == m.iface {
+			if !stringTag && t == m.iface {
 				return constructNilPointerMethodEncodeFunc(t, m.construct(t, false))
 			}
 		}
@@ -1351,7 +1354,7 @@ func constructMethodEncodeFunc(t reflect.Type, canAddr, stringTag bool) encodeFu
 
 	p := reflect.PointerTo(t)
 	for _, m := range methods {
-		if m.iface == nil || stringTag && m.iface != jsonMarshalerToType {
+		if stringTag && m.iface != jsonMarshalerToType {
 			continue
 		}
 		switch {
@@ -1441,18 +1444,16 @@ func hasUnmarshalingMethods(t reflect.Type) bool {
 	return implementsAny(t, jsonUnmarshalerFromType, jsonUnmarshalerType, textUnmarshalerType)
 }
 
-// implementsPointer reports whether *t implements iface, which is false
-// for a nil iface, an interface absent from this build.
+// implementsPointer reports whether *t implements iface.
 func implementsPointer(t, iface reflect.Type) bool {
-	return iface != nil && reflect.PointerTo(t).Implements(iface)
+	return reflect.PointerTo(t).Implements(iface)
 }
 
-// implementsAny reports whether t or *t implements any of ifaces. A nil
-// entry, an interface absent from this build, is skipped.
+// implementsAny reports whether t or *t implements any of ifaces.
 func implementsAny(t reflect.Type, ifaces ...reflect.Type) bool {
 	p := reflect.PointerTo(t)
 	for _, iface := range ifaces {
-		if iface != nil && (t.Implements(iface) || p.Implements(iface)) {
+		if t.Implements(iface) || p.Implements(iface) {
 			return true
 		}
 	}
@@ -2139,8 +2140,6 @@ func syntaxError(b []byte, msg string, args ...interface{}) error {
 // the struct type typ. Go 1.27's encoding/json supports the option only
 // through json/v2's API, and through the old API fails to encode or decode
 // a struct that has such a field, or inlines one, with the errors below.
-// (With GOEXPERIMENT=nojsonv2 it ignores the option; jsoncolor follows the
-// default, #98.)
 type unsupportedFormat struct {
 	typ   reflect.Type
 	field string
@@ -2156,9 +2155,9 @@ func (u *unsupportedFormat) marshalError() error {
 }
 
 // unmarshalError returns the error for decoding a JSON object into the
-// struct: an *UnmarshalTypeError giving the reason (see jsonv2.go and
-// nojsonv2.go). It is a new error each time, since decodeStruct adds to it
-// the name of the member being decoded.
+// struct: an *UnmarshalTypeError giving the reason (see jsonv2.go). It
+// is a new error each time, since decodeStruct adds to it the name of the
+// member being decoded.
 func (u *unsupportedFormat) unmarshalError() error {
 	return unmarshalTypeErrorWithReason(&UnmarshalTypeError{Value: valueObject, Type: u.typ}, u.msg())
 }
@@ -2414,14 +2413,14 @@ func (e encoder) appendFallbackMembers(b []byte, p unsafe.Pointer, fb *structFal
 // colon.
 func (e encoder) appendFallbackMemberKey(b []byte, n int, ind bool, key string) []byte {
 	if n != 0 {
-		b = e.clrs.appendPunc(b, ',')
+		b = appendPunc(b, e.puncClrs, ',')
 	}
 	if ind {
 		b = append(b, '\n')
 		b = e.indentr.appendIndentFast(b)
 	}
 	b = e.appendKey(b, key)
-	b = e.clrs.appendPunc(b, ':')
+	b = appendPunc(b, e.puncClrs, ':')
 	if ind {
 		b = append(b, ' ')
 	}
@@ -2436,6 +2435,8 @@ func (e encoder) appendRawFallbackMembers(b, r []byte, n int, ind bool) ([]byte,
 	if len(r) == 0 {
 		return b, n, nil
 	}
+	// fail returns jsoncolor's own error, should rawFallbackError, which gives
+	// encoding/json's, find none.
 	fail := func(msg string) ([]byte, int, error) {
 		// encoding/json leaves Value unset.
 		return b, n, &UnsupportedValueError{Str: msg}
@@ -2482,21 +2483,21 @@ func (e encoder) appendRawFallbackMembers(b, r []byte, n int, ind bool) ([]byte,
 		}
 
 		if n != 0 {
-			b = e.clrs.appendPunc(b, ',')
+			b = appendPunc(b, e.puncClrs, ',')
 		}
 		if ind {
 			b = append(b, '\n')
 			b = e.indentr.appendIndentFast(b)
 		}
 		html := e.flags&EscapeHTML != 0
-		if e.clrs != nil && len(e.clrs.Key) != 0 {
-			b = append(b, e.clrs.Key...)
+		if e.clrs != nil && !e.clrs.Key.IsZero() {
+			b = append(b, e.clrs.Key.Prefix()...)
 			b = appendStringToken(b, name, html)
-			b = append(b, ansiReset...)
+			b = appendSuffix(b, e.clrs.Key.Suffix())
 		} else {
 			b = appendStringToken(b, name, html)
 		}
-		b = e.clrs.appendPunc(b, ':')
+		b = appendPunc(b, e.puncClrs, ':')
 		if ind {
 			b = append(b, ' ')
 		}

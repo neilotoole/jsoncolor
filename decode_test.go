@@ -29,7 +29,7 @@ const decoderBufferSize = 32768
 // that Buffered starts there. The offsets are fixed here, taken from
 // encoding/json in Go 1.27, which gives the same with one-byte reads;
 // TestDecoder_StreamMatchesStdlib compares many of the same inputs with
-// encoding/json directly, under the jsonv2 experiment.
+// encoding/json directly.
 func TestDecoder_InputOffsetAfterValue(t *testing.T) {
 	type pair struct{ A int }
 	spaces := strings.Repeat(" ", decoderBufferSize)
@@ -840,8 +840,7 @@ func TestDecoder_ReaderErrorEndsNumber(t *testing.T) {
 // The tests below check that decoding goes on after an error that
 // doesn't stop it, as in Go 1.27's encoding/json (#129): the error is
 // recorded, the rest of the input is decoded, and the first such error is
-// returned. The values expected are encoding/json's, with or without
-// GOEXPERIMENT=nojsonv2 where the two agree, and its default otherwise.
+// returned. The values expected are encoding/json's.
 
 type contT struct {
 	A int
@@ -1727,11 +1726,10 @@ type depthBytes struct {
 	B []byte
 }
 
-// TestUnmarshal_WrappedTypeErrorPath checks the path in an
-// *UnmarshalTypeError that another error wraps, as the error for bad
-// base64 is without the jsonv2 experiment, and that the wrapper is what's
-// returned.
-func TestUnmarshal_WrappedTypeErrorPath(t *testing.T) {
+// TestUnmarshal_BadBase64ErrorPath checks the path in an
+// *UnmarshalTypeError with an Err of its own, as for bad base64, and that
+// its message has that error's.
+func TestUnmarshal_BadBase64ErrorPath(t *testing.T) {
 	const n = 1000
 	in := strings.Repeat(`{"A":`, n) + `{"B":"!"}` + strings.Repeat("}", n)
 	err := jsoncolor.Unmarshal([]byte(in), new(depthBytes))
@@ -1976,9 +1974,9 @@ func TestUnmarshal_Base64Error(t *testing.T) {
 }
 
 // These tests pin values that Unmarshal decodes as Go 1.27's encoding/json
-// does by default, in both experiment modes (#98, #107).
+// does (#98, #107).
 // TestUnmarshal_LegacyOptionsMatchStdlib compares the same cases with
-// encoding/json directly, under the jsonv2 experiment.
+// encoding/json directly.
 
 // nullJSON has a pointer-receiver UnmarshalJSON that records what it got.
 type nullJSON struct{ Got string }
@@ -2193,7 +2191,7 @@ func TestUnmarshal_ByteElemValueMethods(t *testing.T) {
 	require.Equal(t, []string{"text:a", "text:b\n"}, byteElemCalls)
 }
 
-// TestParse_SyntaxError checks, in both experiment modes, that a syntax
+// TestParse_SyntaxError checks that a syntax
 // error has Go 1.27's message and Offset (#116), as encoding/json reports
 // it by default, and that Parse, which takes what follows the value as
 // the rest, reports a syntax error only within the value.
@@ -2592,7 +2590,7 @@ var streamCases = []streamCase{
 	{reads: reads(strings.Repeat("[", 9999) + `{"a":[]}`), calls: strings.Repeat("t", 10002) + "d", tail: 2, want: []string{"Token <nil> <nil> SyntaxError \"exceeded max depth\" @10005 @10003", "Decode <nil> SyntaxError \"exceeded max depth\" @10005 @10003"}},
 }
 
-// TestDecoder_Token checks, in both experiment modes, that Token, More and
+// TestDecoder_Token checks that Token, More and
 // Decode on a Decoder behave as in Go 1.27's encoding/json (#135): the
 // tokens, the errors and their offsets, InputOffset, and reading on after
 // a reader's io.EOF.

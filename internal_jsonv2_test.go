@@ -1,5 +1,3 @@
-//go:build goexperiment.jsonv2
-
 package jsoncolor
 
 import (
@@ -18,7 +16,7 @@ import (
 )
 
 // compactError reproduces Go 1.27's default encoding/json Compact errors,
-// so these tests compare the two, which needs the jsonv2 experiment.
+// so these tests compare the two.
 
 // syntaxInputs are valid and invalid JSON texts covering each error
 // compactError reports.
@@ -114,11 +112,6 @@ func TestJSONTextIOErrorType(t *testing.T) {
 		t.Fatalf("jsontextIOErrorType is %s, want *jsontext.ioError", got)
 	}
 }
-
-// stdlibJSONv2 reports whether encoding/json is backed by json/v2, as in
-// Go 1.27's default build. With GOEXPERIMENT=nojsonv2 it is the older
-// implementation, which some tests' expectations differ from (#98).
-const stdlibJSONv2 = true
 
 // TestUnmarshalerFromOptions checks that the options recorded for an
 // UnmarshalJSONFrom method still have what is expected of them, which

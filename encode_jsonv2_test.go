@@ -1,5 +1,3 @@
-//go:build goexperiment.jsonv2
-
 package jsoncolor_test
 
 import (
@@ -240,7 +238,7 @@ func TestMarshal_MapKeysMatchStdlib(t *testing.T) {
 			want, wantErr = stdjson.MarshalIndent(tc.v, "", "  ")
 			var buf bytes.Buffer
 			enc := jsoncolor.NewEncoder(&buf)
-			enc.SetColors(jsoncolor.DefaultColors())
+			enc.SetPalette(jsoncolor.DefaultPalette())
 			enc.SetIndent("", "  ")
 			gotErr = enc.Encode(tc.v)
 			got = bytes.TrimSuffix([]byte(methodANSI.ReplaceAllString(buf.String(), "")), []byte("\n"))
@@ -352,10 +350,10 @@ func TestEncode_StringOptionColor(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, string(want), string(got))
 
-	clrs := jsoncolor.DefaultColors()
+	clrs := jsoncolor.DefaultPalette()
 	var buf bytes.Buffer
 	enc := jsoncolor.NewEncoder(&buf)
-	enc.SetColors(clrs)
+	enc.SetPalette(clrs)
 	require.NoError(t, enc.Encode(v))
 	out := buf.String()
 	require.NotContains(t, out, `\u001b`)
@@ -363,13 +361,13 @@ func TestEncode_StringOptionColor(t *testing.T) {
 
 	reset := "\x1b[0m"
 	for _, member := range []string{
-		string(clrs.Number) + `"7"` + reset,
-		string(clrs.Number) + `"1.5"` + reset,
-		string(clrs.Bool) + `"true"` + reset,
-		string(clrs.String) + `"\"x\""` + reset,
-		string(clrs.Null) + `null` + reset,
-		string(clrs.Key) + `"-3"` + reset,
-		string(clrs.Key) + `"4"` + reset,
+		clrs.Number.Prefix() + `"7"` + reset,
+		clrs.Number.Prefix() + `"1.5"` + reset,
+		clrs.Bool.Prefix() + `"true"` + reset,
+		clrs.String.Prefix() + `"\"x\""` + reset,
+		clrs.Null.Prefix() + `null` + reset,
+		clrs.Key.Prefix() + `"-3"` + reset,
+		clrs.Key.Prefix() + `"4"` + reset,
 	} {
 		require.Contains(t, out, member)
 	}
@@ -550,7 +548,7 @@ func TestMarshal_DepthMatchesStdlib(t *testing.T) {
 			want, wantErr = stdjson.MarshalIndent(tc.v, ">", "")
 			var buf bytes.Buffer
 			enc := jsoncolor.NewEncoder(&buf)
-			enc.SetColors(jsoncolor.DefaultColors())
+			enc.SetPalette(jsoncolor.DefaultPalette())
 			enc.SetIndent(">", "")
 			gotErr = enc.Encode(tc.v)
 			got = bytes.TrimSuffix([]byte(methodANSI.ReplaceAllString(buf.String(), "")), []byte("\n"))
@@ -667,7 +665,7 @@ func TestMarshal_PointerShapedArrays(t *testing.T) {
 
 		var buf bytes.Buffer
 		enc := jsoncolor.NewEncoder(&buf)
-		enc.SetColors(jsoncolor.DefaultColors())
+		enc.SetPalette(jsoncolor.DefaultPalette())
 		require.NoError(t, enc.Encode(v))
 		require.Equal(t, string(want)+"\n", methodANSI.ReplaceAllString(buf.String(), ""))
 	}
@@ -865,8 +863,7 @@ func requireSameMapKeyError(t *testing.T, want, got error) {
 
 // TestMarshal_UnsupportedFloatKey checks that the *UnsupportedValueError
 // for a NaN or infinite map key holds the key in its own type, as
-// encoding/json does (see TestMarshal_UnsupportedFloatValue). Without the
-// jsonv2 experiment, encoding/json doesn't accept float keys at all.
+// encoding/json does (see TestMarshal_UnsupportedFloatValue).
 func TestMarshal_UnsupportedFloatKey(t *testing.T) {
 	for _, v := range []any{
 		map[float32]int{float32(math.NaN()): 1},
@@ -887,9 +884,7 @@ func TestMarshal_UnsupportedFloatKey(t *testing.T) {
 }
 
 // These tests compare jsoncolor with encoding/json as of Go 1.27, whose
-// escaping they pin; under GOEXPERIMENT=nojsonv2, encoding/json is the older
-// implementation, which spells some escapes differently, and they are not
-// built.
+// escaping they pin.
 
 // stringEscapeInputs returns strings that place every single byte value, and
 // a selection of multibyte runes, at every position of an ASCII base string,

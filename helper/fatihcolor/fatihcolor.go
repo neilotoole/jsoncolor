@@ -3,14 +3,17 @@
 package fatihcolor
 
 import (
-	"bytes"
+	"strconv"
+	"strings"
 
 	"github.com/fatih/color"
+
 	"github.com/neilotoole/jsoncolor"
+	"github.com/neilotoole/jsoncolor/colors"
 )
 
 // Colors encapsulates JSON color output, using fatih/color elements.
-// It can be converted to a jsoncolor.Colors using ToCoreColors.
+// It can be converted to a jsoncolor.Palette using ToCoreColors.
 type Colors struct {
 	// Bool is the color for boolean values.
 	Bool *color.Color
@@ -57,13 +60,13 @@ func DefaultColors() *Colors {
 	}
 }
 
-// ToCoreColors converts clrs to a core jsoncolor.Colors instance.
-func ToCoreColors(clrs *Colors) *jsoncolor.Colors {
+// ToCoreColors converts clrs to a core jsoncolor.Palette instance.
+func ToCoreColors(clrs *Colors) *jsoncolor.Palette {
 	if clrs == nil {
 		return nil
 	}
 
-	return &jsoncolor.Colors{
+	return &jsoncolor.Palette{
 		Null:          ToCoreColor(clrs.Null),
 		Bool:          ToCoreColor(clrs.Bool),
 		Number:        ToCoreColor(clrs.Number),
@@ -76,28 +79,43 @@ func ToCoreColors(clrs *Colors) *jsoncolor.Colors {
 	}
 }
 
-// ToCoreColor creates a jsoncolor.Color instance from a fatih/color
-// instance.
+// ToCoreColor returns the jsoncolor.Color that styles a token as c does. Its
+// suffix turns off only the kinds of style that c sets, so it can differ from
+// what c itself writes. If c has a code that [colors.SGR] can't turn off, the
+// suffix is [colors.Reset].
 func ToCoreColor(c *color.Color) jsoncolor.Color {
 	if c == nil {
 		return jsoncolor.Color{}
 	}
 
-	// Dirty conversion function ahead: print
-	// a space using c, then grab the bytes printed
-	// before the space, as those are the bytes we need.
-	// There's definitely a better way of doing this, but
-	// it works for now.
-
-	// Make a copy because the pkg-level color.NoColor could be false.
+	// fatih/color doesn't export a Color's codes, so get them from the
+	// escape sequence that it prints before a space. Make a copy, because
+	// the package-level color.NoColor could be true.
 	c2 := *c
 	c2.EnableColor()
 
-	b := []byte(c2.Sprint(" "))
-	i := bytes.IndexByte(b, ' ')
-	if i <= 0 {
-		return jsoncolor.Color{}
+	prefix, _, _ := strings.Cut(c2.Sprint(" "), " ")
+	codes, ok := sgrCodes(prefix)
+	if !ok {
+		return colors.Raw(prefix, colors.Reset)
 	}
+	return colors.SGR(codes...)
+}
 
-	return b[:i]
+// sgrCodes returns the codes in seq, if it is one SGR escape sequence that
+// has some.
+func sgrCodes(seq string) (codes []int, ok bool) {
+	seq, ok1 := strings.CutPrefix(seq, "\x1b[")
+	seq, ok2 := strings.CutSuffix(seq, "m")
+	if !ok1 || !ok2 {
+		return nil, false
+	}
+	for s := range strings.SplitSeq(seq, ";") {
+		code, err := strconv.Atoi(s)
+		if err != nil {
+			return nil, false
+		}
+		codes = append(codes, code)
+	}
+	return codes, true
 }

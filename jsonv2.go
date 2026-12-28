@@ -1,5 +1,3 @@
-//go:build goexperiment.jsonv2
-
 package jsoncolor
 
 import (
@@ -16,9 +14,7 @@ import (
 )
 
 // The MarshalJSONTo and UnmarshalJSONFrom methods of json/v2, which back
-// encoding/json in Go 1.27. Their package exists only with the jsonv2
-// experiment, which is on by default; with GOEXPERIMENT=nojsonv2,
-// encoding/json ignores these methods and so does jsoncolor (nojsonv2.go).
+// encoding/json in Go 1.27.
 var (
 	jsonMarshalerToType     = reflect.TypeFor[jsonv2.MarshalerTo]()
 	jsonUnmarshalerFromType = reflect.TypeFor[jsonv2.UnmarshalerFrom]()
@@ -550,9 +546,7 @@ type methodDecoder struct {
 // Rather than copy jsontext's decoder for an error, r is encoded once more
 // through encoding/json, in a struct nested in as many arrays as there are
 // objects and arrays around the struct, so that it fails as it would in
-// place (see marshalerToDepthOffset). Without the jsonv2 experiment,
-// encoding/json has no catch-all fields to do that with (see the
-// nojsonv2.go version).
+// place (see marshalerToDepthOffset).
 func (e encoder) rawFallbackError(b, r []byte, n int) error {
 	arrays := e.depth() - 1 // the struct's own object is counted
 	var x any = struct {
