@@ -241,8 +241,11 @@ type, message and exported fields. These are the only differences:
 1. **Maps, in colored calls on stdlib routes with type colors.** A
    sorted map with invalid UTF-8 in its keys may differ in key order or
    error offset. A caller's marshal function that changes a map while it
-   is encoded may see its values read earlier than stdlib reads them
-   ([4.4](#44-type-aware-colors-on-stdlib-routes)).
+   is encoded may see its values read earlier than stdlib reads them. One
+   that writes a member's value after a nested `MarshalEncode` of it
+   failed may succeed where stdlib reports an invalid object namespace.
+   Stdlib behaves this way whenever a catch-all marshal function is
+   joined ([4.4](#44-type-aware-colors-on-stdlib-routes)).
 2. **Inside a `MarshalJSONTo` method** ([4.3](#43-encoding-behavior)):
    - `StackPointer`, `StackDepth` and `OutputOffset` describe a separate
      encoder.
@@ -317,11 +320,11 @@ stdlib.
 Where stdlib encodes, `jsoncolor` sees only JSON text. It recovers the
 `Time`, `Bytes` and `TextMarshaler` colors like this:
 
-- **How.** Hidden catch-all marshal functions go after the caller's, so
-  the caller's take precedence. They record where each such value starts,
-  then decline, so stdlib encodes the value as usual
-  ([constraint 13][c13]).
-- **Only when needed.** The function is joined only when a type color
+- **How.** Hidden catch-all marshal functions record where each such
+  value starts, then decline, so stdlib encodes the value as usual
+  ([constraint 13][c13]). Those that record go after the caller's, so the
+  caller's take precedence.
+- **Only when needed.** The functions are joined only when a type color
   differs from `String`, which the token gets anyway. An unset `Time` or
   `Bytes` means plain, so it differs whenever `String` is set.
 - **Dropped values.** `omitempty` encodes a value, then drops it if it is
@@ -335,7 +338,7 @@ Where stdlib encodes, `jsoncolor` sees only JSON text. It recovers the
   a text method on its pointer only keeps the `String` color there. Under
   `FormatBytesWithLegacySemantics`, a named byte type is base64 and gets
   the `Bytes` color.
-- **User code is never called** by the recovery function, so it can't
+- **User code is never called** by the hidden functions, so it can't
   change what stdlib encodes.
 - **Only when verified.** A mark colors a string token only after its
   [checks][marks] pass. Otherwise the token keeps its plain color.
@@ -346,14 +349,17 @@ Where stdlib encodes, `jsoncolor` sees only JSON text. It recovers the
     or base64;
   - under the legacy semantics, a pointer-receiver JSON method that
     stdlib skips;
-  - a `MarshalJSONTo` method that calls `MarshalEncode` with its own
-    `WithMarshalers`, which replaces the hidden functions.
+  - a `MarshalJSONTo` method or a caller's marshal function that calls
+    `MarshalEncode` with its own `WithMarshalers`, which replaces the
+    hidden functions;
+  - a text method that itself encodes on the same encoder, which clears
+    the mark of the value it is producing.
 
   These can give a string a type color it shouldn't have: a string
   written with no marshal call where a marked value was dropped or
   failed. That happens for an embedded `jsontext.Value` fallback, and for
-  a `MarshalJSONTo` method that recovers from a failed `MarshalEncode` by
-  writing a token itself.
+  a `MarshalJSONTo` method or a caller's marshal function that recovers
+  from a failed `MarshalEncode` by writing a token itself.
 
 ### 4.5. Errors
 

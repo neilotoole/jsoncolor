@@ -23,9 +23,9 @@ type typeMark struct {
 	color Color
 }
 
-// observer holds marshal functions that run after the caller's. Each records
-// a mark and declines with errors.ErrUnsupported, so stdlib encodes every
-// value exactly as it would without the observer.
+// observer holds marshal functions that record marks and decline with
+// errors.ErrUnsupported, so stdlib encodes every value as it would without
+// them. observeAny runs ahead of the caller's marshalers and the rest after.
 type observer struct {
 	enc     *jsontext.Encoder
 	palette *Palette
