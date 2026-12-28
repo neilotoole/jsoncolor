@@ -1,7 +1,7 @@
 // Command v1-encoder shows jsoncolor, the encoding/json API: it prints a
 // value plain, then colored, with jsoncolor's Encoder. See examples/v2-marshal
-// for the same value and palette with jsoncolor/v2: the two print the same
-// output.
+// for the same value and palette with jsoncolor/v2: for this value, the two
+// print the same output.
 package main
 
 import (

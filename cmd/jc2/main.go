@@ -6,7 +6,9 @@
 //
 // It uses jsoncolor/v2, the encoding/json/v2 API. See cmd/jc for the
 // encoding/json API. Unlike jc, jc2 keeps the input's key order and numbers
-// as they are, because it decodes into a jsontext.Value.
+// as they are, because it decodes into a jsontext.Value. It also rejects
+// input that json/v2 rejects, such as duplicate names or invalid UTF-8,
+// which jc accepts.
 //
 // Examples:
 //
@@ -63,6 +65,12 @@ func main() {
 }
 
 func doMain() error {
+	if flag.NArg() > 0 {
+		// A bool flag takes its value after "=", as in -c=false: in -c false,
+		// "false" is an argument, which ends the flags.
+		return fmt.Errorf("unexpected arguments: %q", flag.Args())
+	}
+
 	var in io.Reader
 	if flagInputFile != nil && *flagInputFile != "" {
 		// Read from file
@@ -84,18 +92,25 @@ func doMain() error {
 		in = os.Stdin
 	}
 
+	input, err := io.ReadAll(in)
+	if err != nil {
+		return err
+	}
+
 	// A jsontext.Value holds the input as raw JSON, so its key order and
-	// numbers are kept. Decoding it checks that the input is valid JSON.
+	// numbers are kept. Decoding it checks that the input is valid JSON,
+	// which, by json/v2's rules, has no duplicate names and valid UTF-8.
 	var value jsontext.Value
-	if err := jsoncolor2.UnmarshalRead(in, &value); err != nil {
+	if err = jsoncolor2.Unmarshal(input, &value); err != nil {
 		return fmt.Errorf("invalid input JSON: %w", err)
 	}
 
 	var out io.Writer
-	if flagOutputFile != nil && *flagOutputFile != "" {
+	toFile := flagOutputFile != nil && *flagOutputFile != ""
+	if toFile {
 		// Output file is specified via -o flag
-		fpath, err := filepath.Abs(*flagOutputFile)
-		if err != nil {
+		var fpath string
+		if fpath, err = filepath.Abs(*flagOutputFile); err != nil {
 			return fmt.Errorf("failed to get absolute path for -o %q: %w", *flagOutputFile, err)
 		}
 
@@ -104,8 +119,8 @@ func doMain() error {
 			return fmt.Errorf("failed to make parent dir for -o %q: %w", *flagOutputFile, err)
 		}
 
-		f, err := os.Create(fpath)
-		if err != nil {
+		var f *os.File
+		if f, err = os.Create(fpath); err != nil {
 			return fmt.Errorf("failed to open output file specified by -o %q: %w", *flagOutputFile, err)
 		}
 		defer f.Close()
@@ -121,19 +136,19 @@ func doMain() error {
 		opts = append(opts, jsontext.WithIndent("  "))
 	}
 
-	// jsoncolor/v2 shares the root package's terminal detection.
-	if flagColorize != nil && *flagColorize && jsoncolor.IsColorTerminal(out) {
-		outFile, _ := out.(*os.File)
-		out = colorable.NewColorable(outFile) // colorable is needed for Windows
+	// jsoncolor/v2 has no IsColorTerminal; use the root package's. Never
+	// color a file, even if FORCE_COLOR is set.
+	if !toFile && flagColorize != nil && *flagColorize && jsoncolor.IsColorTerminal(out) {
+		out = colorable.NewColorable(os.Stdout) // colorable is needed for Windows
 		opts = append(opts, jsoncolor2.WithPalette(jsoncolor2.DefaultPalette()))
 	}
 	// Otherwise we are NOT doing color output: either the flag is not set,
 	// or we could be outputting to a file etc. So pass no palette.
 
-	if err := jsoncolor2.MarshalWrite(out, value, opts...); err != nil {
+	if err = jsoncolor2.MarshalWrite(out, value, opts...); err != nil {
 		return err
 	}
 	// MarshalWrite writes the value only, so end the line here.
-	_, err := fmt.Fprintln(out)
+	_, err = fmt.Fprintln(out)
 	return err
 }

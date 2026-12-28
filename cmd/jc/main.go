@@ -9,7 +9,7 @@
 // Examples:
 //
 //	$ cat example.json | jc
-//	$ cat example.json | jc -c false
+//	$ cat example.json | jc -c=false
 package main
 
 import (
@@ -59,6 +59,12 @@ func main() {
 }
 
 func doMain() error {
+	if flag.NArg() > 0 {
+		// A bool flag takes its value after "=", as in -c=false: in -c false,
+		// "false" is an argument, which ends the flags.
+		return fmt.Errorf("unexpected arguments: %q", flag.Args())
+	}
+
 	var (
 		input []byte
 		err   error
@@ -98,7 +104,8 @@ func doMain() error {
 	}
 
 	var out io.Writer
-	if flagOutputFile != nil && *flagOutputFile != "" {
+	toFile := flagOutputFile != nil && *flagOutputFile != ""
+	if toFile {
 		// Output file is specified via -o flag
 		var fpath string
 		if fpath, err = filepath.Abs(*flagOutputFile); err != nil {
@@ -123,9 +130,9 @@ func doMain() error {
 
 	var enc *jsoncolor.Encoder
 
-	if flagColorize != nil && *flagColorize && jsoncolor.IsColorTerminal(out) {
-		outFile, _ := out.(*os.File)
-		out = colorable.NewColorable(outFile) // colorable is needed for Windows
+	// Never color a file, even if FORCE_COLOR is set.
+	if !toFile && flagColorize != nil && *flagColorize && jsoncolor.IsColorTerminal(out) {
+		out = colorable.NewColorable(os.Stdout) // colorable is needed for Windows
 		enc = jsoncolor.NewEncoder(out)
 		clrs := jsoncolor.DefaultPalette()
 		enc.SetPalette(clrs)

@@ -1,7 +1,7 @@
 // Command v2-marshal shows jsoncolor/v2, the encoding/json/v2 API: it prints
 // a value plain with stdlib's Marshal, then colored with jsoncolor2.Marshal.
 // See examples/v1-encoder for the same value and palette with jsoncolor's
-// Encoder: the two print the same output.
+// Encoder: for this value, the two print the same output.
 package main
 
 import (

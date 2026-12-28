@@ -1,12 +1,15 @@
 package json_test
 
 import (
+	"bytes"
 	stdjson "encoding/json"
 	"encoding/json/jsontext"
 	stdjson2 "encoding/json/v2"
 	"errors"
 	"io"
+	"slices"
 	"testing"
+	"time"
 
 	"github.com/neilotoole/jsoncolor/colors"
 	jsoncolor2 "github.com/neilotoole/jsoncolor/v2"
@@ -171,5 +174,36 @@ func TestWithPaletteTokenColorsOnly(t *testing.T) {
 	plain, _ := stdjson2.Marshal(m, jsoncolor2.Deterministic(true), mutate)
 	if string(plain) != `{"a":1,"b":3}` {
 		t.Fatalf("stdlib = %s; the test's premise no longer holds", plain)
+	}
+}
+
+// An indent prefix survives the color pass, and MarshalWrite writes what
+// Marshal returns.
+func TestWithPaletteIndentPrefix(t *testing.T) {
+	value := map[string]any{"list": []int{1, 2}, "name": "x", "time": time.Unix(0, 0).UTC()}
+	opts := []jsoncolor2.Options{
+		jsontext.WithIndentPrefix("\t "), jsontext.WithIndent("  "), stdjson2.Deterministic(true),
+	}
+	plain, err := stdjson2.Marshal(value, opts...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	colored := append(slices.Clip(opts), jsoncolor2.WithPalette(jsoncolor2.DefaultPalette()))
+	got, err := jsoncolor2.Marshal(value, colored...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Equal(got, plain) {
+		t.Fatalf("output should be colored: %q", got)
+	}
+	if stripped := ansi.ReplaceAll(got, nil); !bytes.Equal(stripped, plain) {
+		t.Fatalf("without colors got %q, want %q", stripped, plain)
+	}
+	var written bytes.Buffer
+	if err := jsoncolor2.MarshalWrite(&written, value, colored...); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(written.Bytes(), got) {
+		t.Fatalf("MarshalWrite wrote %q, Marshal returned %q", &written, got)
 	}
 }

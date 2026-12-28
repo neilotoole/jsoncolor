@@ -16,9 +16,10 @@ the value, which makes indented output faster than indenting with `encoding/json
 `FORCE_COLOR`, and works on Windows via
 [`mattn/go-colorable`](https://github.com/mattn/go-colorable).
 
-Package `neilotoole/jsoncolor/v2` does the same for
-[`encoding/json/v2`](https://pkg.go.dev/encoding/json/v2). It is a development preview. The two
-packages share one palette type, so one palette colors output from both.
+Package `neilotoole/jsoncolor/v2` is a drop-in replacement for
+[`encoding/json/v2`](https://pkg.go.dev/encoding/json/v2) that emits colorized JSON. It is a
+development preview. The two packages share one palette type, so one palette colors output from
+both.
 
 From the example [`jc`](./cmd/jc/main.go) app:
 
@@ -32,10 +33,10 @@ Get the package per the normal mechanism (requires Go `1.27`+):
 go get -u github.com/neilotoole/jsoncolor
 ```
 
-There are two packages, one for each of Go's JSON APIs. Both color values by type as well as
-by token: a `time.Time` and a string with the same text can get different colors. Given the
-same palette, they color each value the same way; the output's layout follows each API's
-defaults.
+There are two packages, one for each of Go's JSON APIs: use the one that matches the API your
+code uses. The `go get` above provides both. Both color values by type as well as
+by token: a `time.Time` and a string with the same text can get different colors. They share
+one palette type, so one palette works with both.
 
 | Package                                                    | API                                                       | Turn on color with                                                                            |
 |------------------------------------------------------------|-----------------------------------------------------------|-----------------------------------------------------------------------------------------------|
@@ -60,7 +61,8 @@ func main() {
   var enc *jsoncolor.Encoder
 
   // IsColorTerminal reports false when stdout is not a terminal,
-  // e.g. when piped or redirected, or in an IDE run console.
+  // e.g. when piped or redirected, or in an IDE run console,
+  // unless FORCE_COLOR is set.
   if jsoncolor.IsColorTerminal(os.Stdout) {
     // Safe to use color
     out := colorable.NewColorable(os.Stdout) // needed for Windows
@@ -115,9 +117,12 @@ import (
 
 func main() {
   var out io.Writer = os.Stdout
-  opts := []jsoncolor2.Options{jsontext.WithIndent("  ")}
+  opts := []jsoncolor2.Options{
+    jsontext.WithIndent("  "),
+    jsoncolor2.Deterministic(true), // sort map keys, as jsoncolor does
+  }
 
-  // jsoncolor/v2 uses the root package's IsColorTerminal.
+  // jsoncolor/v2 has no IsColorTerminal; use the root package's.
   if jsoncolor.IsColorTerminal(os.Stdout) {
     out = colorable.NewColorable(os.Stdout) // needed for Windows
 
@@ -142,10 +147,11 @@ func main() {
 }
 ```
 
-Pass the palette only to `jsoncolor2`'s functions. On Go `1.27`, `encoding/json/v2` panics on an
-option it doesn't know, so its functions, `JoinOptions` (`jsoncolor2.JoinOptions` too) and
-`jsontext.NewEncoder` panic when given a palette. See the
-[`jsoncolor/v2` guide](docs/jsonv2-user-guide.md) for more.
+Only `jsoncolor2.Marshal` and `jsoncolor2.MarshalWrite` color; `MarshalEncode` and the
+`Unmarshal` functions ignore a palette. On Go `1.27`, `encoding/json/v2` panics on an option it
+doesn't know, so its functions, `JoinOptions` and `GetOption` (`jsoncolor2`'s too) and
+`jsontext.NewEncoder` panic when given a palette. Colored output is buffered, and slower than
+plain. See the [`jsoncolor/v2` guide](docs/jsonv2-user-guide.md) for more.
 
 ## Configuration
 
@@ -273,7 +279,8 @@ $ cat ./testdata/sakila_actor.json | jc2
 `jc` decodes its input into Go values, so it sorts object keys, and rounds numbers to a
 `float64`. `jc2` decodes into a
 [`jsontext.Value`](https://pkg.go.dev/encoding/json/jsontext#Value), so it keeps keys in their
-order, and numbers as they are.
+order, and numbers as they are. It also rejects input with duplicate names or invalid UTF-8,
+as `encoding/json/v2` does, where `jc` keeps the last duplicate and replaces invalid UTF-8.
 
 ## Benchmarks
 

@@ -47,8 +47,8 @@ func ExampleWithPalette() {
 	// "{\x1b[34m\"count\"\x1b[39m:\x1b[36m2\x1b[39m}"
 }
 
-// One palette works with both packages: jsoncolor's Encoder and jsoncolor2's
-// Marshal give the same output.
+// One palette works with both packages: here, jsoncolor's Encoder and
+// jsoncolor2's Marshal give the same output.
 func Example_sharedPalette() {
 	palette := jsoncolor.DefaultPalette()
 	palette.Number = colors.SGR(35) // Magenta.

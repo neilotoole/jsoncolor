@@ -20,8 +20,9 @@ plain JSON, identical to `encoding/json/v2`'s.
 **Preview.** Requires Go 1.27 or later, with the `jsonv2` experiment that is
 on by default. The prototype encodes each colored value with
 `encoding/json/v2`, then colors it, so it is slower than plain encoding.
-Try the [runnable example](../examples/v2-marshal/main.go).
-[API design and prototype results](superpowers/specs/2026-12-08-jsonv2-api-evidence.md#option-c-in-detail-a-color-marshaler-and-a-color-writer)
+Try the [runnable example](https://github.com/neilotoole/jsoncolor/blob/d585d73d9186ce0bcd95257733c7e5732196bfdd/examples/v2-colormarshaler/main.go)
+from the Option C preview.
+[API design and prototype results](superpowers/specs/2026-12-08-jsonv2-api-evidence.md#4-color-api-alternatives-and-prototypes)
 
 ## Write colored JSON to stdout
 

@@ -8,7 +8,7 @@ works with both.
 
 **Development preview.** Use `github.com/neilotoole/jsoncolor/v2` with
 Go 1.27 or later. The current color pass buffers each colored value.
-[API design](superpowers/specs/2026-12-08-jsonv2-api-design.md#how-colors-are-requested-an-option)
+[API design](superpowers/specs/2026-12-08-jsonv2-api-design.md#23-palette-rules)
 
 ## Write colored JSON to stdout
 
