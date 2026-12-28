@@ -35,6 +35,11 @@ func TestIsColorTerminal(t *testing.T) {
 	if !colors.IsColorTerminal(&bytes.Buffer{}) {
 		t.Error("FORCE_COLOR with a buffer: want true")
 	}
+	t.Setenv("FORCE_COLOR", "0")
+	if colors.IsColorTerminal(&bytes.Buffer{}) {
+		t.Error("FORCE_COLOR=0: want false")
+	}
+	t.Setenv("FORCE_COLOR", "1")
 	t.Setenv("NO_COLOR", "1")
 	if colors.IsColorTerminal(&bytes.Buffer{}) {
 		t.Error("NO_COLOR and FORCE_COLOR: want false")

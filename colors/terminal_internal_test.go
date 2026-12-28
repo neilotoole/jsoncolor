@@ -12,8 +12,15 @@ func TestColorFromEnv(t *testing.T) {
 		{name: "no color", env: map[string]string{"NO_COLOR": "1"}, ok: true},
 		{name: "no color, any value", env: map[string]string{"NO_COLOR": "0"}, ok: true},
 		{name: "force color", env: map[string]string{"FORCE_COLOR": "1"}, enabled: true, ok: true},
-		// force-color.org: any value that isn't empty forces color.
-		{name: "force color, any value", env: map[string]string{"FORCE_COLOR": "0"}, enabled: true, ok: true},
+		{name: "force color, any value", env: map[string]string{"FORCE_COLOR": "always"}, enabled: true, ok: true},
+		{name: "force color, true", env: map[string]string{"FORCE_COLOR": "true"}, enabled: true, ok: true},
+		{name: "force color, level", env: map[string]string{"FORCE_COLOR": "3"}, enabled: true, ok: true},
+		// As supports-color does, unlike force-color.org.
+		{name: "force color 0", env: map[string]string{"FORCE_COLOR": "0"}, ok: true},
+		{name: "force color false", env: map[string]string{"FORCE_COLOR": "false"}, ok: true},
+		{name: "force color FALSE, spaced", env: map[string]string{"FORCE_COLOR": " FALSE "}, ok: true},
+		{name: "force color 0 wins over terminal", env: map[string]string{"FORCE_COLOR": "0", "TERM": "xterm"}, ok: true},
+		{name: "blank force color", env: map[string]string{"FORCE_COLOR": " "}, enabled: true, ok: true},
 		{name: "no color wins", env: map[string]string{"NO_COLOR": "1", "FORCE_COLOR": "1"}, ok: true},
 		{name: "dumb terminal", env: map[string]string{"TERM": "dumb"}, ok: true},
 		{name: "force color wins over dumb", env: map[string]string{"TERM": "dumb", "FORCE_COLOR": "1"}, enabled: true, ok: true},

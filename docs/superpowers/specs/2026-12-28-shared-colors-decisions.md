@@ -31,6 +31,7 @@ change in review.
 | 22 | The root package's former names, `Colors`, `DefaultColors` and `Encoder.SetColors`, stay as deprecated ones. `colors` and `jsoncolor/v2` don't get them | Maintainer | Code that uses only the default palette needs no change to upgrade |
 | 23 | Of the former names, only `SetColors` has a `go:fix` directive | | Go 1.27's `go fix` changes nothing in a package with one such use inside another, as in `SetColors(DefaultColors())` or `SetColors(&Colors{})`. Most users of color call `SetColors` |
 | 24 | `IsColorTerminal` moves to `colors`, and `jsoncolor.IsColorTerminal` calls it. `jsoncolor/v2` gets no copy. `colors` now imports `golang.org/x/term` and, on Windows, `golang.org/x/sys` (made in [#185](https://github.com/neilotoole/jsoncolor/pull/185)) | Maintainer | Both packages need it, and v2's users already import `colors` for `SGR`, so they needn't import the root package. The module already requires both, so no module is added |
+| 25 | `IsColorTerminal` treats `FORCE_COLOR=0` and `false` (trimmed, in any case) as off, as `supports-color` and sq do. Other values that aren't empty force color; `2` and `3` don't select a color depth | Maintainer | Someone who sets `FORCE_COLOR=0` means color to be off, and escape codes in piped JSON break it, where missing color costs little. It departs from force-color.org, which says any value forces color |
 
 ## Reviews
 
