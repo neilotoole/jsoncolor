@@ -1,15 +1,11 @@
-//go:build goexperiment.jsonv2
-
 // These tests compare jsoncolor with encoding/json as of Go 1.27, whose
-// behavior they pin; under GOEXPERIMENT=nojsonv2, encoding/json is the older
-// implementation, and they are not built.
+// behavior they pin.
 
 package jsoncolor_test
 
 import (
 	"bytes"
 	"encoding"
-	"encoding/json"
 	stdjson "encoding/json"
 	"encoding/json/jsontext"
 	jsonv2 "encoding/json/v2"
@@ -24,6 +20,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
+	"time"
 	"unsafe"
 
 	"github.com/neilotoole/jsoncolor"
@@ -393,7 +391,7 @@ func TestMarshal_MethodsMatchStdlib(t *testing.T) {
 			want, wantErr = stdjson.MarshalIndent(tc.v, "", "  ")
 			gotBuf.Reset()
 			gotEnc = jsoncolor.NewEncoder(&gotBuf)
-			gotEnc.SetColors(jsoncolor.DefaultColors())
+			gotEnc.SetPalette(jsoncolor.DefaultPalette())
 			gotEnc.SetIndent("", "  ")
 			gotErr = gotEnc.Encode(tc.v)
 			got = bytes.TrimSuffix([]byte(methodANSI.ReplaceAllString(gotBuf.String(), "")), []byte("\n"))
@@ -478,16 +476,16 @@ func TestMarshal_MethodErrorsUnwrap(t *testing.T) {
 // TestEncode_TextAppenderColor verifies that AppendText output is colored like
 // MarshalText output.
 func TestEncode_TextAppenderColor(t *testing.T) {
-	clrs := jsoncolor.DefaultColors()
+	clrs := jsoncolor.DefaultPalette()
 	for _, v := range []any{mAppV(1), mAppAndText(1)} {
 		var buf bytes.Buffer
 		enc := jsoncolor.NewEncoder(&buf)
-		enc.SetColors(clrs)
+		enc.SetPalette(clrs)
 		require.NoError(t, enc.Encode(v))
 
 		text, err := v.(interface{ AppendText([]byte) ([]byte, error) }).AppendText(nil)
 		require.NoError(t, err)
-		want := string(clrs.TextMarshaler) + `"` + string(text) + `"` + "\x1b[0m\n"
+		want := clrs.TextMarshaler.Prefix() + `"` + string(text) + `"` + "\x1b[0m\n"
 		require.Equal(t, want, buf.String())
 	}
 }
@@ -548,13 +546,13 @@ func TestMarshal_NilInterfaceKey(t *testing.T) {
 // TestEncode_TextKeyColor verifies that keys written through AppendText or
 // MarshalText are colored as keys, like every other key.
 func TestEncode_TextKeyColor(t *testing.T) {
-	clrs := jsoncolor.DefaultColors()
+	clrs := jsoncolor.DefaultPalette()
 	for _, v := range []any{map[mAppKey]int{{"k"}: 1}, map[mTextKey]int{{"k"}: 1}, map[string]int{"k": 1}} {
 		var buf bytes.Buffer
 		enc := jsoncolor.NewEncoder(&buf)
-		enc.SetColors(clrs)
+		enc.SetPalette(clrs)
 		require.NoError(t, enc.Encode(v))
-		require.Contains(t, buf.String(), string(clrs.Key)+`"k"`+"\x1b[0m")
+		require.Contains(t, buf.String(), clrs.Key.Prefix()+`"k"`+"\x1b[0m")
 	}
 }
 
@@ -753,6 +751,157 @@ func (d mToDeep) MarshalJSONTo(e *jsontext.Encoder) error {
 	return nil
 }
 
+type mToStringTag[T any] struct{ Value T }
+
+func (m mToStringTag[T]) MarshalJSONTo(enc *jsontext.Encoder) error {
+	return jsonv2.MarshalEncode(enc, m.Value)
+}
+
+type mToStringTagPtr int
+
+func (m *mToStringTagPtr) MarshalJSONTo(enc *jsontext.Encoder) error {
+	return jsonv2.MarshalEncode(enc, int(*m)+1)
+}
+
+type mToStringTagDecline int
+
+func (mToStringTagDecline) MarshalJSONTo(*jsontext.Encoder) error {
+	return errors.ErrUnsupported
+}
+
+type mToStringTagOptions struct{}
+
+func (mToStringTagOptions) MarshalJSONTo(enc *jsontext.Encoder) error {
+	stringify, present := jsonv2.GetOption(enc.Options(), jsonv2.StringifyNumbers)
+	return enc.WriteToken(jsontext.String(fmt.Sprintf("%t/%t", stringify, present)))
+}
+
+func stringTaggedField[T any](v T) struct {
+	F T `json:",string"`
+} {
+	return struct {
+		F T `json:",string"`
+	}{F: v}
+}
+
+func TestMarshal_MarshalJSONToStringOption(t *testing.T) {
+	type Embedded struct {
+		F mToStringTag[int] `json:",string"`
+	}
+	n := mToStringTag[int]{5}
+	ptrReceiver := stringTaggedField(mToStringTagPtr(5))
+	type NamedPointer *mToStringTag[int]
+	cases := []struct {
+		name string
+		v    any
+	}{
+		{"int", stringTaggedField(n)},
+		{"bool", stringTaggedField(mToStringTag[bool]{true})},
+		{"float", stringTaggedField(mToStringTag[float64]{1.5})},
+		{"string", stringTaggedField(mToStringTag[string]{"s<&>"})},
+		{"duration", stringTaggedField(mToStringTag[time.Duration]{time.Second})},
+		{"pointer", stringTaggedField(&n)},
+		{"named-pointer", stringTaggedField(NamedPointer(&n))},
+		{"nil-pointer", stringTaggedField((*mToStringTag[int])(nil))},
+		{"pointer-receiver", &ptrReceiver},
+		{"unaddressable-pointer-receiver", ptrReceiver},
+		{"decline", stringTaggedField(mToStringTagDecline(5))},
+		{"struct", stringTaggedField(mToStringTag[struct{ N int }]{struct{ N int }{5}})},
+		{"slice", stringTaggedField(mToStringTag[[]int]{[]int{5}})},
+		{"embedded", struct{ Embedded }{Embedded{F: n}}},
+		{"embedded-pointer", struct{ *Embedded }{&Embedded{F: n}}},
+		{"options", stringTaggedField(mToStringTagOptions{})},
+		{"raw-token", stringTaggedField(mToValue("5"))},
+		{"json-method", stringTaggedField(stdjson.RawMessage("5"))},
+		{"text-method", stringTaggedField(mTextInt(5))},
+		{"untagged", struct{ F mToStringTag[int] }{F: n}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			want, err := stdjson.Marshal(tc.v)
+			require.NoError(t, err)
+			got, err := jsoncolor.Marshal(tc.v)
+			require.NoError(t, err)
+			require.Equal(t, string(want), string(got))
+
+			var wantBuf, gotBuf bytes.Buffer
+			wantEnc := stdjson.NewEncoder(&wantBuf)
+			wantEnc.SetEscapeHTML(false)
+			wantEnc.SetIndent("", "  ")
+			require.NoError(t, wantEnc.Encode(tc.v))
+			gotEnc := jsoncolor.NewEncoder(&gotBuf)
+			gotEnc.SetEscapeHTML(false)
+			gotEnc.SetIndent("", "  ")
+			gotEnc.SetPalette(jsoncolor.DefaultPalette())
+			require.NoError(t, gotEnc.Encode(tc.v))
+			require.Equal(t, wantBuf.String(), methodANSI.ReplaceAllString(gotBuf.String(), ""))
+		})
+	}
+
+	var buf bytes.Buffer
+	enc := jsoncolor.NewEncoder(&buf)
+	colors := jsoncolor.DefaultPalette()
+	enc.SetPalette(colors)
+	require.NoError(t, enc.Encode(stringTaggedField(n)))
+	require.Contains(t, buf.String(), colors.String.Prefix()+`"5"`+"\x1b[0m")
+}
+
+type uFromStringTag struct{ N int }
+
+func (u *uFromStringTag) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+	return jsonv2.UnmarshalDecode(dec, &u.N)
+}
+
+func TestUnmarshal_UnmarshalJSONFromStringOptionErrors(t *testing.T) {
+	type tagged struct {
+		F uFromStringTag `json:",string"`
+	}
+	compare := func(t *testing.T, input string, want, got any) {
+		t.Helper()
+		wantErr := stdjson.Unmarshal([]byte(input), want)
+		gotErr := jsoncolor.Unmarshal([]byte(input), got)
+		require.Equal(t, want, got)
+		if wantErr == nil {
+			require.NoError(t, gotErr)
+			return
+		}
+		var wantType, gotType *stdjson.UnmarshalTypeError
+		require.ErrorAs(t, wantErr, &wantType)
+		require.ErrorAs(t, gotErr, &gotType)
+		require.Equal(t, wantType, gotType)
+		require.EqualError(t, gotErr, wantErr.Error())
+	}
+	for _, value := range []string{`"5"`, `5`, `"x"`} {
+		t.Run(value, func(t *testing.T) {
+			var want, got tagged
+			compare(t, `{"F":`+value+`}`, &want, &got)
+
+			// Mix tagged and untagged calls on the same decoder. An error
+			// from the tagged field carries the input's path and offset.
+			type mixed struct {
+				Before uFromStringTag
+				Tagged *uFromStringTag `json:"a/b~c,string"`
+				After  uFromStringTag
+			}
+			var wantMixed, gotMixed []mixed
+			compare(t, " \n"+`[{"Before":1,"a/b~c" : `+value+`,"After":2}]`, &wantMixed, &gotMixed)
+
+			t.Run("interface", func(t *testing.T) {
+				var want, got any = new(tagged), new(tagged)
+				compare(t, `{"F":`+value+`}`, &want, &got)
+			})
+			t.Run("nested-interface", func(t *testing.T) {
+				type holder struct{ V any }
+				want := holder{V: new(tagged)}
+				got := holder{V: new(tagged)}
+				compare(t, " \n"+`{"V":{"F":`+value+`}}`, &want, &got)
+			})
+		})
+	}
+	var want, got struct{ F uFromStringTag }
+	compare(t, `{"F":"x"}`, &want, &got)
+}
+
 func TestMarshal_MarshalJSONToMatchesStdlib(t *testing.T) {
 	cases := []struct {
 		name string
@@ -826,11 +975,14 @@ func TestMarshal_MarshalJSONToDepthMatchesStdlib(t *testing.T) {
 		// Too deep on its own as well as in place.
 		map[string]any{"abc": []any{1, mToDeep(10001)}},
 		[]any{"<", mToDeep(10001)},
+		stringTaggedField(mToDeep(10000)),
+		stringTaggedField(mToDeep(10001)),
 	}
 	// encoding/json reports the offset in what the method wrote, before its
 	// whitespace is dropped and HTML characters escaped.
 	for _, prefix := range []string{`{"a":"<","b":`, `{"a":"\u003c","b":`, "{\n \"a\"  :  \"<\", \"b\" : "} {
-		values = append(values, [][][]mToValue{{{mToValue(prefix + deep + "}")}}})
+		value := mToValue(prefix + deep + "}")
+		values = append(values, [][][]mToValue{{{value}}}, []any{stringTaggedField(value)})
 	}
 	for _, v := range values {
 		want, wantErr := stdjson.Marshal(v)
@@ -916,8 +1068,8 @@ func BenchmarkEncodeMarshalJSONTo(b *testing.B) {
 	v := make([]rec, 64)
 	for _, f := range []struct {
 		name string
-		clrs *jsoncolor.Colors
-	}{{"plain", nil}, {"color", jsoncolor.DefaultColors()}} {
+		clrs *jsoncolor.Palette
+	}{{"plain", nil}, {"color", jsoncolor.DefaultPalette()}} {
 		b.Run(f.name, func(b *testing.B) {
 			b.ReportAllocs()
 			buf := make([]byte, 0, 1<<16)
@@ -1215,7 +1367,7 @@ func TestUnmarshal_MethodErrorMatchesStdlib(t *testing.T) {
 	)
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			wantErr := json.Unmarshal([]byte(tc.in), tc.dst())
+			wantErr := stdjson.Unmarshal([]byte(tc.in), tc.dst())
 			require.Empty(t, errMethod.Field)
 			require.Empty(t, errMethod.Struct)
 			if tc.want == "" {
@@ -1261,15 +1413,15 @@ func TestUnmarshal_UnmarshalJSONFromErrorPath(t *testing.T) {
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			var want, got *json.UnmarshalTypeError
-			wantErr := json.Unmarshal([]byte(tc.in), tc.dst())
+			var want, got *stdjson.UnmarshalTypeError
+			wantErr := stdjson.Unmarshal([]byte(tc.in), tc.dst())
 			gotErr := jsoncolor.Unmarshal([]byte(tc.in), tc.dst())
 			require.True(t, errors.As(wantErr, &want), "encoding/json: %v", wantErr)
 			require.True(t, errors.As(gotErr, &got), "jsoncolor: %v", gotErr)
 			require.Equal(t, *want, *got)
 			require.Equal(t, wantErr.Error(), gotErr.Error())
 
-			wantErr = json.NewDecoder(strings.NewReader(tc.in)).Decode(tc.dst())
+			wantErr = stdjson.NewDecoder(strings.NewReader(tc.in)).Decode(tc.dst())
 			gotErr = jsoncolor.NewDecoder(strings.NewReader(tc.in)).Decode(tc.dst())
 			require.True(t, errors.As(wantErr, &want), "encoding/json Decoder: %v", wantErr)
 			require.True(t, errors.As(gotErr, &got), "jsoncolor Decoder: %v", gotErr)
@@ -2195,6 +2347,9 @@ func TestUnmarshal_UnmarshalJSONFromPosition(t *testing.T) {
 		N int
 		B *udPos
 	}
+	type taggedPos struct {
+		F udPos `json:",string"`
+	}
 	tests := []struct {
 		name string
 		in   string
@@ -2211,6 +2366,12 @@ func TestUnmarshal_UnmarshalJSONFromPosition(t *testing.T) {
 		{"map", `{"a":1,"b":[2],"c":{"d":3}}`, func() any { return new(map[string]udPos) }},
 		{"nested", `{"X":[{"A":1,"B":2},{"A":3}]}`, func() any {
 			return new(struct{ X []pos2 })
+		}},
+		{"interface-after-legacy-edit", `{"A":"x","B":{"F":2}}`, func() any {
+			return &struct{ A, B any }{A: &editJSON{edit: true}, B: new(taggedPos)}
+		}},
+		{"legacy-edit-between-interfaces", `{"A":{"F":1},"B":"x","C":` + strings.Repeat(" ", 8192) + `{"F":2}}`, func() any {
+			return &struct{ A, B, C any }{A: new(taggedPos), B: &editJSON{edit: true}, C: new(taggedPos)}
 		}},
 		{"declined", `{"A":1,"B":[2,{"c":3}]}`, func() any { return new(udDecline) }},
 		{"declined-in-slice", `[{"A":1,"B":[2]},{"B":[3,4],"A":5}]`, func() any { return new([]udDecline) }},
@@ -2449,4 +2610,106 @@ func TestUnmarshal_UnmarshalJSONFromFallbackErrorPath(t *testing.T) {
 			require.Equal(t, want.Value, got.Value)
 		})
 	}
+}
+
+// Types whose marshaling methods return a *jsontext.SyntacticError, for
+// TestMarshal_MethodSyntacticErrorMatchesStdlib.
+type (
+	mSynText   struct{}
+	mSynApp    struct{}
+	mSynJSON   struct{}
+	mSynEOF    struct{}
+	mSynIO     struct{} // a jsontext I/O error
+	mSynWrapIO struct{} // a SyntacticError holding a jsontext I/O error
+	mSynShared struct{} // a SyntacticError the caller keeps
+	mSynFmtW   struct{} // a SyntacticError wrapped with %w, not converted
+	mToNilSE   struct{} // MarshalJSONTo returning a typed-nil *SyntaxError
+)
+
+var (
+	errMSynRead   = errors.New("read failed")
+	mSynSharedErr = &jsontext.SyntacticError{Err: io.ErrUnexpectedEOF}
+)
+
+var mSynErr = func() error { return &jsontext.SyntacticError{ByteOffset: 3, Err: errors.New("boom")} }
+
+func (mSynText) MarshalText() ([]byte, error)       { return nil, mSynErr() }
+func (mSynApp) AppendText(b []byte) ([]byte, error) { return nil, mSynErr() }
+func (mSynJSON) MarshalJSON() ([]byte, error)       { return nil, mSynErr() }
+func (mSynEOF) MarshalJSON() ([]byte, error) {
+	return nil, &jsontext.SyntacticError{Err: io.ErrUnexpectedEOF}
+}
+
+func (mSynIO) MarshalJSON() ([]byte, error) {
+	_, err := jsontext.NewDecoder(iotest.ErrReader(errMSynRead)).ReadToken()
+	return nil, err
+}
+
+func (mSynWrapIO) MarshalJSON() ([]byte, error) {
+	_, ioErr := jsontext.NewDecoder(iotest.ErrReader(errMSynRead)).ReadToken()
+	return nil, &jsontext.SyntacticError{ByteOffset: 2, Err: ioErr}
+}
+
+func (mSynFmtW) MarshalJSON() ([]byte, error) {
+	return nil, fmt.Errorf("wrapped: %w", mSynErr())
+}
+
+func (mToNilSE) MarshalJSONTo(*jsontext.Encoder) error { return (*stdjson.SyntaxError)(nil) }
+
+func (mSynShared) MarshalJSON() ([]byte, error) { return nil, mSynSharedErr }
+
+// TestMarshal_MethodSyntacticErrorMatchesStdlib verifies that a
+// *jsontext.SyntacticError from a marshaling method, of a value or a map
+// key, is returned as Go 1.27's encoding/json returns it: converted to a
+// *SyntaxError inside the *MarshalerError.
+func TestMarshal_MethodSyntacticErrorMatchesStdlib(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		v    any
+	}{
+		{"value_MarshalText", mSynText{}},
+		{"value_AppendText", mSynApp{}},
+		{"value_MarshalJSON", mSynJSON{}},
+		{"value_unexpected_EOF", mSynEOF{}},
+		{"value_io_error", mSynIO{}},
+		{"value_syntactic_io_error", mSynWrapIO{}},
+		{"value_wrapped_not_converted", mSynFmtW{}},
+		{"nested", struct{ A []any }{[]any{1, mSynJSON{}}}},
+		{"key_MarshalText", map[mSynText]int{{}: 1}},
+		{"key_AppendText", map[mSynApp]int{{}: 1}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			want, wantErr := stdjson.Marshal(tc.v)
+			got, gotErr := jsoncolor.Marshal(tc.v)
+			requireSameResult(t, want, wantErr, got, gotErr)
+
+			var wantME, gotME *stdjson.MarshalerError
+			require.ErrorAs(t, wantErr, &wantME)
+			require.ErrorAs(t, gotErr, &gotME)
+			require.Equal(t, reflect.TypeOf(wantME.Err), reflect.TypeOf(gotME.Err))
+			require.Equal(t, wantME.Err.Error(), gotME.Err.Error())
+
+			// A colored, indented Encoder fails the same way.
+			var buf bytes.Buffer
+			enc := jsoncolor.NewEncoder(&buf)
+			enc.SetPalette(jsoncolor.DefaultPalette())
+			enc.SetIndent("", "  ")
+			encErr := enc.Encode(tc.v)
+			require.ErrorAs(t, encErr, &gotME)
+			require.Equal(t, wantME.Err.Error(), gotME.Err.Error())
+		})
+	}
+
+	// A nested MarshalJSONTo returning a typed-nil *SyntaxError fails as
+	// in encoding/json, rather than panicking.
+	_, wantErr := stdjson.Marshal([]mToNilSE{{}})
+	_, gotErr := jsoncolor.Marshal([]mToNilSE{{}})
+	require.Equal(t, fmt.Sprint(wantErr), fmt.Sprint(gotErr))
+
+	// The method's error is converted in a copy: the caller's is unchanged.
+	// (encoding/json changes it in place.)
+	_, err := jsoncolor.Marshal(mSynShared{})
+	var se *stdjson.SyntaxError
+	require.ErrorAs(t, err, &se)
+	require.Equal(t, io.ErrUnexpectedEOF, mSynSharedErr.Err)
 }

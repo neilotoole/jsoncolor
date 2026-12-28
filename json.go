@@ -150,9 +150,9 @@ const (
 // The indentr argument controls indentation. Pass nil for compact output, or
 // construct an [Indenter] via [NewIndenter] to indent the output. The clrs
 // argument may be nil to disable colorization.
-func Append(b []byte, x interface{}, flags AppendFlags, clrs *Colors, indentr *Indenter) ([]byte, error) {
+func Append(b []byte, x interface{}, flags AppendFlags, clrs *Palette, indentr *Indenter) ([]byte, error) {
 	if x == nil {
-		return clrs.appendNull(b), nil
+		return appendNull(b, clrs), nil
 	}
 
 	// The body of appendValue, inlined by hand: Append is called once per
@@ -169,7 +169,7 @@ func Append(b []byte, x interface{}, flags AppendFlags, clrs *Colors, indentr *I
 	// interface's data, may not be writable, whatever the caller (or a
 	// re-entrant call from inside an encoding) says.
 	flags &^= internalFlags
-	b, err := c.encode(encoder{flags: flags, clrs: clrs, indentr: indentr}, b, p)
+	b, err := c.encode(encoder{flags: flags, clrs: clrs, puncClrs: puncColors(clrs), indentr: indentr}, b, p)
 	runtime.KeepAlive(x)
 	if err != nil {
 		if indentr != nil {
@@ -180,7 +180,7 @@ func Append(b []byte, x interface{}, flags AppendFlags, clrs *Colors, indentr *I
 			// See issue #58.
 			indentr.depth = 0
 		}
-		err = finishError(err, start, indentr)
+		err = finishError(err, start, clrs, indentr)
 	}
 	return b, err
 }
@@ -194,7 +194,7 @@ func appendValue(b []byte, x interface{}, e encoder) ([]byte, error) {
 	if x == nil {
 		// Special case for nil values because it makes the rest of the code
 		// simpler to assume that it won't be seeing nil pointers.
-		return e.clrs.appendNull(b), nil
+		return appendNull(b, e.clrs), nil
 	}
 
 	t := reflect.TypeOf(x)
@@ -385,8 +385,11 @@ func (d decoder) parse(b []byte, x interface{}, root, whole bool) ([]byte, error
 		c = constructCachedCodec(t, cache)
 	}
 
-	if root && d.doc == nil && c.reachesFrom {
-		d.doc = newDocDecoder(b, whole)
+	// A nil root interface decodes to fresh JSON values, so it cannot
+	// lead to a method on a pointer that the interface already holds.
+	if root && d.doc == nil && c.from != noUnmarshalerFrom &&
+		(t.Kind() != reflect.Interface || !reflect.NewAt(t, p).Elem().IsNil()) {
+		d.doc = newDocDecoder(b, whole, c.from == fromConcreteType)
 	}
 	v := skipSpaces(b)
 	r, err := c.decode(d, v, p)
@@ -1143,15 +1146,15 @@ type Encoder struct {
 	writer  io.Writer
 	err     error
 	flags   AppendFlags
-	clrs    *Colors
+	clrs    *Palette
 	indentr *Indenter
 }
 
 // NewEncoder is documented at https://golang.org/pkg/encoding/json/#NewEncoder
 func NewEncoder(w io.Writer) *Encoder { return &Encoder{writer: w, flags: EscapeHTML | SortMapKeys} }
 
-// SetColors sets the colors for the encoder to use.
-func (enc *Encoder) SetColors(c *Colors) {
+// SetPalette sets the palette for the encoder to use. If c is nil, output isn't colored.
+func (enc *Encoder) SetPalette(c *Palette) {
 	enc.clrs = c
 }
 

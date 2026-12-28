@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/neilotoole/jsoncolor/colors"
 	"github.com/segmentio/encoding/json"
 	"github.com/stretchr/testify/require"
 )
@@ -86,7 +87,7 @@ var parityExtraValues = []interface{}{
 // paths only when clrs is nil, so passing slowColors routes the same
 // colorless encode through the general walk; since every Color is empty,
 // no ANSI escapes are written and the output must be byte-identical.
-var slowColors = &Colors{}
+var slowColors = &Palette{}
 
 // TestEncode_FastPathParity asserts that the colorless fast paths
 // produce byte-identical output to the general (slow) walk for every
@@ -1277,4 +1278,35 @@ func BenchmarkParseStringEscapeAll(b *testing.B) {
 		}
 		s = ""
 	}
+}
+
+// TestColorMarks checks that colorMarks has the prefix and suffix of every
+// field of Palette.
+func TestColorMarks(t *testing.T) {
+	clrs := new(Palette)
+	v := reflect.ValueOf(clrs).Elem()
+	var want []string
+	for i := range v.NumField() {
+		name := v.Type().Field(i).Name
+		v.Field(i).Set(reflect.ValueOf(colors.Raw("<"+name, name+">")))
+		want = append(want, "<"+name, name+">")
+	}
+	require.ElementsMatch(t, want, colorMarks(clrs))
+	require.Empty(t, colorMarks(nil))
+	require.Empty(t, colorMarks(new(Palette)))
+}
+
+// TestPuncColors checks that puncColors returns the palette if it sets any
+// one of the fields that color punctuation, and nil if it sets only others.
+func TestPuncColors(t *testing.T) {
+	require.Nil(t, puncColors(nil))
+	require.Nil(t, puncColors(DefaultPalette()))
+
+	c := colors.SGR(1)
+	for _, clrs := range []*Palette{{Punc: c}, {Brackets: c}, {Braces: c}, {Comma: c}, {Colon: c}} {
+		require.Same(t, clrs, puncColors(clrs))
+	}
+	require.Nil(t, puncColors(&Palette{
+		Null: c, Bool: c, Number: c, String: c, Key: c, Bytes: c, Time: c, TextMarshaler: c,
+	}))
 }

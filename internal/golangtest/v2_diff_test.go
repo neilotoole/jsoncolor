@@ -2,8 +2,6 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE-GO file.
 
-//go:build goexperiment.jsonv2
-
 // Go 1.27's encoding/json/v2_diff_test.go, run against jsoncolor: the "v1"
 // package in each test is jsoncolor, through shim_test.go, in place of
 // encoding/json. The "v2" package is still encoding/json/v2. Its changes

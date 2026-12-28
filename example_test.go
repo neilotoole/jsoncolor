@@ -5,6 +5,7 @@ import (
 	"os"
 
 	"github.com/fatih/color"
+	"github.com/neilotoole/jsoncolor/colors"
 	"github.com/neilotoole/jsoncolor/helper/fatihcolor"
 
 	"github.com/mattn/go-colorable"
@@ -22,14 +23,14 @@ func ExampleEncoder() {
 		out := colorable.NewColorable(os.Stdout) // needed for Windows
 		enc = json.NewEncoder(out)
 
-		// DefaultColors are similar to jq
-		clrs := json.DefaultColors()
+		// These colors are similar to jq
+		clrs := json.DefaultPalette()
 
 		// Change some values, just for fun
-		clrs.Bool = json.Color("\x1b[36m") // Change the bool color
-		clrs.String = json.Color{}         // Disable the string color
+		clrs.Bool = colors.SGR(36)   // Change the bool color to cyan
+		clrs.String = colors.Color{} // Disable the string color
 
-		enc.SetColors(clrs)
+		enc.SetPalette(clrs)
 	} else {
 		// Can't use color; but the encoder will still work
 		enc = json.NewEncoder(os.Stdout)
@@ -64,7 +65,7 @@ func Example_fatihColor() {
 		fclrs.String = color.New(color.FgCyan)
 
 		clrs := fatihcolor.ToCoreColors(fclrs)
-		enc.SetColors(clrs)
+		enc.SetPalette(clrs)
 	} else {
 		enc = json.NewEncoder(os.Stdout)
 	}

@@ -26,10 +26,6 @@ type pathTypeError struct {
 	tokens []string
 	at     []byte
 	hasAt  bool
-
-	// outer, if set, is the error to return, which wraps err, such as the
-	// *causeError for a base64 error without the jsonv2 experiment.
-	outer error
 }
 
 func (p *pathTypeError) Error() string { return p.err.Error() }
@@ -39,13 +35,12 @@ func (p *pathTypeError) Error() string { return p.err.Error() }
 // value's decoding method returned, which is in a *methodError.
 func hasTypeErrorPath(err error) bool {
 	switch e := err.(type) { //nolint:errorlint // internal types, never wrapped
-	case *pathTypeError:
+	case *pathTypeError, *UnmarshalTypeError:
 		return true
 	case *stopError:
 		return hasTypeErrorPath(e.err)
 	}
-	var e *UnmarshalTypeError
-	return errors.As(err, &e)
+	return false
 }
 
 // typedError returns err, from decoding a value of type t, as encoding/json
@@ -109,15 +104,11 @@ func typeErrorAt(err error, at []byte) error {
 		}
 		return e
 	}
-	var e *UnmarshalTypeError
-	if !errors.As(err, &e) {
+	e, ok := err.(*UnmarshalTypeError) //nolint:errorlint // jsoncolor's own is never wrapped
+	if !ok {
 		return err
 	}
-	p := &pathTypeError{err: e, at: at, hasAt: true}
-	if e != err { //nolint:errorlint // whether err is e itself or wraps it
-		p.outer = err
-	}
-	return p
+	return &pathTypeError{err: e, at: at, hasAt: true}
 }
 
 // withTypeErrorPath returns err, an error from decoding a member of a JSON
@@ -137,8 +128,7 @@ func withTypeErrorPath(err error, token string, at []byte) error {
 	}
 }
 
-// finish writes the path and offset into the error, and returns the error
-// to return: the *UnmarshalTypeError, or the error that wraps it. root is
+// finish writes the path and offset into the error, and returns it. root is
 // the type of the decoding's target, and input the input that its decoding
 // began at, base bytes into the stream.
 func (p *pathTypeError) finish(root reflect.Type, input []byte, base int64) error {
@@ -171,9 +161,6 @@ func (p *pathTypeError) finish(root reflect.Type, input []byte, base int64) erro
 		e.Field = string(f)
 	}
 	p.tokens, p.at, p.hasAt = nil, nil, false
-	if p.outer != nil {
-		return p.outer
-	}
 	return e
 }
 

@@ -1,5 +1,3 @@
-//go:build goexperiment.jsonv2
-
 package jsoncolor_test
 
 // Go 1.27's encoding/json runs json/v2 with the options that keep the old

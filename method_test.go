@@ -2,7 +2,6 @@ package jsoncolor_test
 
 import (
 	"bytes"
-	"encoding/json"
 	stdjson "encoding/json"
 	"errors"
 	"fmt"
@@ -130,8 +129,7 @@ func (a *appendText) UnmarshalText(b []byte) error {
 // TestUnmarshal_MethodAppends: an UnmarshalJSON or UnmarshalText method
 // that appends to the slice it gets doesn't change the input that follows
 // its value, since the slice's capacity is its length. In Go 1.27's
-// encoding/json, too, appending can't reach that input. With GOEXPERIMENT=nojsonv2, encoding/json's older
-// implementation doesn't cap it, and decodes these differently, or panics.
+// encoding/json, too, appending can't reach that input.
 func TestUnmarshal_MethodAppends(t *testing.T) {
 	type jsonField struct {
 		A appendJSON
@@ -214,11 +212,11 @@ func TestAppend_MethodAllocs(t *testing.T) {
 		for _, f := range []struct {
 			name  string
 			flags jsoncolor.AppendFlags
-			clrs  *jsoncolor.Colors
+			clrs  *jsoncolor.Palette
 			ind   bool
 		}{
 			{"plain", 0, nil, false},
-			{"color", 0, jsoncolor.DefaultColors(), false},
+			{"color", 0, jsoncolor.DefaultPalette(), false},
 			{"indent", 0, nil, true},
 			{"trusted", jsoncolor.TrustRawMessage, nil, false},
 		} {
@@ -261,8 +259,8 @@ func BenchmarkEncodeMethods(b *testing.B) {
 	}
 	for _, f := range []struct {
 		name string
-		clrs *jsoncolor.Colors
-	}{{"plain", nil}, {"color", jsoncolor.DefaultColors()}} {
+		clrs *jsoncolor.Palette
+	}{{"plain", nil}, {"color", jsoncolor.DefaultPalette()}} {
 		b.Run(f.name, func(b *testing.B) {
 			b.ReportAllocs()
 			buf := make([]byte, 0, 1<<16)
@@ -357,7 +355,7 @@ func methodErrorCases() []methodErrorCase {
 		{name: "map-in-slice", in: `[{"k":1}]`, dst: func() any { return &[]map[string]meJSON{} }},
 		{
 			name: "interface-field", in: `{"X":1}`,
-			dst: func() any { return &struct{ X json.Unmarshaler }{X: &meJSON{}} },
+			dst: func() any { return &struct{ X stdjson.Unmarshaler }{X: &meJSON{}} },
 		},
 		{
 			name: "any-field", in: `{"X":1}`,
@@ -388,11 +386,9 @@ func methodErrorCases() []methodErrorCase {
 
 // TestUnmarshal_MethodErrorUntouched checks that an error from a value's
 // UnmarshalJSON or UnmarshalText method is returned as it is, as in Go
-// 1.27's encoding/json, in both experiment modes: not changed to add the
-// path of a struct field, element or map key (#125). (Without the jsonv2
-// experiment, encoding/json adds a struct field's path to it, in place;
-// jsoncolor follows the default.) TestUnmarshal_MethodErrorMatchesStdlib
-// compares with encoding/json, under the jsonv2 experiment.
+// 1.27's encoding/json: not changed to add the path of a struct field, element
+// or map key (#125). TestUnmarshal_MethodErrorMatchesStdlib compares with
+// encoding/json.
 func TestUnmarshal_MethodErrorUntouched(t *testing.T) {
 	decoders := []struct {
 		name   string
@@ -472,9 +468,8 @@ func (m *muText) UnmarshalText([]byte) error { return m.err }
 // TestUnmarshal_MethodErrUnsupported: an UnmarshalJSON or UnmarshalText
 // method may not return errors.ErrUnsupported, or an error that wraps it,
 // which only UnmarshalJSONFrom may decline with. jsoncolor returns Go
-// 1.27's encoding/json's error for that in its place (#154), also with
-// GOEXPERIMENT=nojsonv2, whose encoding/json returns the method's error.
-// Other errors are returned as they are.
+// 1.27's encoding/json's error for that in its place (#154). Other errors
+// are returned as they are.
 func TestUnmarshal_MethodErrUnsupported(t *testing.T) {
 	wrapped := fmt.Errorf("declined: %w", errors.ErrUnsupported)
 	other := errors.New("other")

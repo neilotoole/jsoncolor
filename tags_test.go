@@ -12,13 +12,12 @@ import (
 	"time"
 
 	"github.com/neilotoole/jsoncolor"
+	"github.com/neilotoole/jsoncolor/colors"
 	"github.com/stretchr/testify/require"
 )
 
 // These omitzero tests check jsoncolor on its own, not against
-// encoding/json, so they also run with GOEXPERIMENT=nojsonv2, where
-// jsoncolor keeps Go 1.27's default behavior (#98). The comparison tests
-// are in tags_jsonv2_test.go.
+// encoding/json. The comparison tests are in tags_jsonv2_test.go.
 
 // zPtr reports zero through a pointer-receiver IsZero.
 type zPtr struct{ N int }
@@ -52,7 +51,7 @@ func TestMarshal_OmitZeroIsZeroReceiverOutlives(t *testing.T) {
 	marshalers := map[string]func(any) ([]byte, error){
 		"Marshal": jsoncolor.Marshal,
 		"colored": func(v any) ([]byte, error) {
-			return jsoncolor.Append(nil, v, jsoncolor.SortMapKeys, jsoncolor.DefaultColors(), nil)
+			return jsoncolor.Append(nil, v, jsoncolor.SortMapKeys, jsoncolor.DefaultPalette(), nil)
 		},
 		"indented": func(v any) ([]byte, error) { return jsoncolor.MarshalIndent(v, "", "  ") },
 	}
@@ -364,10 +363,9 @@ func TestMarshal_EmbedFallbackMapAllocs(t *testing.T) {
 	require.LessOrEqual(t, allocs(r), allocs(r.M)+5)
 }
 
-// TestFormatOptionFails checks, whatever the jsonv2 experiment setting,
-// that a struct with a field tagged with json/v2's format option fails to
-// encode and to decode from an object, as in Go 1.27's encoding/json by
-// default (#104), and that null still decodes.
+// TestFormatOptionFails checks that a struct with a field tagged with
+// json/v2's format option fails to encode and to decode from an object, as
+// in Go 1.27's encoding/json (#104), and that null still decodes.
 func TestFormatOptionFails(t *testing.T) {
 	type inner struct {
 		Y int `json:"y,omitempty,format:RFC3339"`
@@ -387,7 +385,7 @@ func TestFormatOptionFails(t *testing.T) {
 
 	var buf bytes.Buffer
 	enc := jsoncolor.NewEncoder(&buf)
-	enc.SetColors(jsoncolor.DefaultColors())
+	enc.SetPalette(jsoncolor.DefaultPalette())
 	enc.SetIndent("", "  ")
 	require.ErrorAs(t, enc.Encode([]any{1, outer{}}), &uve)
 	require.Empty(t, buf.String())
@@ -451,9 +449,9 @@ func TestDecoder_DontMatchCaseInsensitiveOverridesCaseIgnore(t *testing.T) {
 }
 
 // TestUnmarshal_StringOption pins how a struct field with the string
-// option decodes, as Go 1.27's encoding/json does (#90), in both
-// experiment modes. TestUnmarshal_StringOptionMatchesStdlib compares many
-// more inputs with encoding/json directly, under the jsonv2 experiment.
+// option decodes, as Go 1.27's encoding/json does (#90).
+// TestUnmarshal_StringOptionMatchesStdlib compares many
+// more inputs with encoding/json directly.
 func TestUnmarshal_StringOption(t *testing.T) {
 	type T struct {
 		I int     `json:",string"`
@@ -552,8 +550,8 @@ func TestUnmarshal_StringOptionStringAllocs(t *testing.T) {
 }
 
 // TestUnmarshal_NullPointerToPointer checks that null sets a pointer to
-// nil, even a non-nil one to another pointer, as encoding/json does in
-// both experiment modes. jsoncolor once set the innermost pointer to nil
+// nil, even a non-nil one to another pointer, as encoding/json does.
+// jsoncolor once set the innermost pointer to nil
 // instead.
 func TestUnmarshal_NullPointerToPointer(t *testing.T) {
 	newPP := func() **int {
@@ -662,10 +660,10 @@ func TestMarshal_TimeOutOfRange(t *testing.T) {
 			"pointer-key": map[*time.Time]int{&tt: 1},
 			"any-key":     map[any]int{tt: 1},
 		} {
-			for _, clrs := range []*jsoncolor.Colors{nil, jsoncolor.DefaultColors()} {
+			for _, clrs := range []*jsoncolor.Palette{nil, jsoncolor.DefaultPalette()} {
 				msg := tc.name + "/" + name + ", colors " + strconv.FormatBool(clrs != nil)
 				enc := jsoncolor.NewEncoder(new(discard))
-				enc.SetColors(clrs)
+				enc.SetPalette(clrs)
 				err := enc.Encode(v)
 				var me *jsoncolor.MarshalerError
 				require.ErrorAs(t, err, &me, msg)
@@ -699,16 +697,16 @@ func TestMarshal_TimeDefinedPointerKey(t *testing.T) {
 }
 
 // TestMarshal_TimeColored checks that a time.Time is still colored with
-// Colors.Time.
+// Palette.Time.
 func TestMarshal_TimeColored(t *testing.T) {
-	clrs := &jsoncolor.Colors{Time: jsoncolor.Color("\x1b[35m")}
+	clrs := &jsoncolor.Palette{Time: colors.Raw("\x1b[35m", colors.Reset)}
 	b, err := jsoncolor.Marshal(time.Date(2000, 1, 2, 3, 4, 5, 6, time.UTC))
 	require.NoError(t, err)
 	require.Equal(t, `"2000-01-02T03:04:05.000000006Z"`, string(b))
 
 	w := new(recorder)
 	enc := jsoncolor.NewEncoder(w)
-	enc.SetColors(clrs)
+	enc.SetPalette(clrs)
 	require.NoError(t, enc.Encode(time.Date(2000, 1, 2, 3, 4, 5, 6, time.FixedZone("", 3600))))
 	require.Equal(t, "\x1b[35m\"2000-01-02T03:04:05.000000006+01:00\"\x1b[0m\n", string(w.b))
 }

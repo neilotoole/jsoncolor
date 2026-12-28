@@ -1,5 +1,3 @@
-//go:build goexperiment.jsonv2
-
 package jsoncolor_test
 
 import (
@@ -524,7 +522,7 @@ func TestMarshal_EmbedFallbackMatchesStdlib(t *testing.T) {
 
 			// Colored, the output is the same but for the colors, and
 			// the catch-all's keys are colored like the others.
-			colored, err := jsoncolor.Append(nil, v, jsoncolor.EscapeHTML|jsoncolor.SortMapKeys, jsoncolor.DefaultColors(), nil)
+			colored, err := jsoncolor.Append(nil, v, jsoncolor.EscapeHTML|jsoncolor.SortMapKeys, jsoncolor.DefaultPalette(), nil)
 			require.NoError(t, err)
 			want, _ = stdjson.Marshal(v)
 			require.Equal(t, string(want), ansiRe.ReplaceAllString(string(colored), ""))
@@ -713,8 +711,8 @@ func TestMarshal_EmbedFallbackInvalidMatchesStdlib(t *testing.T) {
 	}
 }
 
-// Go 1.27's encoding/json rejects json/v2's format option only with the
-// jsonv2 experiment, which is the default; jsoncolor always does (#98).
+// Go 1.27's encoding/json rejects json/v2's format option, and so does
+// jsoncolor.
 
 type (
 	fmtPlain struct {
@@ -891,9 +889,8 @@ func requireSameError(t *testing.T, want, got error) {
 	}
 }
 
-// These tests compare with encoding/json as backed by json/v2, the Go 1.27
-// default that jsoncolor tracks; with GOEXPERIMENT=nojsonv2 it differs. The
-// omitzero tests that don't compare are in tags_test.go.
+// These tests compare with encoding/json. The omitzero tests that don't
+// compare are in tags_test.go.
 
 // zP reports zero through a value-receiver IsZero: it is zero when Scale is
 // nil, even if other fields are set. This is the shape from issue #88.
@@ -1127,7 +1124,7 @@ func TestMarshal_OmitZeroMatchesStdlib(t *testing.T) {
 
 			var buf bytes.Buffer
 			enc := jsoncolor.NewEncoder(&buf)
-			enc.SetColors(jsoncolor.DefaultColors())
+			enc.SetPalette(jsoncolor.DefaultPalette())
 			enc.SetIndent("", "  ")
 			require.NoError(t, enc.Encode(tc.v))
 			require.Equal(t, string(want)+"\n", ansiRE.ReplaceAllString(buf.String(), ""), "colored Encoder")
@@ -1264,9 +1261,6 @@ func TestMarshal_OmitZeroIsZeroMemory(t *testing.T) {
 		})
 	}
 }
-
-// The tag parsing these tests compare with encoding/json is json/v2's,
-// which encoding/json uses only with the jsonv2 experiment.
 
 // TestMarshal_TagsMatchStdlib verifies that struct tags are parsed as in
 // encoding/json: which name a field gets, whether it is ignored, and which
