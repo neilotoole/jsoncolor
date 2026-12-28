@@ -41,11 +41,29 @@ func (o *observer) options() Options {
 	caller, _ := stdjson2.GetOption(o.enc.Options(), stdjson2.WithMarshalers)
 	return stdjson2.WithMarshalers(stdjson2.JoinMarshalers(
 		caller,
+		stdjson2.MarshalToFunc(o.observeAny),
 		stdjson2.MarshalToFunc(o.observeTime),
 		stdjson2.MarshalToFunc(o.observeTextAppender),
 		stdjson2.MarshalToFunc(o.observeTextMarshaler),
 		stdjson2.MarshalToFunc(o.observeBytes),
 	))
+}
+
+// observeAny runs first for every value. A value that starts where a mark
+// was made, at the same path, means that stdlib dropped the marked value:
+// omitempty encodes a value, then removes it if it is empty, and an embedded
+// fallback may then write a member with the same name in its place. Marks
+// for this value are made again by the functions after this one.
+func (o *observer) observeAny(active *jsontext.Encoder, _ any) error {
+	if len(o.marks) == 0 || active != o.enc {
+		return errors.ErrUnsupported
+	}
+	if offset, path, ok := o.location(active); ok {
+		if mark, ok := o.marks[offset]; ok && mark.path == path {
+			delete(o.marks, offset)
+		}
+	}
+	return errors.ErrUnsupported
 }
 
 func (o *observer) observeTime(active *jsontext.Encoder, t time.Time) error {
@@ -80,12 +98,8 @@ func (o *observer) observeText(active *jsontext.Encoder, v any) error {
 		if legacy, _ := stdjson2.GetOption(active.Options(), stdjson.CallMethodsWithLegacySemantics); legacy {
 			// Under the legacy semantics, stdlib doesn't call a pointer
 			// method on an unaddressable value, but still calls this
-			// function with a pointer to a copy. So the token must have the
-			// method's text. A string that happens to equal it is colored
-			// too, with its text unchanged.
-			if token, ok := textToken(v); ok {
-				o.mark(active, token, color)
-			}
+			// function. Whether it calls the method can't be told from here
+			// without calling it, so the value keeps the String color.
 			return errors.ErrUnsupported
 		}
 	}
@@ -93,26 +107,6 @@ func (o *observer) observeText(active *jsontext.Encoder, v any) error {
 	// verified, not its text.
 	o.mark(active, nil, color)
 	return errors.ErrUnsupported
-}
-
-// textToken returns the JSON string of v's text method, with default
-// escaping. If stdlib escapes it differently, the mark is dropped.
-func textToken(v any) ([]byte, bool) {
-	var text []byte
-	var err error
-	switch v := v.(type) {
-	case encoding.TextAppender:
-		text, err = v.AppendText(nil)
-	case encoding.TextMarshaler:
-		text, err = v.MarshalText()
-	default:
-		return nil, false
-	}
-	if err != nil {
-		return nil, false
-	}
-	token, err := jsontext.AppendQuote(nil, text)
-	return token, err == nil
 }
 
 // observeBytes marks a byte slice or byte array, including a named one, that
@@ -125,14 +119,22 @@ func (o *observer) observeBytes(active *jsontext.Encoder, v any) error {
 		// pointer also implements any.
 		rv = rv.Elem()
 	}
-	// Stdlib uses base64 only for elements of type byte itself: a slice of
-	// a named byte type is an array of numbers.
 	if (rv.Kind() != reflect.Slice && rv.Kind() != reflect.Array) ||
-		rv.Type().Elem() != byteType || hasAnyMethod(rv.Type()) {
+		rv.Type().Elem().Kind() != reflect.Uint8 ||
+		hasAnyMethod(rv.Type()) || hasAnyMethod(rv.Type().Elem()) {
 		return errors.ErrUnsupported
 	}
 	b := make([]byte, rv.Len())
-	reflect.Copy(reflect.ValueOf(b), rv)
+	if rv.Type().Elem() == byteType {
+		reflect.Copy(reflect.ValueOf(b), rv)
+	} else if legacy, _ := stdjson2.GetOption(active.Options(), stdjson.FormatBytesWithLegacySemantics); legacy {
+		// Only the legacy semantics use base64 for a named byte type.
+		for i := range b {
+			b[i] = byte(rv.Index(i).Uint()) //nolint:gosec // The element kind is Uint8.
+		}
+	} else {
+		return errors.ErrUnsupported // An array of numbers.
+	}
 	token := make([]byte, base64.StdEncoding.EncodedLen(len(b))+2)
 	token[0], token[len(token)-1] = '"', '"'
 	base64.StdEncoding.Encode(token[1:], b)
@@ -153,9 +155,17 @@ func (o *observer) mark(active *jsontext.Encoder, token []byte, color Color) {
 		// removes. The next value may then reuse the same offset and path.
 		return
 	}
+	if offset, path, ok := o.location(active); ok {
+		o.marks[offset] = typeMark{path: path, token: token, color: color}
+	}
+}
+
+// location returns the offset and path of the value about to be encoded on
+// active. It reports false for an object name, which takes the Key color.
+func (o *observer) location(active *jsontext.Encoder) (int64, jsontext.Pointer, bool) {
 	kind, count := active.StackIndex(active.StackDepth())
 	if kind == jsontext.KindBeginObject && count%2 == 0 {
-		return // Object names take the Key color.
+		return 0, "", false
 	}
 	path := active.StackPointer()
 	if kind == jsontext.KindBeginArray {
@@ -164,15 +174,13 @@ func (o *observer) mark(active *jsontext.Encoder, token []byte, color Color) {
 		}
 		path = path.AppendToken(strconv.FormatInt(count, 10))
 	}
-	o.marks[active.OutputOffset()] = typeMark{path: path, token: token, color: color}
+	return active.OutputOffset(), path, true
 }
 
 // verify maps the recorded marks to the offsets of the string tokens they
 // describe. A mark is dropped unless a string token at its path starts at
 // its offset, after punctuation and whitespace only, with the expected text
 // where that is known.
-var emptyString = []byte(`""`)
-
 func (o *observer) verify(plain []byte) map[int]Color {
 	if len(o.marks) == 0 {
 		return nil
@@ -192,11 +200,6 @@ func (o *observer) verify(plain []byte) map[int]Color {
 		}
 		end := int(dec.InputOffset())
 		raw := bytes.TrimLeft(plain[offset:end], ",: \t\r\n")
-		if bytes.Equal(raw, emptyString) {
-			// omitempty may have dropped the marked value, and an embedded
-			// fallback then written a member with the same name in its place.
-			continue
-		}
 		if mark.token == nil || bytes.Equal(raw, mark.token) {
 			starts[end-len(raw)] = mark.color
 		}

@@ -6,6 +6,7 @@
 package json
 
 import (
+	stdjson "encoding/json"
 	"encoding/json/jsontext"
 	stdjson2 "encoding/json/v2"
 	"io"
@@ -59,6 +60,9 @@ func MarshalWrite(out io.Writer, in any, opts ...Options) error {
 	}
 	// As stdlib does, ignore a short write that reports no error.
 	if _, err := out.Write(b); err != nil {
+		if legacy, _ := stdjson2.GetOption(stdjson2.JoinOptions(forwarded...), stdjson.ReportErrorsWithLegacySemantics); legacy {
+			return err // As stdlib reports it under the legacy semantics.
+		}
 		return writeError(err)
 	}
 	return nil

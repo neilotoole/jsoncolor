@@ -21,6 +21,11 @@ func TestWithPaletteNamedByteElements(t *testing.T) {
 	want := "[" + paint(timeColor, "1") + "," + paint(timeColor, "2") + "]"
 	checkColors(t, []namedByte{1, 2}, palette, want)
 	checkColors(t, [2]namedByte{1, 2}, palette, want)
+
+	// The legacy semantics use base64 for them.
+	legacy := stdjson.FormatBytesWithLegacySemantics(true)
+	checkColors(t, []namedByte{1, 2}, palette, paint(bytesColor, `"AQI="`), legacy)
+	checkColors(t, [2]namedByte{1, 2}, palette, paint(bytesColor, `"AQI="`), legacy)
 }
 
 type emptyText struct{}
@@ -28,20 +33,28 @@ type emptyText struct{}
 func (emptyText) MarshalText() ([]byte, error) { return nil, nil }
 
 // TestWithPaletteOmittedEmptyValue checks that the type color of a value
-// that omitempty drops doesn't pass to the member an embedded fallback
+// that omitempty drops doesn't pass to the member an embedded fallback map
 // writes in its place, with the same name at the same offset.
 func TestWithPaletteOmittedEmptyValue(t *testing.T) {
 	palette := &jsoncolor2.Palette{String: colors.Raw(stringColor, colors.Reset), Bytes: colors.Raw(bytesColor, colors.Reset), TextMarshaler: colors.Raw(textColor, colors.Reset)}
-	fallback := jsontext.Value(`{"x":""}`)
-	want := `{"x":` + paint(stringColor, `""`) + `}`
+	for _, text := range []string{"", "hello"} {
+		fallback := map[string]string{"x": text}
+		want := `{"x":` + paint(stringColor, `"`+text+`"`) + `}`
+		checkColors(t, struct {
+			X        emptyText         `json:"x,omitempty"`
+			Fallback map[string]string `json:",embed"`
+		}{Fallback: fallback}, palette, want)
+		checkColors(t, struct {
+			X        []byte            `json:"x,omitempty"`
+			Fallback map[string]string `json:",embed"`
+		}{Fallback: fallback}, palette, want)
+	}
+
+	// Empty values that aren't dropped keep their type colors, as in v1.
 	checkColors(t, struct {
-		X        emptyText      `json:"x,omitempty"`
-		Fallback jsontext.Value `json:",embed"`
-	}{Fallback: fallback}, palette, want)
-	checkColors(t, struct {
-		X        []byte         `json:"x,omitempty"`
-		Fallback jsontext.Value `json:",embed"`
-	}{Fallback: fallback}, palette, want)
+		B []byte    `json:"b"`
+		T emptyText `json:"t"`
+	}{B: []byte{}}, palette, `{"b":`+paint(bytesColor, `""`)+`,"t":`+paint(textColor, `""`)+`}`)
 }
 
 // pointerText has a text method on its pointer only.
@@ -50,7 +63,9 @@ type pointerText string
 func (*pointerText) MarshalText() ([]byte, error) { return []byte("TEXT"), nil }
 
 // TestWithPaletteLegacyPointerText checks that under the legacy semantics,
-// a value whose pointer method stdlib doesn't call keeps the String color.
+// a value with a text method on its pointer only keeps the String color,
+// as stdlib may not call the method, and the observer doesn't call it to
+// find out.
 func TestWithPaletteLegacyPointerText(t *testing.T) {
 	palette := &jsoncolor2.Palette{String: colors.Raw(stringColor, colors.Reset), TextMarshaler: colors.Raw(textColor, colors.Reset)}
 	legacy := stdjson.CallMethodsWithLegacySemantics(true)
@@ -60,7 +75,11 @@ func TestWithPaletteLegacyPointerText(t *testing.T) {
 	})
 	t.Run("addressable", func(t *testing.T) {
 		value := &struct{ A pointerText }{"x"}
-		checkColors(t, value, palette, `{"A":`+paint(textColor, `"TEXT"`)+`}`, legacy)
+		checkColors(t, value, palette, `{"A":`+paint(stringColor, `"TEXT"`)+`}`, legacy)
+	})
+	t.Run("default semantics", func(t *testing.T) {
+		value := &struct{ A pointerText }{"x"}
+		checkColors(t, value, palette, `{"A":`+paint(textColor, `"TEXT"`)+`}`)
 	})
 }
 
@@ -101,6 +120,10 @@ func TestMarshalWriteErrorMatchesStdlib(t *testing.T) {
 	got := jsoncolor2.MarshalWrite(w, 1, palette)
 	if got == nil || got.Error() != want.Error() || !errors.Is(got, io.ErrClosedPipe) {
 		t.Errorf("MarshalWrite error = %v, want %v", got, want)
+	}
+	legacy := stdjson.ReportErrorsWithLegacySemantics(true)
+	if got, want := jsoncolor2.MarshalWrite(w, 1, legacy, palette), stdjson2.MarshalWrite(w, 1, legacy); got != want {
+		t.Errorf("MarshalWrite error with legacy errors = %#v, want %#v", got, want)
 	}
 	if err := jsoncolor2.MarshalWrite(shortWriter{}, 1, palette); err != stdjson2.MarshalWrite(shortWriter{}, 1) {
 		t.Errorf("MarshalWrite to a short writer = %v, want stdlib's", err)

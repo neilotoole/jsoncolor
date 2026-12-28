@@ -324,12 +324,20 @@ Where stdlib encodes, `jsoncolor` sees only JSON text. It recovers the
 - **Only when needed.** The function is joined only when a type color
   differs from `String`, which the token gets anyway. An unset `Time` or
   `Bytes` means plain, so it differs whenever `String` is set.
-- **Never on an empty string.** `omitempty` may drop an empty value, and
-  an embedded fallback may then write a member with the same name at the
-  same offset.
+- **Dropped values.** `omitempty` encodes a value, then drops it if it is
+  empty. An embedded fallback map may then write a member with the same
+  name at the same offset. A value that starts where a mark was made, at
+  the same path, clears that mark. An embedded `jsontext.Value` fallback
+  is written without a call that would show this, so its member can still
+  take a dropped text value's color: a known limit.
 - **Legacy method rules.** Under `CallMethodsWithLegacySemantics`, stdlib
-  skips a pointer-receiver text method on an unaddressable value. There a
-  mark must match the method's text.
+  skips a pointer-receiver text method on an unaddressable value. Telling
+  which would mean calling user code that stdlib may not, so a value with
+  a text method on its pointer only keeps the `String` color there. Under
+  `FormatBytesWithLegacySemantics`, a named byte type is base64 and gets
+  the `Bytes` color.
+- **User code is never called** by the recovery function, so it can't
+  change what stdlib encodes.
 - **Only when verified.** A mark colors a string token only after its
   [checks][marks] pass. Otherwise the token keeps its plain color.
 - **Costs.** Stdlib loses three fast paths on these routes, and known
