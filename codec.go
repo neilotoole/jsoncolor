@@ -343,7 +343,7 @@ func constructStringEncodeFunc(encode encodeFunc, color func(*Colors) []byte, ni
 	if nilPtr {
 		return func(e encoder, b []byte, p unsafe.Pointer) ([]byte, error) {
 			if *(*unsafe.Pointer)(p) == nil {
-				return e.clrs.appendNull(b), nil
+				return appendNull(b, e.clrs), nil
 			}
 			return e.encodeToString(b, p, encode, color)
 		}
@@ -2410,14 +2410,14 @@ func (e encoder) appendFallbackMembers(b []byte, p unsafe.Pointer, fb *structFal
 // colon.
 func (e encoder) appendFallbackMemberKey(b []byte, n int, ind bool, key string) []byte {
 	if n != 0 {
-		b = e.clrs.appendPunc(b, ',')
+		b = appendPunc(b, e.clrs, ',')
 	}
 	if ind {
 		b = append(b, '\n')
 		b = e.indentr.appendIndentFast(b)
 	}
 	b = e.appendKey(b, key)
-	b = e.clrs.appendPunc(b, ':')
+	b = appendPunc(b, e.clrs, ':')
 	if ind {
 		b = append(b, ' ')
 	}
@@ -2480,7 +2480,7 @@ func (e encoder) appendRawFallbackMembers(b, r []byte, n int, ind bool) ([]byte,
 		}
 
 		if n != 0 {
-			b = e.clrs.appendPunc(b, ',')
+			b = appendPunc(b, e.clrs, ',')
 		}
 		if ind {
 			b = append(b, '\n')
@@ -2494,7 +2494,7 @@ func (e encoder) appendRawFallbackMembers(b, r []byte, n int, ind bool) ([]byte,
 		} else {
 			b = appendStringToken(b, name, html)
 		}
-		b = e.clrs.appendPunc(b, ':')
+		b = appendPunc(b, e.clrs, ':')
 		if ind {
 			b = append(b, ' ')
 		}

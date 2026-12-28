@@ -20,88 +20,88 @@ import (
 const hex = "0123456789abcdef"
 
 func (e encoder) encodeNull(b []byte, _ unsafe.Pointer) ([]byte, error) {
-	return e.clrs.appendNull(b), nil
+	return appendNull(b, e.clrs), nil
 }
 
 func (e encoder) encodeBool(b []byte, p unsafe.Pointer) ([]byte, error) {
-	return e.clrs.appendBool(b, *(*bool)(p)), nil
+	return appendBool(b, e.clrs, *(*bool)(p)), nil
 }
 
 func (e encoder) encodeInt(b []byte, p unsafe.Pointer) ([]byte, error) {
 	if e.clrs == nil {
 		return appendInt(b, int64(*(*int)(p))), nil
 	}
-	return e.clrs.appendInt64(b, int64(*(*int)(p))), nil
+	return appendInt64(b, e.clrs, int64(*(*int)(p))), nil
 }
 
 func (e encoder) encodeInt8(b []byte, p unsafe.Pointer) ([]byte, error) {
 	if e.clrs == nil {
 		return appendInt(b, int64(*(*int8)(p))), nil
 	}
-	return e.clrs.appendInt64(b, int64(*(*int8)(p))), nil
+	return appendInt64(b, e.clrs, int64(*(*int8)(p))), nil
 }
 
 func (e encoder) encodeInt16(b []byte, p unsafe.Pointer) ([]byte, error) {
 	if e.clrs == nil {
 		return appendInt(b, int64(*(*int16)(p))), nil
 	}
-	return e.clrs.appendInt64(b, int64(*(*int16)(p))), nil
+	return appendInt64(b, e.clrs, int64(*(*int16)(p))), nil
 }
 
 func (e encoder) encodeInt32(b []byte, p unsafe.Pointer) ([]byte, error) {
 	if e.clrs == nil {
 		return appendInt(b, int64(*(*int32)(p))), nil
 	}
-	return e.clrs.appendInt64(b, int64(*(*int32)(p))), nil
+	return appendInt64(b, e.clrs, int64(*(*int32)(p))), nil
 }
 
 func (e encoder) encodeInt64(b []byte, p unsafe.Pointer) ([]byte, error) {
 	if e.clrs == nil {
 		return appendInt(b, *(*int64)(p)), nil
 	}
-	return e.clrs.appendInt64(b, *(*int64)(p)), nil
+	return appendInt64(b, e.clrs, *(*int64)(p)), nil
 }
 
 func (e encoder) encodeUint(b []byte, p unsafe.Pointer) ([]byte, error) {
 	if e.clrs == nil {
 		return appendUint(b, uint64(*(*uint)(p))), nil
 	}
-	return e.clrs.appendUint64(b, uint64(*(*uint)(p))), nil
+	return appendUint64(b, e.clrs, uint64(*(*uint)(p))), nil
 }
 
 func (e encoder) encodeUintptr(b []byte, p unsafe.Pointer) ([]byte, error) {
 	if e.clrs == nil {
 		return appendUint(b, uint64(*(*uintptr)(p))), nil
 	}
-	return e.clrs.appendUint64(b, uint64(*(*uintptr)(p))), nil
+	return appendUint64(b, e.clrs, uint64(*(*uintptr)(p))), nil
 }
 
 func (e encoder) encodeUint8(b []byte, p unsafe.Pointer) ([]byte, error) {
 	if e.clrs == nil {
 		return appendUint(b, uint64(*(*uint8)(p))), nil
 	}
-	return e.clrs.appendUint64(b, uint64(*(*uint8)(p))), nil
+	return appendUint64(b, e.clrs, uint64(*(*uint8)(p))), nil
 }
 
 func (e encoder) encodeUint16(b []byte, p unsafe.Pointer) ([]byte, error) {
 	if e.clrs == nil {
 		return appendUint(b, uint64(*(*uint16)(p))), nil
 	}
-	return e.clrs.appendUint64(b, uint64(*(*uint16)(p))), nil
+	return appendUint64(b, e.clrs, uint64(*(*uint16)(p))), nil
 }
 
 func (e encoder) encodeUint32(b []byte, p unsafe.Pointer) ([]byte, error) {
 	if e.clrs == nil {
 		return appendUint(b, uint64(*(*uint32)(p))), nil
 	}
-	return e.clrs.appendUint64(b, uint64(*(*uint32)(p))), nil
+	return appendUint64(b, e.clrs, uint64(*(*uint32)(p))), nil
 }
 
 func (e encoder) encodeUint64(b []byte, p unsafe.Pointer) ([]byte, error) {
 	if e.clrs == nil {
 		return appendUint(b, *(*uint64)(p)), nil
 	}
-	return e.clrs.appendUint64(b, *(*uint64)(p)), nil
+	return appendUint64(b, e.clrs, *(*uint64)(p)), nil
 }
 
 func (e encoder) encodeFloat32(b []byte, p unsafe.Pointer) ([]byte, error) {
@@ -433,7 +433,7 @@ func (e encoder) encodeBytes(b []byte, p unsafe.Pointer) ([]byte, error) {
 	// Null alone rather than nesting it inside the Bytes color. See
 	// issue #67.
 	if *(*[]byte)(p) == nil {
-		return e.clrs.appendNull(b), nil
+		return appendNull(b, e.clrs), nil
 	}
 
 	if e.clrs == nil || len(e.clrs.Bytes) == 0 {
@@ -449,7 +449,7 @@ func (e encoder) encodeBytes(b []byte, p unsafe.Pointer) ([]byte, error) {
 func (e encoder) doEncodeBytes(b []byte, p unsafe.Pointer) ([]byte, error) {
 	v := *(*[]byte)(p)
 	if v == nil {
-		return e.clrs.appendNull(b), nil
+		return appendNull(b, e.clrs), nil
 	}
 
 	n := base64.StdEncoding.EncodedLen(len(v)) + 2
@@ -478,7 +478,7 @@ func (e encoder) encodeDuration(b []byte, p unsafe.Pointer) ([]byte, error) {
 	if e.clrs == nil {
 		return appendInt(b, int64(*(*time.Duration)(p))), nil
 	}
-	b = e.clrs.appendInt64(b, int64(*(*time.Duration)(p)))
+	b = appendInt64(b, e.clrs, int64(*(*time.Duration)(p)))
 	return b, nil
 
 	// NOTE: if we were to follow the segmentj pattern, we'd execute the code below.
@@ -556,7 +556,7 @@ func (e encoder) encodeArray(b []byte, p unsafe.Pointer, n int, size uintptr, _ 
 	var err error
 	ind := e.indentr.enabled() // decided once per container; see encodeStruct
 
-	b = e.clrs.appendPunc(b, '[')
+	b = appendPunc(b, e.clrs, '[')
 
 	if n > 0 {
 		if ind {
@@ -564,7 +564,7 @@ func (e encoder) encodeArray(b []byte, p unsafe.Pointer, n int, size uintptr, _ 
 		}
 		for i := 0; i < n; i++ {
 			if i != 0 {
-				b = e.clrs.appendPunc(b, ',')
+				b = appendPunc(b, e.clrs, ',')
 			}
 
 			if ind {
@@ -583,7 +583,7 @@ func (e encoder) encodeArray(b []byte, p unsafe.Pointer, n int, size uintptr, _ 
 		}
 	}
 
-	b = e.clrs.appendPunc(b, ']')
+	b = appendPunc(b, e.clrs, ']')
 
 	return b, nil
 }
@@ -641,14 +641,14 @@ func (e encoder) encodeSlice(b []byte, p unsafe.Pointer, size uintptr, t reflect
 	s := (*slice)(p)
 
 	if s.data == nil && s.len == 0 && s.cap == 0 {
-		return e.clrs.appendNull(b), nil
+		return appendNull(b, e.clrs), nil
 	}
 
 	if s.len == 0 && !e.indentr.enabled() {
 		// As encoding/json does, an empty slice in output without
 		// whitespace is written without checking the depth.
-		b = e.clrs.appendPunc(b, '[')
-		return e.clrs.appendPunc(b, ']'), nil
+		b = appendPunc(b, e.clrs, '[')
+		return appendPunc(b, e.clrs, ']'), nil
 	}
 	if !e.detectingCycles() {
 		return e.encodeArray(b, s.data, s.len, size, t, encode)
@@ -805,7 +805,7 @@ func (e encoder) encodeMap(b []byte, p unsafe.Pointer, t reflect.Type, kenc mapK
 
 	m := reflect.NewAt(t, p).Elem()
 	if m.IsNil() {
-		return e.clrs.appendNull(b), nil
+		return appendNull(b, e.clrs), nil
 	}
 
 	n := m.Len()
@@ -827,7 +827,7 @@ func (e encoder) encodeMap(b []byte, p unsafe.Pointer, t reflect.Type, kenc mapK
 	ev.flags |= writableCopy
 
 	start := len(b)
-	b = e.clrs.appendPunc(b, '{')
+	b = appendPunc(b, e.clrs, '{')
 
 	if n != 0 {
 		b = e.indentr.appendByte(b, '\n')
@@ -842,7 +842,7 @@ func (e encoder) encodeMap(b []byte, p unsafe.Pointer, t reflect.Type, kenc mapK
 				break
 			}
 			if i != 0 {
-				b = e.clrs.appendPunc(b, ',')
+				b = appendPunc(b, e.clrs, ',')
 				b = e.indentr.appendByte(b, '\n')
 			}
 
@@ -851,7 +851,7 @@ func (e encoder) encodeMap(b []byte, p unsafe.Pointer, t reflect.Type, kenc mapK
 				return b[:start], err
 			}
 
-			b = e.clrs.appendPunc(b, ':')
+			b = appendPunc(b, e.clrs, ':')
 			b = e.indentr.appendByte(b, ' ')
 
 			if b, err = encodeValue(ev, b, mi.valuePointer()); err != nil {
@@ -863,7 +863,7 @@ func (e encoder) encodeMap(b []byte, p unsafe.Pointer, t reflect.Type, kenc mapK
 		b = e.indentr.appendIndent(b)
 	}
 
-	b = e.clrs.appendPunc(b, '}')
+	b = appendPunc(b, e.clrs, '}')
 	return b, nil
 }
 
@@ -872,7 +872,7 @@ func (e encoder) encodeMap(b []byte, p unsafe.Pointer, t reflect.Type, kenc mapK
 func (e encoder) encodeMapFast(b []byte, p unsafe.Pointer, t reflect.Type, kenc mapKeyEncoding, encodeValue encodeFunc) ([]byte, error) {
 	m := reflect.NewAt(t, p).Elem()
 	if m.IsNil() {
-		return e.clrs.appendNull(b), nil
+		return appendNull(b, e.clrs), nil
 	}
 
 	n := m.Len()
@@ -985,7 +985,7 @@ func (e encoder) encodeMapStringInterface(b []byte, p unsafe.Pointer) ([]byte, e
 
 	m := *(*map[string]interface{})(p)
 	if m == nil {
-		return e.clrs.appendNull(b), nil
+		return appendNull(b, e.clrs), nil
 	}
 
 	if derr := e.enterMaybeEmpty(b, len(m)); derr != nil {
@@ -997,7 +997,7 @@ func (e encoder) encodeMapStringInterface(b []byte, p unsafe.Pointer) ([]byte, e
 	if (e.flags & SortMapKeys) == 0 {
 		// Optimized code path when the program does not need the map keys to be
 		// sorted.
-		b = e.clrs.appendPunc(b, '{')
+		b = appendPunc(b, e.clrs, '{')
 
 		if len(m) != 0 {
 			var err error
@@ -1008,7 +1008,7 @@ func (e encoder) encodeMapStringInterface(b []byte, p unsafe.Pointer) ([]byte, e
 			}
 			for k, v := range m {
 				if i != 0 {
-					b = e.clrs.appendPunc(b, ',')
+					b = appendPunc(b, e.clrs, ',')
 				}
 
 				b = e.appendColoredMember(b, ind, k)
@@ -1027,7 +1027,7 @@ func (e encoder) encodeMapStringInterface(b []byte, p unsafe.Pointer) ([]byte, e
 			}
 		}
 
-		b = e.clrs.appendPunc(b, '}')
+		b = appendPunc(b, e.clrs, '}')
 		return b, nil
 	}
 
@@ -1041,7 +1041,7 @@ func (e encoder) encodeMapStringInterface(b []byte, p unsafe.Pointer) ([]byte, e
 	sort.Sort(s)
 
 	var err error
-	b = e.clrs.appendPunc(b, '{')
+	b = appendPunc(b, e.clrs, '{')
 
 	if len(s.elements) > 0 {
 		if ind {
@@ -1050,7 +1050,7 @@ func (e encoder) encodeMapStringInterface(b []byte, p unsafe.Pointer) ([]byte, e
 		for i := range s.elements {
 			elem := s.elements[i]
 			if i != 0 {
-				b = e.clrs.appendPunc(b, ',')
+				b = appendPunc(b, e.clrs, ',')
 			}
 
 			b = e.appendColoredMember(b, ind, elem.key)
@@ -1074,7 +1074,7 @@ func (e encoder) encodeMapStringInterface(b []byte, p unsafe.Pointer) ([]byte, e
 		return b[:start], err
 	}
 
-	b = e.clrs.appendPunc(b, '}')
+	b = appendPunc(b, e.clrs, '}')
 	return b, nil
 }
 
@@ -1107,7 +1107,7 @@ func (e encoder) appendColoredMember(b []byte, ind bool, key string) []byte {
 		b = e.indentr.appendIndentFast(b)
 	}
 	b = e.appendKey(b, key)
-	b = e.clrs.appendPunc(b, ':')
+	b = appendPunc(b, e.clrs, ':')
 	if ind {
 		b = append(b, ' ')
 	}
@@ -1119,7 +1119,7 @@ func (e encoder) appendColoredMember(b []byte, ind bool, key string) []byte {
 func (e encoder) encodeMapStringInterfaceFast(b []byte, p unsafe.Pointer) ([]byte, error) {
 	m := *(*map[string]interface{})(p)
 	if m == nil {
-		return e.clrs.appendNull(b), nil
+		return appendNull(b, e.clrs), nil
 	}
 
 	if derr := e.enterMaybeEmpty(b, len(m)); derr != nil {
@@ -1189,7 +1189,7 @@ func (e encoder) encodeMapStringRawMessage(b []byte, p unsafe.Pointer) ([]byte, 
 
 	m := *(*map[string]RawMessage)(p)
 	if m == nil {
-		return e.clrs.appendNull(b), nil
+		return appendNull(b, e.clrs), nil
 	}
 
 	if derr := e.enterMaybeEmpty(b, len(m)); derr != nil {
@@ -1200,7 +1200,7 @@ func (e encoder) encodeMapStringRawMessage(b []byte, p unsafe.Pointer) ([]byte, 
 	if (e.flags & SortMapKeys) == 0 {
 		// Optimized code path when the program does not need the map keys to be
 		// sorted.
-		b = e.clrs.appendPunc(b, '{')
+		b = appendPunc(b, e.clrs, '{')
 
 		if len(m) != 0 {
 			b = e.indentr.appendByte(b, '\n')
@@ -1211,7 +1211,7 @@ func (e encoder) encodeMapStringRawMessage(b []byte, p unsafe.Pointer) ([]byte, 
 			e.indentr.push()
 			for k := range m {
 				if i != 0 {
-					b = e.clrs.appendPunc(b, ',')
+					b = appendPunc(b, e.clrs, ',')
 					b = e.indentr.appendByte(b, '\n')
 				}
 
@@ -1219,7 +1219,7 @@ func (e encoder) encodeMapStringRawMessage(b []byte, p unsafe.Pointer) ([]byte, 
 
 				b = e.appendKey(b, k)
 
-				b = e.clrs.appendPunc(b, ':')
+				b = appendPunc(b, e.clrs, ':')
 				b = e.indentr.appendByte(b, ' ')
 
 				v := m[k]
@@ -1238,7 +1238,7 @@ func (e encoder) encodeMapStringRawMessage(b []byte, p unsafe.Pointer) ([]byte, 
 			b = e.indentr.appendIndent(b)
 		}
 
-		b = e.clrs.appendPunc(b, '}')
+		b = appendPunc(b, e.clrs, '}')
 		return b, nil
 	}
 
@@ -1252,7 +1252,7 @@ func (e encoder) encodeMapStringRawMessage(b []byte, p unsafe.Pointer) ([]byte, 
 	sort.Sort(s)
 
 	var err error
-	b = e.clrs.appendPunc(b, '{')
+	b = appendPunc(b, e.clrs, '{')
 
 	if len(s.elements) > 0 {
 		b = e.indentr.appendByte(b, '\n')
@@ -1261,7 +1261,7 @@ func (e encoder) encodeMapStringRawMessage(b []byte, p unsafe.Pointer) ([]byte, 
 
 		for i := range s.elements {
 			if i != 0 {
-				b = e.clrs.appendPunc(b, ',')
+				b = appendPunc(b, e.clrs, ',')
 				b = e.indentr.appendByte(b, '\n')
 			}
 
@@ -1269,7 +1269,7 @@ func (e encoder) encodeMapStringRawMessage(b []byte, p unsafe.Pointer) ([]byte, 
 
 			elem := s.elements[i]
 			b = e.appendKey(b, elem.key)
-			b = e.clrs.appendPunc(b, ':')
+			b = appendPunc(b, e.clrs, ':')
 			b = e.indentr.appendByte(b, ' ')
 
 			b, err = e.encodeRawMessage(b, unsafe.Pointer(&elem.raw))
@@ -1288,7 +1288,7 @@ func (e encoder) encodeMapStringRawMessage(b []byte, p unsafe.Pointer) ([]byte, 
 		return b[:start], err
 	}
 
-	b = e.clrs.appendPunc(b, '}')
+	b = appendPunc(b, e.clrs, '}')
 	return b, nil
 }
 
@@ -1297,7 +1297,7 @@ func (e encoder) encodeMapStringRawMessage(b []byte, p unsafe.Pointer) ([]byte, 
 func (e encoder) encodeMapStringRawMessageFast(b []byte, p unsafe.Pointer) ([]byte, error) {
 	m := *(*map[string]RawMessage)(p)
 	if m == nil {
-		return e.clrs.appendNull(b), nil
+		return appendNull(b, e.clrs), nil
 	}
 
 	if derr := e.enterMaybeEmpty(b, len(m)); derr != nil {
@@ -1380,7 +1380,7 @@ func (e encoder) encodeStruct(b []byte, p unsafe.Pointer, st *structType) ([]byt
 	// every token.
 	ind := e.indentr.enabled()
 
-	b = e.clrs.appendPunc(b, '{')
+	b = appendPunc(b, e.clrs, '{')
 
 	if ind {
 		e.indentr.depth++
@@ -1410,7 +1410,7 @@ func (e encoder) encodeStruct(b []byte, p unsafe.Pointer, st *structType) ([]byt
 		}
 
 		if n != 0 {
-			b = e.clrs.appendPunc(b, ',')
+			b = appendPunc(b, e.clrs, ',')
 		}
 
 		if escapeHTML {
@@ -1432,7 +1432,7 @@ func (e encoder) encodeStruct(b []byte, p unsafe.Pointer, st *structType) ([]byt
 			b = append(b, ansiReset...)
 		}
 
-		b = e.clrs.appendPunc(b, ':')
+		b = appendPunc(b, e.clrs, ':')
 
 		if ind {
 			b = append(b, ' ')
@@ -1459,7 +1459,7 @@ func (e encoder) encodeStruct(b []byte, p unsafe.Pointer, st *structType) ([]byt
 		}
 	}
 
-	b = e.clrs.appendPunc(b, '}')
+	b = appendPunc(b, e.clrs, '}')
 	return b, nil
 }
 
@@ -1606,7 +1606,7 @@ func (e encoder) encodeStructIndented(b []byte, p unsafe.Pointer, st *structType
 func (e encoder) encodeEmbeddedStructPointer(b []byte, p unsafe.Pointer, _ reflect.Type, _ bool, offset uintptr, encode encodeFunc) ([]byte, error) {
 	p = *(*unsafe.Pointer)(p)
 	if p == nil {
-		return e.clrs.appendNull(b), nil
+		return appendNull(b, e.clrs), nil
 	}
 	return encode(e, b, unsafe.Pointer(uintptr(p)+offset))
 }
@@ -1664,7 +1664,7 @@ func (e encoder) encodeRawMessage(b []byte, p unsafe.Pointer) ([]byte, error) {
 	v := *(*RawMessage)(p)
 
 	if v == nil {
-		return e.clrs.appendNull(b), nil
+		return appendNull(b, e.clrs), nil
 	}
 
 	if (e.flags & TrustRawMessage) != 0 {
@@ -1694,7 +1694,7 @@ func (e encoder) encodeRawMessage(b []byte, p unsafe.Pointer) ([]byte, error) {
 // the TrustRawMessage contract says.
 func (e encoder) appendTrustedRaw(b, s []byte) ([]byte, error) {
 	if s == nil {
-		return e.clrs.appendNull(b), nil
+		return appendNull(b, e.clrs), nil
 	}
 	if spareOverlaps(b, s) {
 		// As in encodeRawMessage: writing would overwrite s.
@@ -1791,7 +1791,7 @@ func (e encoder) appendRawMessageTokens(b, s []byte) ([]byte, error) {
 
 		switch d {
 		case ':':
-			b = e.clrs.appendPunc(b, ':')
+			b = appendPunc(b, e.clrs, ':')
 			b = e.indentr.appendByte(b, ' ')
 			continue
 		case ',':
@@ -1811,7 +1811,7 @@ func (e encoder) appendRawMessageTokens(b, s []byte) ([]byte, error) {
 				b = e.indentr.appendByte(b, '\n')
 				b = e.indentr.appendIndent(b)
 			}
-			b = e.clrs.appendPunc(b, tok.Value[0])
+			b = appendPunc(b, e.clrs, tok.Value[0])
 			continue
 		}
 
@@ -1824,7 +1824,7 @@ func (e encoder) appendRawMessageTokens(b, s []byte) ([]byte, error) {
 
 		switch d {
 		case '{', '[':
-			b = e.clrs.appendPunc(b, tok.Value[0])
+			b = appendPunc(b, e.clrs, tok.Value[0])
 			e.indentr.push()
 			stack = append(stack, rawFrame{isObject: d == '{'})
 		default:
@@ -1869,7 +1869,7 @@ func (e encoder) appendRawMessageItemPrefix(b []byte, stack []rawFrame, isKey bo
 	}
 
 	if frame.count > 0 {
-		b = e.clrs.appendPunc(b, ',')
+		b = appendPunc(b, e.clrs, ',')
 	}
 	frame.count++
 
@@ -1976,7 +1976,7 @@ func (e encoder) encodeJSONMarshaler(b []byte, p unsafe.Pointer, t reflect.Type,
 	switch v.Kind() {
 	case reflect.Pointer, reflect.Interface:
 		if v.IsNil() {
-			return e.clrs.appendNull(b), nil
+			return appendNull(b, e.clrs), nil
 		}
 	}
 
@@ -2073,7 +2073,7 @@ func (e encoder) encodeJSONMarshalerTo(b []byte, p unsafe.Pointer, t reflect.Typ
 	switch v.Kind() {
 	case reflect.Pointer, reflect.Interface:
 		if v.IsNil() {
-			return e.clrs.appendNull(b), nil
+			return appendNull(b, e.clrs), nil
 		}
 	}
 
@@ -2188,7 +2188,7 @@ func (e encoder) encodeTextMarshaler(b []byte, p unsafe.Pointer, t reflect.Type,
 	switch v.Kind() {
 	case reflect.Pointer, reflect.Interface:
 		if v.IsNil() {
-			return e.clrs.appendNull(b), nil
+			return appendNull(b, e.clrs), nil
 		}
 	}
 
@@ -2211,7 +2211,7 @@ func (e encoder) encodeTextAppender(b []byte, p unsafe.Pointer, t reflect.Type, 
 	switch v.Kind() {
 	case reflect.Pointer, reflect.Interface:
 		if v.IsNil() {
-			return e.clrs.appendNull(b), nil
+			return appendNull(b, e.clrs), nil
 		}
 	}
 
@@ -2253,7 +2253,7 @@ func (e encoder) appendMarshaledText(b, s []byte) []byte {
 		return e.doEncodeString(b, unsafe.Pointer(&s))
 	}
 
-	clr := e.clrs.textMarshalerColor()
+	clr := textMarshalerColor(e.clrs)
 	if len(clr) == 0 {
 		return e.doEncodeString(b, unsafe.Pointer(&s))
 	}

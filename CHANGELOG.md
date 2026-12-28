@@ -10,6 +10,10 @@ the codebases have diverged significantly by now.
 
 ## [Unreleased](https://github.com/neilotoole/jsoncolor/compare/v0.11.1...HEAD)
 
+### Added
+
+- The [`colors`](https://pkg.go.dev/github.com/neilotoole/jsoncolor/colors) package has the palette types, `Colors` and `Color`, and `Default`, which returns the default palette. The coming `jsoncolor/v2` package will share them, so one palette will work in both. `jsoncolor.Colors`, `jsoncolor.Color` and `jsoncolor.DefaultColors` are still there, as aliases.
+
 ### Changed
 
 - ☢️ The [`encoding/json/v2`](https://pkg.go.dev/encoding/json/v2) package is required, so `jsoncolor` no longer builds with `GOEXPERIMENT=nojsonv2`. If you build with that setting, stay on v0.11.x.

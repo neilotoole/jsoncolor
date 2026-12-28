@@ -21,76 +21,25 @@
 // SEGMENTIO_README.md for the upstream package's documentation.
 package jsoncolor
 
-// Colors specifies colorization of JSON output. Each field
-// is a Color, which is simply the bytes of the terminal color code.
-//
-// Each field supplies only the prefix for its token class; the encoder always
-// closes a colorized token with the fixed ANSI reset "\x1b[0m". See [Color]
-// for what that means when jsoncolor output is nested inside styled output.
-type Colors struct {
-	// Null is the color for JSON nil.
-	Null Color
+import "github.com/neilotoole/jsoncolor/colors"
 
-	// Bool is the color for boolean values.
-	Bool Color
+// Colors is the palette for colored JSON output, which [Encoder.SetColors]
+// and [Append] take. See [colors.Colors].
+type Colors = colors.Colors
 
-	// Number is the color for number values.
-	Number Color
+// Color is the color of one kind of token in a [Colors]. The zero value is
+// no color. See [colors.Color].
+type Color = colors.Color
 
-	// String is the color for string values.
-	String Color
+// DefaultColors returns a new palette with the default colors, which largely
+// follow jq's. See [colors.Default].
+func DefaultColors() *Colors { return colors.Default() }
 
-	// Key is the color for JSON keys.
-	Key Color
-
-	// Bytes is the color for byte data.
-	Bytes Color
-
-	// Time is the color for datetime values.
-	Time Color
-
-	// Punc is the color for JSON punctuation: the structural
-	// characters [ ] { } , and : .
-	//
-	// Punc acts as the fallback color for all punctuation. The more
-	// specific fields below (Brackets, Braces, Comma, Colon) override
-	// Punc for their respective characters; when one of those fields is
-	// the zero value (unset), the encoder falls back to Punc. Therefore
-	// code that sets only Punc continues to colorize all punctuation
-	// exactly as before.
-	//
-	// Note that the structural double-quote characters that delimit JSON
-	// strings and keys are not controlled by Punc; they are colored by
-	// the String and Key fields respectively.
-	Punc Color
-
-	// Brackets is the color for array bracket punctuation: [ and ] .
-	// When unset (the zero value), it falls back to Punc.
-	Brackets Color
-
-	// Braces is the color for object brace punctuation: { and } .
-	// When unset (the zero value), it falls back to Punc.
-	Braces Color
-
-	// Comma is the color for the comma punctuation that separates
-	// array elements and object members: , .
-	// When unset (the zero value), it falls back to Punc.
-	Comma Color
-
-	// Colon is the color for the colon punctuation that separates
-	// object keys from their values: : .
-	// When unset (the zero value), it falls back to Punc.
-	Colon Color
-
-	// TextMarshaler is the color for values encoded through their
-	// encoding.TextMarshaler or encoding.TextAppender method. Map keys
-	// written through those methods are colored by Key, like other keys.
-	// When unset (the zero value), it falls back to String.
-	TextMarshaler Color
-}
+// ansiReset is the ANSI ansiReset escape code.
+const ansiReset = "\x1b[0m"
 
 // appendNull appends a colorized "null" to b.
-func (c *Colors) appendNull(b []byte) []byte {
+func appendNull(b []byte, c *Colors) []byte {
 	if c == nil || len(c.Null) == 0 {
 		return append(b, "null"...)
 	}
@@ -101,7 +50,7 @@ func (c *Colors) appendNull(b []byte) []byte {
 }
 
 // appendBool appends the colorized bool v to b.
-func (c *Colors) appendBool(b []byte, v bool) []byte {
+func appendBool(b []byte, c *Colors, v bool) []byte {
 	if c == nil || len(c.Bool) == 0 {
 		if v {
 			return append(b, "true"...)
@@ -121,7 +70,7 @@ func (c *Colors) appendBool(b []byte, v bool) []byte {
 }
 
 // appendInt64 appends the colorized int64 v to b.
-func (c *Colors) appendInt64(b []byte, v int64) []byte {
+func appendInt64(b []byte, c *Colors, v int64) []byte {
 	if c == nil || len(c.Number) == 0 {
 		return appendInt(b, v)
 	}
@@ -132,7 +81,7 @@ func (c *Colors) appendInt64(b []byte, v int64) []byte {
 }
 
 // appendUint64 appends the colorized uint64 v to b.
-func (c *Colors) appendUint64(b []byte, v uint64) []byte {
+func appendUint64(b []byte, c *Colors, v uint64) []byte {
 	if c == nil || len(c.Number) == 0 {
 		return appendUint(b, v)
 	}
@@ -146,12 +95,14 @@ func (c *Colors) appendUint64(b []byte, v uint64) []byte {
 // chosen by puncColor, which selects the granular field corresponding to v
 // (Brackets, Braces, Comma, Colon), falling back to Punc when that field is
 // unset.
-func (c *Colors) appendPunc(b []byte, v byte) []byte {
-	if c == nil {
-		return append(b, v)
+//
+// It's written to stay within the compiler's inlining budget: v is a constant
+// where it's called, so inlined, the choice of field costs nothing.
+func appendPunc(b []byte, c *Colors, v byte) []byte {
+	var clr Color
+	if c != nil {
+		clr = puncColor(c, v)
 	}
-
-	clr := c.puncColor(v)
 	if len(clr) == 0 {
 		return append(b, v)
 	}
@@ -166,7 +117,7 @@ func (c *Colors) appendPunc(b []byte, v byte) []byte {
 // Comma for , and Colon for : . When the selected granular field is the zero
 // value (unset), it falls back to Punc. This preserves backward compatibility
 // for callers that set only Punc.
-func (c *Colors) puncColor(v byte) Color {
+func puncColor(c *Colors, v byte) Color {
 	var clr Color
 	switch v {
 	case '[', ']':
@@ -189,56 +140,9 @@ func (c *Colors) puncColor(v byte) Color {
 // MarshalText or AppendText. When TextMarshaler is the zero value (unset), it
 // falls back to String. This preserves backward compatibility for callers
 // written before TextMarshaler was added to Colors.
-func (c *Colors) textMarshalerColor() Color {
+func textMarshalerColor(c *Colors) Color {
 	if len(c.TextMarshaler) == 0 {
 		return c.String
 	}
 	return c.TextMarshaler
-}
-
-// Color is used to render terminal colors. In effect, Color is
-// the bytes of the ANSI prefix code. The zero value is valid (results in
-// no colorization). When Color is non-zero, the encoder writes the prefix,
-// then the actual value, then the ANSI reset code.
-//
-// Example value:
-//
-//	number := Color("\x1b[36m")
-//
-// Color is the prefix only: there is no mechanism for a caller to supply a
-// closer. Every colorized token is closed with the fixed sequence "\x1b[0m"
-// (SGR 0), which resets every terminal attribute, not merely those that the
-// prefix set. No attribute can leak out of a token, which is why this is the
-// default, but it does mean that jsoncolor output is not safe to nest inside
-// an already-styled region: the first colorized token clears the ambient
-// styling, and it stays cleared for the remainder of the output.
-//
-// So, writing colorized JSON into a line that carries a background color, or
-// into a TUI panel with an inherited style, drops that style at the first
-// token. A caller needing the surrounding style preserved must re-apply it
-// after encoding, or write the JSON outside the styled region.
-type Color []byte
-
-// ansiReset is the ANSI ansiReset escape code.
-const ansiReset = "\x1b[0m"
-
-// DefaultColors returns the default Colors configuration.
-// These colors largely follow jq's default colorization,
-// with some deviation.
-func DefaultColors() *Colors {
-	return &Colors{
-		Null:   Color("\x1b[2m"),
-		Bool:   Color("\x1b[1m"),
-		Number: Color("\x1b[36m"),
-		String: Color("\x1b[32m"),
-		Key:    Color("\x1b[34;1m"),
-		Bytes:  Color("\x1b[2m"),
-		Time:   Color("\x1b[32;2m"),
-		Punc:   Color{}, // No colorization
-		// The granular punctuation fields (Brackets, Braces, Comma,
-		// Colon) are intentionally left as the zero value so that they
-		// fall back to Punc, preserving the default (uncolored)
-		// punctuation behavior.
-		TextMarshaler: Color("\x1b[32m"), // Same as String
-	}
 }

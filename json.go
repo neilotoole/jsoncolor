@@ -152,7 +152,7 @@ const (
 // argument may be nil to disable colorization.
 func Append(b []byte, x interface{}, flags AppendFlags, clrs *Colors, indentr *Indenter) ([]byte, error) {
 	if x == nil {
-		return clrs.appendNull(b), nil
+		return appendNull(b, clrs), nil
 	}
 
 	// The body of appendValue, inlined by hand: Append is called once per
@@ -194,7 +194,7 @@ func appendValue(b []byte, x interface{}, e encoder) ([]byte, error) {
 	if x == nil {
 		// Special case for nil values because it makes the rest of the code
 		// simpler to assume that it won't be seeing nil pointers.
-		return e.clrs.appendNull(b), nil
+		return appendNull(b, e.clrs), nil
 	}
 
 	t := reflect.TypeOf(x)
