@@ -501,8 +501,9 @@ func colorMarkLen(b []byte, marks []string) int {
 // whitespace, so after a newline exactly as many indents are skipped as
 // were written: one per open object or array before a member, one fewer
 // before the closing '}' or ']', which follows a value rather than '{',
-// '[' or ','. What clrs adds is found by its text, so if a color's prefix or
-// suffix is itself JSON, such as "[", the length is wrong.
+// '[' or ','. What clrs adds is found by its text, so the length can be
+// wrong if a color's prefix or suffix is itself JSON or whitespace, such as
+// "[", or is the start of another's.
 func compactLen(b []byte, clrs *Palette, indentr *Indenter) int {
 	indented := indentr.enabled()
 	marks := colorMarks(clrs)

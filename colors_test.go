@@ -2,8 +2,10 @@ package jsoncolor_test
 
 import (
 	"bytes"
+	"encoding"
 	stdjson "encoding/json"
 	"encoding/json/jsontext"
+	stdjson2 "encoding/json/v2"
 	"fmt"
 	"reflect"
 	"strings"
@@ -21,11 +23,13 @@ type (
 	wrapAppend struct{ s string }
 	wrapJSON   struct{ s string }
 	wrapJSONTo struct{ s string }
+	wrapNil    struct{}
 )
 
 func (w wrapText) MarshalText() ([]byte, error)          { return []byte(w.s), nil }
 func (w wrapAppend) AppendText(b []byte) ([]byte, error) { return append(b, w.s...), nil }
 func (w wrapJSON) MarshalJSON() ([]byte, error)          { return []byte(w.s), nil }
+func (wrapNil) MarshalJSON() ([]byte, error)             { return nil, nil }
 func (w wrapJSONTo) MarshalJSONTo(enc *jsontext.Encoder) error {
 	return enc.WriteValue(jsontext.Value(w.s))
 }
@@ -68,7 +72,14 @@ func wrapValues() map[string]any {
 		"pointers": []*int{&i, nil},
 		"array":    [2]int{1, 2},
 		"empty":    []any{[]int{}, map[string]int{}, struct{}{}, []int(nil), map[string]int(nil)},
-		"struct":   struct{ A, B any }{1, "b"},
+		"nil_maps": []any{map[string]any(nil), map[string]jsoncolor.RawMessage(nil), map[string]string(nil)},
+		"nil_marshalers": []any{
+			[]jsoncolor.Marshaler{nil}, []*wrapJSON{nil},
+			[]stdjson2.MarshalerTo{nil}, []*wrapJSONTo{nil},
+			[]encoding.TextMarshaler{nil}, []*wrapText{nil},
+			[]encoding.TextAppender{nil}, []*wrapAppend{nil},
+		},
+		"struct": struct{ A, B any }{1, "b"},
 		"struct_html": struct {
 			A int `json:"a<b"`
 		}{1},
@@ -134,14 +145,21 @@ func cutColored(t *testing.T, out string) (tokens []coloredToken, plain string) 
 	return tokens, sb.String()
 }
 
+// encodeSettings are the settings of an Encoder, other than its palette.
+type encodeSettings struct {
+	html, sorted, trustRaw bool
+	indent                 string
+}
+
 // encodeOpts returns v encoded with the given settings.
-func encodeOpts(t *testing.T, clrs *jsoncolor.Palette, html, sorted bool, indent string, v any) string {
+func encodeOpts(t *testing.T, clrs *jsoncolor.Palette, s encodeSettings, v any) string {
 	t.Helper()
 	var buf bytes.Buffer
 	enc := jsoncolor.NewEncoder(&buf)
-	enc.SetEscapeHTML(html)
-	enc.SetSortMapKeys(sorted)
-	enc.SetIndent("", indent)
+	enc.SetEscapeHTML(s.html)
+	enc.SetSortMapKeys(s.sorted)
+	enc.SetTrustRawMessage(s.trustRaw)
+	enc.SetIndent("", s.indent)
 	enc.SetPalette(clrs)
 	require.NoError(t, enc.Encode(v))
 	return buf.String()
@@ -152,28 +170,53 @@ func encodeOpts(t *testing.T, clrs *jsoncolor.Palette, html, sorted bool, indent
 // the encoder reaches it, and that the output is otherwise the same as
 // without color.
 func TestEncode_ColorWraps(t *testing.T) {
-	for name, v := range wrapValues() {
-		for _, html := range []bool{true, false} {
-			for _, indent := range []string{"", "  "} {
-				for _, sorted := range []bool{true, false} {
-					t.Run(fmt.Sprintf("%s/html=%t/indent=%t/sorted=%t", name, html, indent != "", sorted), func(t *testing.T) {
-						tokens, plain := cutColored(t, encodeOpts(t, markedPalette(), html, sorted, indent, v))
-						want := encodeOpts(t, nil, html, sorted, indent, v)
-						if sorted {
-							require.Equal(t, want, plain)
-						} else {
-							// The order of map keys can differ.
-							require.JSONEq(t, want, plain)
-							require.Len(t, plain, len(want))
-						}
-						for _, tok := range tokens {
-							require.Contains(t, wantColors(name, tok), tok.color, "%+v", tok)
-						}
-					})
-				}
+	var settings []encodeSettings
+	for _, html := range []bool{true, false} {
+		for _, sorted := range []bool{true, false} {
+			for _, trustRaw := range []bool{true, false} {
+				settings = append(settings,
+					encodeSettings{html, sorted, trustRaw, ""}, encodeSettings{html, sorted, trustRaw, "  "})
 			}
 		}
 	}
+
+	for name, v := range wrapValues() {
+		for _, s := range settings {
+			t.Run(fmt.Sprintf("%s/%+v", name, s), func(t *testing.T) {
+				tokens, plain := cutColored(t, encodeOpts(t, markedPalette(), s, v))
+				want := encodeOpts(t, nil, s, v)
+				if s.sorted {
+					require.Equal(t, want, plain)
+				} else {
+					// The order of map keys can differ.
+					require.JSONEq(t, want, plain)
+					require.Len(t, plain, len(want))
+					if s.indent != "" {
+						require.ElementsMatch(t, linesNoComma(want), linesNoComma(plain))
+					}
+				}
+				for _, tok := range tokens {
+					require.Contains(t, wantColors(name, tok), tok.color, "%+v", tok)
+				}
+			})
+		}
+	}
+}
+
+// TestEncode_ColorWraps_TrustedNil checks the color of the null that is
+// written for nil from a MarshalJSON method, which is an error if not trusted.
+func TestEncode_ColorWraps_TrustedNil(t *testing.T) {
+	out := encodeOpts(t, markedPalette(), encodeSettings{trustRaw: true}, wrapNil{})
+	require.Equal(t, "\x01Null\x02null\x03Null\x04\n", out)
+}
+
+// linesNoComma returns the lines of s, each without the comma it may end with.
+func linesNoComma(s string) []string {
+	lines := strings.Split(s, "\n")
+	for i := range lines {
+		lines[i] = strings.TrimSuffix(lines[i], ",")
+	}
+	return lines
 }
 
 // TestEncode_ColorWraps_AllFields checks that wrapValues has a token for each
@@ -182,7 +225,7 @@ func TestEncode_ColorWraps(t *testing.T) {
 func TestEncode_ColorWraps_AllFields(t *testing.T) {
 	seen := map[string]bool{}
 	for _, v := range wrapValues() {
-		tokens, _ := cutColored(t, encodeOpts(t, markedPalette(), true, true, "", v))
+		tokens, _ := cutColored(t, encodeOpts(t, markedPalette(), encodeSettings{html: true, sorted: true}, v))
 		for _, tok := range tokens {
 			seen[tok.color] = true
 		}

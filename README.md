@@ -113,7 +113,8 @@ override it for each class. The quotes around strings and keys take `Palette.Str
 The colors in `DefaultPalette` end with `\x1b[0m`, which resets all text styling. So output nested
 inside already-styled text, such as a colored diff line, clears that style. To keep it, use colors
 made with `SGR`: they turn off only what they turn on, so `SGR(36)` ends with `\x1b[39m`, the
-default foreground color, and leaves the background as it is. To go back to a style that isn't the
+default foreground color, and leaves the background as it is. For a code that `SGR` can't turn off,
+such as 53 (overline), they end with `\x1b[0m` too. To go back to a style that isn't the
 terminal's default, give `Raw` the suffix that sets it.
 
 On a Windows console without virtual terminal processing, `go-colorable` handles only some codes.

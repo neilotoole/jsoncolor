@@ -17,7 +17,7 @@ the codebases have diverged significantly by now.
 
 ### Changed
 
-- `jsoncolor.Colors` is renamed `jsoncolor.Palette`, `DefaultColors` is renamed `DefaultPalette`, and `Encoder.SetColors` is renamed `Encoder.SetPalette`. The old names still work, but are deprecated. Once your code builds with this version, `go fix ./...` replaces calls to `SetColors`; replace the other names by hand.
+- `jsoncolor.Colors` is renamed `jsoncolor.Palette`, `DefaultColors` is renamed `DefaultPalette`, and `Encoder.SetColors` is renamed `Encoder.SetPalette`. The old names still work, but are deprecated. Once your code builds with this version, `go fix ./...` replaces direct calls to `SetColors`; replace the other names by hand.
 - ☢️ `Color` is a struct with a prefix and a suffix (was a `[]byte` prefix). Replace `jsoncolor.Color("\x1b[36m")` with `colors.SGR(36)`, or, for the same output as before, with `colors.Raw("\x1b[36m", colors.Reset)`. Replace `string(c)` with `c.Prefix()`, and `len(c) == 0` with `c.IsZero()`. The output of the default palette is unchanged.
 - ☢️ Colors that [`fatihcolor`](https://pkg.go.dev/github.com/neilotoole/jsoncolor/helper/fatihcolor) converts end by turning off only what they turn on, such as with `\x1b[39m` for a foreground color. A style that `SGR` can't turn off still ends with `\x1b[0m`, as all did previously ([#75](https://github.com/neilotoole/jsoncolor/issues/75)).
 - ☢️ The [`encoding/json/v2`](https://pkg.go.dev/encoding/json/v2) package is required, so `jsoncolor` no longer builds with `GOEXPERIMENT=nojsonv2`. If you build with that setting, stay on v0.11.x.
