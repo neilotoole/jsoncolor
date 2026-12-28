@@ -7,11 +7,13 @@ import (
 	"encoding"
 	"encoding/base64"
 	"encoding/json/jsontext"
-	stdjson "encoding/json/v2"
+	stdjson2 "encoding/json/v2"
 	"errors"
 	"reflect"
 	"strconv"
 	"time"
+
+	"github.com/neilotoole/jsoncolor"
 )
 
 // A typeMark records that the value encoded at an output offset has a Go
@@ -39,13 +41,13 @@ func newObserver(enc *jsontext.Encoder, palette *Colors) *observer {
 
 // options returns the caller's marshalers, followed by the observer's.
 func (o *observer) options() Options {
-	caller, _ := stdjson.GetOption(o.enc.Options(), stdjson.WithMarshalers)
-	return stdjson.WithMarshalers(stdjson.JoinMarshalers(
+	caller, _ := stdjson2.GetOption(o.enc.Options(), stdjson2.WithMarshalers)
+	return stdjson2.WithMarshalers(stdjson2.JoinMarshalers(
 		caller,
-		stdjson.MarshalToFunc(o.observeTime),
-		stdjson.MarshalToFunc(o.observeTextAppender),
-		stdjson.MarshalToFunc(o.observeTextMarshaler),
-		stdjson.MarshalToFunc(o.observeBytes),
+		stdjson2.MarshalToFunc(o.observeTime),
+		stdjson2.MarshalToFunc(o.observeTextAppender),
+		stdjson2.MarshalToFunc(o.observeTextMarshaler),
+		stdjson2.MarshalToFunc(o.observeBytes),
 	))
 }
 
@@ -112,7 +114,7 @@ func (o *observer) mark(active *jsontext.Encoder, token []byte, color Color) {
 	if active != o.enc {
 		return // An encoder that user code created for itself.
 	}
-	formats, _ := stdjson.GetOption(active.Options(), func(enabled bool) Options {
+	formats, _ := stdjson2.GetOption(active.Options(), func(enabled bool) Options {
 		return formatTagOptIn{enabled: enabled}
 	})
 	if formats {
@@ -138,13 +140,13 @@ func (o *observer) mark(active *jsontext.Encoder, token []byte, color Color) {
 // describe. A mark is dropped unless a string token at its path starts at
 // its offset, after punctuation and whitespace only, with the expected text
 // where that is known.
-func (o *observer) verify(plain []byte) map[int]Color {
+func (o *observer) verify(plain []byte) map[int]jsoncolor.Color {
 	if len(o.marks) == 0 {
 		return nil
 	}
 	dec := jsontext.NewDecoder(bytes.NewReader(plain),
 		jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(true))
-	starts := make(map[int]Color, len(o.marks))
+	starts := make(map[int]jsoncolor.Color, len(o.marks))
 	for dec.InputOffset() < int64(len(plain)) {
 		offset := dec.InputOffset()
 		token, err := dec.ReadToken()
@@ -158,7 +160,7 @@ func (o *observer) verify(plain []byte) map[int]Color {
 		end := int(dec.InputOffset())
 		raw := bytes.TrimLeft(plain[offset:end], ",: \t\r\n")
 		if mark.token == nil || bytes.Equal(raw, mark.token) {
-			starts[end-len(raw)] = mark.color
+			starts[end-len(raw)] = jsoncolor.Color(mark.color)
 		}
 	}
 	return starts
@@ -166,8 +168,8 @@ func (o *observer) verify(plain []byte) map[int]Color {
 
 var (
 	timeType          = reflect.TypeFor[time.Time]()
-	marshalerToType   = reflect.TypeFor[stdjson.MarshalerTo]()
-	marshalerType     = reflect.TypeFor[stdjson.Marshaler]()
+	marshalerToType   = reflect.TypeFor[stdjson2.MarshalerTo]()
+	marshalerType     = reflect.TypeFor[stdjson2.Marshaler]()
 	textAppenderType  = reflect.TypeFor[encoding.TextAppender]()
 	textMarshalerType = reflect.TypeFor[encoding.TextMarshaler]()
 )

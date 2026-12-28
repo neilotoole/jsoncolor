@@ -5,19 +5,20 @@ package json_test
 import (
 	"bytes"
 	"encoding/json/jsontext"
-	stdjson "encoding/json/v2"
+	stdjson2 "encoding/json/v2"
 	"testing"
 	"time"
 
 	"github.com/neilotoole/jsoncolor"
-	json "github.com/neilotoole/jsoncolor/v2"
+	"github.com/neilotoole/jsoncolor/internal/colorwriter"
+	jsoncolor2 "github.com/neilotoole/jsoncolor/v2"
 )
 
 // BenchmarkColorMarshal compares the colored bytes of a value from:
 //
 //   - stdlib: plain encoding/json/v2, for reference,
-//   - writer: stdlib through a ColorWriter, which colors by token,
-//   - marshaler: a ColorMarshaler, which also colors by Go type,
+//   - writer: stdlib through the internal color writer, which colors by token,
+//   - v2: Marshal with WithColors, which also colors by Go type,
 //   - v1: jsoncolor v1's encoder, which also colors by Go type.
 func BenchmarkColorMarshal(b *testing.B) {
 	type row struct {
@@ -36,26 +37,27 @@ func BenchmarkColorMarshal(b *testing.B) {
 			start.Add(time.Duration(i) * time.Second), []byte{byte(i), 1, 2, 3}}
 	}
 	palette := jsoncolor.DefaultColors()
+	colorOpt := jsoncolor2.WithColors(jsoncolor2.DefaultColors())
 	for _, format := range []struct {
 		name   string
 		indent string
 	}{{"compact", ""}, {"indented", "  "}} {
-		var opts []json.Options
+		var opts []jsoncolor2.Options
 		if format.indent != "" {
 			opts = append(opts, jsontext.WithIndent(format.indent))
 		}
-		m := json.NewColorMarshaler(palette)
+		coloredOpts := append([]jsoncolor2.Options{colorOpt}, opts...)
 		for _, impl := range []struct {
 			name    string
 			marshal func() ([]byte, error)
 		}{
-			{"stdlib", func() ([]byte, error) { return stdjson.Marshal(rows, opts...) }},
+			{"stdlib", func() ([]byte, error) { return stdjson2.Marshal(rows, opts...) }},
 			{"writer", func() ([]byte, error) {
 				var out bytes.Buffer
-				err := stdjson.MarshalWrite(json.NewColorWriter(&out, palette), rows, opts...)
+				err := stdjson2.MarshalWrite(colorwriter.New(&out, palette), rows, opts...)
 				return out.Bytes(), err
 			}},
-			{"marshaler", func() ([]byte, error) { return m.Marshal(rows, opts...) }},
+			{"v2", func() ([]byte, error) { return jsoncolor2.Marshal(rows, coloredOpts...) }},
 			{"v1", func() ([]byte, error) {
 				var out bytes.Buffer
 				enc := jsoncolor.NewEncoder(&out)

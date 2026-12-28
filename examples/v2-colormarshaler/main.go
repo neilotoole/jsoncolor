@@ -1,30 +1,20 @@
 //go:build goexperiment.jsonv2
 
-// Command v2-colormarshaler prints one value three ways, using Go's
-// encoding/json/v2 alongside jsoncolor/v2: plain, colored by Go type, and
-// colored by token.
+// Command v2-colormarshaler shows plain and colored output using the same
+// layout with stdlib's stdjson2.Marshal and jsoncolor's Marshal.
 package main
 
 import (
-	"bufio"
 	"encoding/json/jsontext"
-	jv2 "encoding/json/v2"
-	"io"
+	stdjson2 "encoding/json/v2"
+	"fmt"
 	"log"
 	"net/netip"
 	"os"
 	"time"
 
-	json "github.com/neilotoole/jsoncolor/v2"
+	jsoncolor2 "github.com/neilotoole/jsoncolor/v2"
 )
-
-// Event encodes itself with stdlib's json/v2. Under a ColorMarshaler, its
-// time still takes the Time color.
-type Event struct{ At time.Time }
-
-func (e Event) MarshalJSONTo(enc *jsontext.Encoder) error {
-	return jv2.MarshalEncode(enc, map[string]time.Time{"at": e.At})
-}
 
 func main() {
 	stamp := time.Date(2026, time.December, 12, 18, 30, 0, 0, time.UTC)
@@ -33,46 +23,31 @@ func main() {
 		Text   string     `json:"text"`
 		Digest []byte     `json:"digest"`
 		Addr   netip.Addr `json:"addr"`
-		Event  Event      `json:"event"`
-	}{
-		Time:   stamp,
-		Text:   stamp.Format(time.RFC3339Nano),
-		Digest: []byte("jsoncolor"),
-		Addr:   netip.MustParseAddr("192.0.2.1"),
-		Event:  Event{At: stamp},
+	}{stamp, stamp.Format(time.RFC3339Nano), []byte("jsoncolor"), netip.MustParseAddr("192.0.2.1")}
+
+	palette := jsoncolor2.DefaultColors()
+	palette.Time = jsoncolor2.Color("\x1b[35m")          // Magenta.
+	palette.String = jsoncolor2.Color("\x1b[32m")        // Green.
+	palette.Bytes = jsoncolor2.Color("\x1b[36m")         // Cyan.
+	palette.TextMarshaler = jsoncolor2.Color("\x1b[33m") // Yellow.
+	opts := stdjson2.JoinOptions(jsontext.WithIndent("  "), stdjson2.Deterministic(true))
+
+	// Stdlib writes plain JSON with the shared layout.
+	plain, err := stdjson2.Marshal(value, opts)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if _, err := fmt.Fprintln(os.Stdout, string(plain)); err != nil {
+		log.Fatal(err)
 	}
 
-	palette := json.DefaultColors()
-	palette.Time = json.Color("\x1b[35m")          // Magenta.
-	palette.String = json.Color("\x1b[32m")        // Green.
-	palette.Bytes = json.Color("\x1b[36m")         // Cyan.
-	palette.TextMarshaler = json.Color("\x1b[33m") // Yellow.
-	m := json.NewColorMarshaler(palette)
-
-	// Options built with stdlib work with both packages.
-	layout := jv2.JoinOptions(jsontext.WithIndent("  "), jv2.Deterministic(true))
-
-	// The colors come from the Go types, so a buffered writer keeps them.
-	out := bufio.NewWriter(os.Stdout)
-	for _, write := range []func(io.Writer) error{
-		// Plain JSON from stdlib.
-		func(w io.Writer) error { return jv2.MarshalWrite(w, value, layout) },
-		// Colored by Go type: time, text, digest, and addr differ.
-		func(w io.Writer) error { return m.MarshalWrite(w, value, layout) },
-		// Stdlib through a color writer: colored by token, so every string
-		// is green.
-		func(w io.Writer) error {
-			return jv2.MarshalWrite(json.NewColorWriter(w, palette), value, layout)
-		},
-	} {
-		if err := write(out); err != nil {
-			log.Fatal(err)
-		}
-		if err := out.WriteByte('\n'); err != nil {
-			log.Fatal(err)
-		}
+	// jsoncolor's Marshal sees the Go values, so it colors by type, as
+	// jsoncolor v1 does: time, text, digest, and addr each differ.
+	typed, err := jsoncolor2.Marshal(value, opts, jsoncolor2.WithColors(palette))
+	if err != nil {
+		log.Fatal(err)
 	}
-	if err := out.Flush(); err != nil {
+	if _, err := fmt.Fprintln(os.Stdout, string(typed)); err != nil {
 		log.Fatal(err)
 	}
 }
