@@ -8,7 +8,7 @@ import (
 
 // IsColorTerminal reports whether w is a terminal that can show color. It
 // honors the [NO_COLOR], [FORCE_COLOR] and TERM=dumb environment variables.
-// It is [colors.IsColorTerminal], which jsoncolor/v2 shares.
+// It calls [colors.IsColorTerminal].
 //
 // [NO_COLOR]: https://no-color.org/
 // [FORCE_COLOR]: https://force-color.org/

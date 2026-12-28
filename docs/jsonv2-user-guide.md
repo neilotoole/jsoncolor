@@ -14,7 +14,8 @@ Go 1.27 or later. The current color pass buffers each colored value.
 
 Pass the writer, value, and formatting options to `MarshalWrite`.
 `MarshalWrite` writes the value itself. Add a newline after a successful
-write when printing to a terminal.
+write when printing to a terminal. `colors.IsColorTerminal` reports whether
+stdout can show color; without a palette, the output is plain.
 
 ```go
 package main
@@ -25,14 +26,19 @@ import (
 	"log"
 	"os"
 
+	"github.com/neilotoole/jsoncolor/colors"
 	jsoncolor2 "github.com/neilotoole/jsoncolor/v2"
 )
 
 func main() {
 	report := map[string]int{"count": 2}
+	var palette *jsoncolor2.Palette // nil: plain output
+	if colors.IsColorTerminal(os.Stdout) {
+		palette = jsoncolor2.DefaultPalette()
+	}
 	if err := jsoncolor2.MarshalWrite(os.Stdout, report,
 		jsontext.WithIndent("  "),
-		jsoncolor2.WithPalette(jsoncolor2.DefaultPalette()),
+		jsoncolor2.WithPalette(palette),
 	); err != nil {
 		log.Fatal(err)
 	}

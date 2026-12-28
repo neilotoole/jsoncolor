@@ -15,7 +15,7 @@ import (
 //
 // Otherwise, it reports whether w is an *os.File for a terminal. On Windows,
 // it enables virtual terminal processing on the console, and reports false
-// if that fails. The jsoncolor and jsoncolor/v2 packages share it.
+// if that fails. Use it with jsoncolor or jsoncolor/v2.
 //
 // [NO_COLOR]: https://no-color.org/
 // [FORCE_COLOR]: https://force-color.org/

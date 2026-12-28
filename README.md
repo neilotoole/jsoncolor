@@ -204,10 +204,10 @@ the same for 256-color or RGB codes on a terminal that may not support them.
 in the `colors` package, reports whether a writer is a color terminal;
 `jsoncolor.IsColorTerminal` calls it. It honors `NO_COLOR`, `FORCE_COLOR` and `TERM=dumb`, and
 returns false when output is piped or redirected; set `FORCE_COLOR` to colorize anyway, as in
-`FORCE_COLOR=1 jc | less -R`. An IDE's run console isn't a terminal: in JetBrains IDEs, enable
-*Emulate terminal in output console*. On Windows, `IsColorTerminal` enables virtual terminal
-processing, and returns false on consoles that lack it; to color those anyway, set `FORCE_COLOR`
-and wrap stdout with
+`FORCE_COLOR=1 jc | less -R`, unless `NO_COLOR` is set, which wins. An IDE's run console isn't a
+terminal: in JetBrains IDEs, enable *Emulate terminal in output console*. On Windows, when the
+environment doesn't decide, `IsColorTerminal` enables virtual terminal processing, and returns
+false on consoles that lack it; to color those anyway, set `FORCE_COLOR` and wrap stdout with
 [`colorable.NewColorable`](https://pkg.go.dev/github.com/mattn/go-colorable#NewColorable).
 
 ### Helper for `fatih/color`
