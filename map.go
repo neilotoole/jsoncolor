@@ -668,7 +668,7 @@ func encodeMapStringValues[V any](e encoder, b []byte, m map[string]V, pool *map
 	s := pool.get()
 	ind := e.indentr.enabled() // decided once per container; see encodeStruct
 
-	b = appendPunc(b, e.clrs, '{')
+	b = appendPunc(b, e.puncClrs, '{')
 	if ind {
 		e.indentr.depth++
 	}
@@ -677,7 +677,7 @@ func encodeMapStringValues[V any](e encoder, b []byte, m map[string]V, pool *map
 	if (e.flags & SortMapKeys) == 0 {
 		for k, v := range m {
 			if n != 0 {
-				b = appendPunc(b, e.clrs, ',')
+				b = appendPunc(b, e.puncClrs, ',')
 			}
 			b = e.appendColoredMember(b, ind, k)
 
@@ -698,7 +698,7 @@ func encodeMapStringValues[V any](e encoder, b []byte, m map[string]V, pool *map
 
 		for i := range s.entries {
 			if n != 0 {
-				b = appendPunc(b, e.clrs, ',')
+				b = appendPunc(b, e.puncClrs, ',')
 			}
 			b = e.appendColoredMember(b, ind, s.entries[i].key)
 
@@ -723,7 +723,7 @@ func encodeMapStringValues[V any](e encoder, b []byte, m map[string]V, pool *map
 		}
 	}
 
-	return appendPunc(b, e.clrs, '}'), nil
+	return appendPunc(b, e.puncClrs, '}'), nil
 }
 
 // encodeMapStringValuesFast is the colorless path for encodeMapStringValues.

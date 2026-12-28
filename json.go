@@ -169,7 +169,7 @@ func Append(b []byte, x interface{}, flags AppendFlags, clrs *Colors, indentr *I
 	// interface's data, may not be writable, whatever the caller (or a
 	// re-entrant call from inside an encoding) says.
 	flags &^= internalFlags
-	b, err := c.encode(encoder{flags: flags, clrs: clrs, indentr: indentr}, b, p)
+	b, err := c.encode(encoder{flags: flags, clrs: clrs, puncClrs: puncColors(clrs), indentr: indentr}, b, p)
 	runtime.KeepAlive(x)
 	if err != nil {
 		if indentr != nil {

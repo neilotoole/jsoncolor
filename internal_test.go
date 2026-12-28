@@ -1295,3 +1295,18 @@ func TestColorMarks(t *testing.T) {
 	require.Empty(t, colorMarks(nil))
 	require.Empty(t, colorMarks(new(Colors)))
 }
+
+// TestPuncColors checks that puncColors returns the palette if it sets any
+// one of the fields that color punctuation, and nil if it sets only others.
+func TestPuncColors(t *testing.T) {
+	require.Nil(t, puncColors(nil))
+	require.Nil(t, puncColors(DefaultColors()))
+
+	c := colors.SGR(1)
+	for _, clrs := range []*Colors{{Punc: c}, {Brackets: c}, {Braces: c}, {Comma: c}, {Colon: c}} {
+		require.Same(t, clrs, puncColors(clrs))
+	}
+	require.Nil(t, puncColors(&Colors{
+		Null: c, Bool: c, Number: c, String: c, Key: c, Bytes: c, Time: c, TextMarshaler: c,
+	}))
+}

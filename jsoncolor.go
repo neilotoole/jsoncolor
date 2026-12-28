@@ -35,6 +35,15 @@ type Color = colors.Color
 // follow jq's. See [colors.Default].
 func DefaultColors() *Colors { return colors.Default() }
 
+// appendSuffix appends suffix, a color's, to b. Appending a constant is
+// faster, so the most common one is.
+func appendSuffix(b []byte, suffix string) []byte {
+	if suffix == colors.Reset {
+		return append(b, colors.Reset...)
+	}
+	return append(b, suffix...)
+}
+
 // appendNull appends a colorized "null" to b.
 func appendNull(b []byte, c *Colors) []byte {
 	if c == nil || c.Null.IsZero() {
@@ -43,7 +52,7 @@ func appendNull(b []byte, c *Colors) []byte {
 
 	b = append(b, c.Null.Prefix()...)
 	b = append(b, "null"...)
-	return append(b, c.Null.Suffix()...)
+	return appendSuffix(b, c.Null.Suffix())
 }
 
 // appendBool appends the colorized bool v to b.
@@ -63,7 +72,7 @@ func appendBool(b []byte, c *Colors, v bool) []byte {
 		b = append(b, "false"...)
 	}
 
-	return append(b, c.Bool.Suffix()...)
+	return appendSuffix(b, c.Bool.Suffix())
 }
 
 // appendInt64 appends the colorized int64 v to b.
@@ -74,7 +83,7 @@ func appendInt64(b []byte, c *Colors, v int64) []byte {
 
 	b = append(b, c.Number.Prefix()...)
 	b = appendInt(b, v)
-	return append(b, c.Number.Suffix()...)
+	return appendSuffix(b, c.Number.Suffix())
 }
 
 // appendUint64 appends the colorized uint64 v to b.
@@ -85,11 +94,19 @@ func appendUint64(b []byte, c *Colors, v uint64) []byte {
 
 	b = append(b, c.Number.Prefix()...)
 	b = appendUint(b, v)
-	return append(b, c.Number.Suffix()...)
+	return appendSuffix(b, c.Number.Suffix())
 }
 
-// appendPunc appends the colorized punctuation mark v to b. It's kept small
-// enough for the compiler to inline.
+// puncColors returns c, or nil if c doesn't color any punctuation.
+func puncColors(c *Colors) *Colors {
+	if c == nil || c.Punc.IsZero() && c.Brackets.IsZero() && c.Braces.IsZero() && c.Comma.IsZero() && c.Colon.IsZero() {
+		return nil
+	}
+	return c
+}
+
+// appendPunc appends the punctuation mark v to b, colorized with c, which is
+// the encoder's puncClrs. It's kept small enough for the compiler to inline.
 func appendPunc(b []byte, c *Colors, v byte) []byte {
 	if c == nil {
 		return append(b, v)
@@ -110,7 +127,7 @@ func appendColoredPunc(b []byte, c *Colors, v byte) []byte {
 
 	b = append(b, clr.Prefix()...)
 	b = append(b, v)
-	return append(b, clr.Suffix()...)
+	return appendSuffix(b, clr.Suffix())
 }
 
 // puncColor returns the Color to use for punctuation mark v. It selects the

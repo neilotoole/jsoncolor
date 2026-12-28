@@ -39,11 +39,14 @@ type codec struct {
 // encoder carries the per-call state of an encode walk: the AppendFlags in
 // effect, the color palette, and the indenter. It is passed by value to
 // every encodeFunc. A nil clrs selects the colorless fast paths; a nil or
-// disabled indentr produces compact output.
+// disabled indentr produces compact output. puncClrs is clrs, or nil if clrs
+// doesn't color punctuation, as DefaultColors doesn't, so that writing it
+// takes no more than a nil check.
 type encoder struct {
-	flags   AppendFlags
-	clrs    *Colors
-	indentr *Indenter
+	flags    AppendFlags
+	clrs     *Colors
+	puncClrs *Colors
+	indentr  *Indenter
 }
 
 // decoder carries the per-call state of a decode walk: the ParseFlags in
@@ -2410,14 +2413,14 @@ func (e encoder) appendFallbackMembers(b []byte, p unsafe.Pointer, fb *structFal
 // colon.
 func (e encoder) appendFallbackMemberKey(b []byte, n int, ind bool, key string) []byte {
 	if n != 0 {
-		b = appendPunc(b, e.clrs, ',')
+		b = appendPunc(b, e.puncClrs, ',')
 	}
 	if ind {
 		b = append(b, '\n')
 		b = e.indentr.appendIndentFast(b)
 	}
 	b = e.appendKey(b, key)
-	b = appendPunc(b, e.clrs, ':')
+	b = appendPunc(b, e.puncClrs, ':')
 	if ind {
 		b = append(b, ' ')
 	}
@@ -2480,7 +2483,7 @@ func (e encoder) appendRawFallbackMembers(b, r []byte, n int, ind bool) ([]byte,
 		}
 
 		if n != 0 {
-			b = appendPunc(b, e.clrs, ',')
+			b = appendPunc(b, e.puncClrs, ',')
 		}
 		if ind {
 			b = append(b, '\n')
@@ -2490,11 +2493,11 @@ func (e encoder) appendRawFallbackMembers(b, r []byte, n int, ind bool) ([]byte,
 		if e.clrs != nil && !e.clrs.Key.IsZero() {
 			b = append(b, e.clrs.Key.Prefix()...)
 			b = appendStringToken(b, name, html)
-			b = append(b, e.clrs.Key.Suffix()...)
+			b = appendSuffix(b, e.clrs.Key.Suffix())
 		} else {
 			b = appendStringToken(b, name, html)
 		}
-		b = appendPunc(b, e.clrs, ':')
+		b = appendPunc(b, e.puncClrs, ':')
 		if ind {
 			b = append(b, ' ')
 		}
