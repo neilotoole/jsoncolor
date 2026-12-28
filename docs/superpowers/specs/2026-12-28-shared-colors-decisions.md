@@ -22,14 +22,14 @@ change in review.
 | 13 | `colors.Palette` doesn't embed json/v2's `Options` yet | | Only `jsoncolor/v2` needs it, and adding it later is compatible for keyed literals |
 | 14 | The fallback rules stay unexported, with the encoder | | `jsoncolor/v2` is to share the encoder, so there is one copy |
 | 15 | The `goexperiment.jsonv2` build tags are removed too | | If Go retires the experiment, files that need its tag would silently leave the build |
-| 16 | An error's offset leaves out the palette's own prefixes and suffixes, found by their text | | They can now be anything, not only `ESC [ ... m`. A color whose text is itself JSON, such as `Raw("[", "]")`, still gives a wrong offset, as it did before |
+| 16 | An error's offset leaves out the palette's own prefixes and suffixes, found by their text | | They can now be anything, not only `ESC [ ... m`. A color whose text is itself JSON, such as `Raw("[", "]")`, still gives a wrong offset, as it did before. So can one whose text is the start of another's and then JSON, such as `Raw("<", ">")` for numbers with `Raw("<1", "")` for strings |
 | 17 | Stop optimizing after one round | Maintainer | Colored punctuation is still slower than the 5% target; see below |
 | 18 | The README advises `Raw` with `\x1b[0m` on Windows consoles without virtual terminal processing | | go-colorable, which translates codes there, handles only some of the codes that `SGR` ends with |
 | 19 | The palette type is `Palette`, not `Colors`, in `colors` and in the root package | Maintainer | `colors.Colors` repeats itself, and `Palette` says what it is |
 | 20 | `DefaultColors` is renamed `DefaultPalette`, and `Encoder.SetColors` is renamed `Encoder.SetPalette` | Maintainer | To match the type's name |
 | 21 | The package is `colors`, not `color` | | `color` would clash with `fatih/color` and `image/color`, and with variables named `color` |
 | 22 | The root package's former names, `Colors`, `DefaultColors` and `Encoder.SetColors`, stay as deprecated ones. `colors` and `jsoncolor/v2` don't get them | Maintainer | Code that uses only the default palette needs no change to upgrade |
-| 23 | `DefaultColors` has no `go:fix` directive; the other two do | Maintainer | With it on all three, Go 1.27's `go fix` changes nothing in a file that has `SetColors(DefaultColors())` |
+| 23 | Of the former names, only `SetColors` has a `go:fix` directive | | Go 1.27's `go fix` changes nothing in a package with one such use inside another, as in `SetColors(DefaultColors())` or `SetColors(&Colors{})`. Most users of color call `SetColors` |
 
 ## Reviews
 
@@ -42,6 +42,7 @@ Each commit was reviewed by Claude and Codex, separately.
 | Shared package | 2 | `appendPunc` had stopped being inlined; default output wasn't pinned by a test |
 | Color endings | 2 | README example that didn't compile; error offsets counted `Raw` text; a test accepted wrong colors for quoted values |
 | Faster endings | 1 | No findings to fix, so no second round |
+| Rename to `Palette`, and the whole PR | 1 | `go fix` changed nothing for `SetColors(&Colors{})`; color writes for unsorted maps weren't tested; doc gaps |
 
 Not done: Codex asked for error offsets to be right even for colors whose
 text is itself JSON (decision 16).

@@ -52,6 +52,10 @@ func Raw(prefix, suffix string) Color {
 // off together. The codes that SGR can turn off are 1 to 9, 30 to 37, 40 to
 // 47, 90 to 97, 100 to 107, and 38 and 48 with the codes that specify their
 // color. If there is any other code, the suffix is [Reset].
+//
+// A terminal that doesn't support 38;5;n or 38;2;r;g;b may read the numbers
+// as other styles, which the suffix then leaves on. For those terminals, use
+// [Raw] with [Reset].
 func SGR(codes ...int) Color {
 	if len(codes) == 0 {
 		return Color{}

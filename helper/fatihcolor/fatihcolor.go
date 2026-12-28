@@ -80,8 +80,9 @@ func ToCoreColors(clrs *Colors) *jsoncolor.Palette {
 }
 
 // ToCoreColor returns the jsoncolor.Color that styles a token as c does. Its
-// suffix turns off only the kinds of style that c sets, as [colors.SGR]
-// describes, not all styling, so it can differ from what c itself writes.
+// suffix turns off only the kinds of style that c sets, so it can differ from
+// what c itself writes. If c has a code that [colors.SGR] can't turn off, the
+// suffix is [colors.Reset].
 func ToCoreColor(c *color.Color) jsoncolor.Color {
 	if c == nil {
 		return jsoncolor.Color{}

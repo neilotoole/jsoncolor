@@ -117,7 +117,8 @@ default foreground color, and leaves the background as it is. To go back to a st
 terminal's default, give `Raw` the suffix that sets it.
 
 On a Windows console without virtual terminal processing, `go-colorable` handles only some codes.
-There, for anything but basic colors, bold and underline, use `Raw` with the suffix `\x1b[0m`.
+There, for anything but basic colors, bold and underline, use `Raw` with the suffix `\x1b[0m`. Do
+the same for 256-color or RGB codes on a terminal that may not support them.
 
 ### Detecting color support
 

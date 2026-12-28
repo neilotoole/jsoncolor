@@ -135,11 +135,12 @@ func cutColored(t *testing.T, out string) (tokens []coloredToken, plain string) 
 }
 
 // encodeOpts returns v encoded with the given settings.
-func encodeOpts(t *testing.T, clrs *jsoncolor.Palette, html bool, indent string, v any) string {
+func encodeOpts(t *testing.T, clrs *jsoncolor.Palette, html, sorted bool, indent string, v any) string {
 	t.Helper()
 	var buf bytes.Buffer
 	enc := jsoncolor.NewEncoder(&buf)
 	enc.SetEscapeHTML(html)
+	enc.SetSortMapKeys(sorted)
 	enc.SetIndent("", indent)
 	enc.SetPalette(clrs)
 	require.NoError(t, enc.Encode(v))
@@ -154,13 +155,22 @@ func TestEncode_ColorWraps(t *testing.T) {
 	for name, v := range wrapValues() {
 		for _, html := range []bool{true, false} {
 			for _, indent := range []string{"", "  "} {
-				t.Run(fmt.Sprintf("%s/html=%t/indent=%t", name, html, indent != ""), func(t *testing.T) {
-					tokens, plain := cutColored(t, encodeOpts(t, markedPalette(), html, indent, v))
-					require.Equal(t, encodeOpts(t, nil, html, indent, v), plain)
-					for _, tok := range tokens {
-						require.Contains(t, wantColors(name, tok), tok.color, "%+v", tok)
-					}
-				})
+				for _, sorted := range []bool{true, false} {
+					t.Run(fmt.Sprintf("%s/html=%t/indent=%t/sorted=%t", name, html, indent != "", sorted), func(t *testing.T) {
+						tokens, plain := cutColored(t, encodeOpts(t, markedPalette(), html, sorted, indent, v))
+						want := encodeOpts(t, nil, html, sorted, indent, v)
+						if sorted {
+							require.Equal(t, want, plain)
+						} else {
+							// The order of map keys can differ.
+							require.JSONEq(t, want, plain)
+							require.Len(t, plain, len(want))
+						}
+						for _, tok := range tokens {
+							require.Contains(t, wantColors(name, tok), tok.color, "%+v", tok)
+						}
+					})
+				}
 			}
 		}
 	}
@@ -172,7 +182,7 @@ func TestEncode_ColorWraps(t *testing.T) {
 func TestEncode_ColorWraps_AllFields(t *testing.T) {
 	seen := map[string]bool{}
 	for _, v := range wrapValues() {
-		tokens, _ := cutColored(t, encodeOpts(t, markedPalette(), true, "", v))
+		tokens, _ := cutColored(t, encodeOpts(t, markedPalette(), true, true, "", v))
 		for _, tok := range tokens {
 			seen[tok.color] = true
 		}

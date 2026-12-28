@@ -23,7 +23,7 @@ func ExampleEncoder() {
 		out := colorable.NewColorable(os.Stdout) // needed for Windows
 		enc = json.NewEncoder(out)
 
-		// DefaultPalette are similar to jq
+		// These colors are similar to jq
 		clrs := json.DefaultPalette()
 
 		// Change some values, just for fun
