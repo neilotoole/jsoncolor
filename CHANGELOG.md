@@ -12,7 +12,7 @@ the codebases have diverged significantly by now.
 
 ### Added
 
-- The [`colors`](https://pkg.go.dev/github.com/neilotoole/jsoncolor/colors) package has the palette types, `Palette` and `Color`, and `Default`, which returns the default palette. The coming `jsoncolor/v2` package will share them, so one palette will work in both. `jsoncolor.Palette` and `jsoncolor.Color` are aliases of its types.
+- The [`colors`](https://pkg.go.dev/github.com/neilotoole/jsoncolor/colors) package has the palette types, `Palette` and `Color`, `Default`, which returns the default palette, and `IsColorTerminal`, which `jsoncolor.IsColorTerminal` now calls. The coming `jsoncolor/v2` package will share them, so one palette will work in both. `jsoncolor.Palette` and `jsoncolor.Color` are aliases of its types.
 - A color can have its own ending, so that colored JSON can be written inside styled text without clearing that style. [`colors.SGR`](https://pkg.go.dev/github.com/neilotoole/jsoncolor/colors#SGR) makes a color that turns off only what it turns on, and [`colors.Raw`](https://pkg.go.dev/github.com/neilotoole/jsoncolor/colors#Raw) one with the prefix and suffix it is given ([#75](https://github.com/neilotoole/jsoncolor/issues/75)).
 
 ### Changed

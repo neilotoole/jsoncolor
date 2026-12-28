@@ -26,7 +26,7 @@ import (
 	"path/filepath"
 
 	"github.com/mattn/go-colorable"
-	"github.com/neilotoole/jsoncolor"
+	"github.com/neilotoole/jsoncolor/colors"
 	jsoncolor2 "github.com/neilotoole/jsoncolor/v2"
 )
 
@@ -147,9 +147,8 @@ func doMain() (err error) {
 		opts = append(opts, jsontext.WithIndent("  "))
 	}
 
-	// jsoncolor/v2 has no IsColorTerminal; use the root package's. Never
-	// color a file, even if FORCE_COLOR is set.
-	if !toFile && flagColorize != nil && *flagColorize && jsoncolor.IsColorTerminal(out) {
+	// Never color a file, even if FORCE_COLOR is set.
+	if !toFile && flagColorize != nil && *flagColorize && colors.IsColorTerminal(out) {
 		out = colorable.NewColorable(os.Stdout) // colorable is needed for Windows
 		opts = append(opts, jsoncolor2.WithPalette(jsoncolor2.DefaultPalette()))
 	}

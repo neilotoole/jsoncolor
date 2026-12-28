@@ -9,14 +9,14 @@ import (
 	"os"
 	"testing"
 
-	"github.com/neilotoole/jsoncolor"
+	"github.com/neilotoole/jsoncolor/colors"
 	"github.com/neilotoole/jsoncolor/internal/colorwriter"
 	jsoncolor2 "github.com/neilotoole/jsoncolor/v2"
 )
 
 func BenchmarkColorWrite(b *testing.B) {
 	benchmarkColorCases(b, func(b *testing.B, value any, opts stdjson2.Options, plainSize int) {
-		palette := jsoncolor.DefaultPalette()
+		palette := colors.Default()
 		// Pass the palette apart: stdlib's JoinOptions panics on it.
 		withColors := []jsoncolor2.Options{opts, jsoncolor2.WithPalette(palette)}
 		writeA := func(w io.Writer) func() error {
@@ -75,7 +75,7 @@ func BenchmarkColorWrite(b *testing.B) {
 
 func BenchmarkColorBytes(b *testing.B) {
 	benchmarkColorCases(b, func(b *testing.B, value any, opts stdjson2.Options, plainSize int) {
-		palette := jsoncolor.DefaultPalette()
+		palette := colors.Default()
 		// Pass the palette apart: stdlib's JoinOptions panics on it.
 		withColors := []jsoncolor2.Options{opts, jsoncolor2.WithPalette(palette)}
 		for _, impl := range []struct {

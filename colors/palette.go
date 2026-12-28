@@ -1,7 +1,7 @@
 // Package colors has the palette types for colored JSON output: which color
 // each kind of token gets. They are shared by the packages of the
 // [jsoncolor] module that write JSON, so a palette made for one works in
-// the others.
+// the others. [IsColorTerminal] reports whether a writer can show color.
 //
 // [jsoncolor]: https://pkg.go.dev/github.com/neilotoole/jsoncolor
 package colors
