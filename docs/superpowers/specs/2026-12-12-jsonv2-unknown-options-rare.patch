@@ -1,0 +1,248 @@
+--- a/src/encoding/json/internal/jsonopts/options.go
++++ b/src/encoding/json/internal/jsonopts/options.go
+@@ -29,13 +29,56 @@
+ 
+ 	CoderValues
+ 	ArshalValues
++
++	// Rare holds values that are seldom set, behind a pointer to keep
++	// Struct small. A RareValues is never modified once stored;
++	// changing a value stores a new copy.
++	Rare *RareValues
+ }
+ 
+ type CoderValues struct {
+-	Indent       string // jsonflags.Indent
++	Indent     string // jsonflags.Indent
++	ByteLimit  int64  // jsonflags.ByteLimit
++	DepthLimit int    // jsonflags.DepthLimit
++}
++
++// RareValues holds the values of Struct that are seldom set.
++type RareValues struct {
+ 	IndentPrefix string // jsonflags.IndentPrefix
+-	ByteLimit    int64  // jsonflags.ByteLimit
+-	DepthLimit   int    // jsonflags.DepthLimit
++
++	// Unknown holds options declared outside the json packages,
++	// in the order they were joined. They are otherwise ignored.
++	Unknown []Options
++}
++
++// IndentPrefixValue returns the indent prefix, or "" if none is set.
++func (s *Struct) IndentPrefixValue() string {
++	if s.Rare == nil {
++		return ""
++	}
++	return s.Rare.IndentPrefix
++}
++
++func (dst *Struct) setIndentPrefix(prefix string) {
++	if prefix == dst.IndentPrefixValue() {
++		return
++	}
++	var r RareValues
++	if dst.Rare != nil {
++		r = *dst.Rare
++	}
++	r.IndentPrefix = prefix
++	dst.Rare = &r
++}
++
++// KeepUnknown keeps options declared outside the json packages.
++func (dst *Struct) KeepUnknown(srcs ...Options) {
++	var r RareValues
++	if dst.Rare != nil {
++		r = *dst.Rare
++	}
++	r.Unknown = append(r.Unknown[:len(r.Unknown):len(r.Unknown)], srcs...)
++	dst.Rare = &r
+ }
+ 
+ type ArshalValues struct {
+@@ -69,7 +112,7 @@
+ 
+ // GetUnknownOption is injected by the "json" package to handle Options
+ // declared in that package so that "jsonopts" can handle them.
+-var GetUnknownOption = func(Struct, Options) (any, bool) { panic("unknown option") }
++var GetUnknownOption = func(Struct, Options) (any, bool) { return nil, false }
+ 
+ func GetOption[T any](opts Options, setter func(T) Options) (T, bool) {
+ 	// Collapse the options to *Struct to simplify lookup.
+@@ -103,7 +146,7 @@
+ 		if !structOpts.Flags.Has(jsonflags.IndentPrefix) {
+ 			return zero, false
+ 		}
+-		return any(structOpts.IndentPrefix).(T), true
++		return any(structOpts.IndentPrefixValue()).(T), true
+ 	case ByteLimit:
+ 		if !structOpts.Flags.Has(jsonflags.ByteLimit) {
+ 			return zero, false
+@@ -115,14 +158,29 @@
+ 		}
+ 		return any(structOpts.DepthLimit).(T), true
+ 	default:
+-		v, ok := GetUnknownOption(*structOpts, opt)
+-		return v.(T), ok
++		if v, ok := GetUnknownOption(*structOpts, opt); v != nil {
++			return v.(T), ok
++		}
++		// An option declared outside the json packages:
++		// return the most recent one of type T.
++		if structOpts.Rare != nil {
++			list := structOpts.Rare.Unknown
++			for i := len(list) - 1; i >= 0; i-- {
++				if v, ok := list[i].(T); ok {
++					return v, true
++				}
++			}
++		}
++		return zero, false
+ 	}
+ }
+ 
+ // JoinUnknownOption is injected by the "json" package to handle Options
+ // declared in that package so that "jsonopts" can handle them.
+-var JoinUnknownOption = func(Struct, Options) Struct { panic("unknown option") }
++var JoinUnknownOption = func(dst Struct, src Options) Struct {
++	dst.KeepUnknown(src)
++	return dst
++}
+ 
+ func (dst *Struct) Join(srcs ...Options) {
+ 	for _, src := range srcs {
+@@ -142,7 +200,7 @@
+ 			dst.Indent = string(src)
+ 		case IndentPrefix:
+ 			dst.Flags.Set(jsonflags.Multiline | jsonflags.IndentPrefix | 1)
+-			dst.IndentPrefix = string(src)
++			dst.setIndentPrefix(string(src))
+ 		case ByteLimit:
+ 			dst.Flags.Set(jsonflags.ByteLimit | 1)
+ 			dst.ByteLimit = int64(src)
+@@ -151,12 +209,18 @@
+ 			dst.DepthLimit = int(src)
+ 		case *Struct:
+ 			dst.Flags.Join(src.Flags)
++			if src.Rare != nil && dst.Rare == nil &&
++				(src.Flags.Has(jsonflags.IndentPrefix) || src.Rare.IndentPrefix == "") {
++				dst.Rare = src.Rare // Share it: the result would be an exact copy.
++			} else if src.Rare != nil && len(src.Rare.Unknown) > 0 {
++				dst.KeepUnknown(src.Rare.Unknown...)
++			}
+ 			if src.Flags.Has(jsonflags.NonBooleanFlags) {
+ 				if src.Flags.Has(jsonflags.Indent) {
+ 					dst.Indent = src.Indent
+ 				}
+ 				if src.Flags.Has(jsonflags.IndentPrefix) {
+-					dst.IndentPrefix = src.IndentPrefix
++					dst.setIndentPrefix(src.IndentPrefixValue())
+ 				}
+ 				if src.Flags.Has(jsonflags.ByteLimit) {
+ 					dst.ByteLimit = src.ByteLimit
+@@ -199,7 +263,7 @@
+ 	return s1.Flags.Get(jsonflags.Multiline) != s2.Flags.Get(jsonflags.Multiline) ||
+ 		s1.Flags.Get(jsonflags.SpaceAfterColon) != s2.Flags.Get(jsonflags.SpaceAfterColon) ||
+ 		s1.Flags.Get(jsonflags.SpaceAfterComma) != s2.Flags.Get(jsonflags.SpaceAfterComma) ||
+-		(s2.Flags.Get(jsonflags.Multiline) && (s1.Indent != s2.Indent || s1.IndentPrefix != s2.IndentPrefix))
++		(s2.Flags.Get(jsonflags.Multiline) && (s1.Indent != s2.Indent || s1.IndentPrefixValue() != s2.IndentPrefixValue()))
+ }
+ 
+ type (
+--- a/src/encoding/json/v2/options.go
++++ b/src/encoding/json/v2/options.go
+@@ -7,8 +7,6 @@
+ package json
+ 
+ import (
+-	"fmt"
+-
+ 	"encoding/json/internal"
+ 	"encoding/json/internal/jsonflags"
+ 	"encoding/json/internal/jsonopts"
+@@ -285,7 +283,7 @@
+ 			}
+ 			return src.Unmarshalers.(*Unmarshalers), true
+ 		default:
+-			panic(fmt.Sprintf("unknown option %T", zero))
++			return nil, false // Not declared in this package.
+ 		}
+ 	}
+ 	jsonopts.JoinUnknownOption = func(dst jsonopts.Struct, src jsonopts.Options) jsonopts.Struct {
+@@ -297,7 +295,7 @@
+ 			dst.Flags.Set(jsonflags.Unmarshalers | 1)
+ 			dst.Unmarshalers = (*Unmarshalers)(src)
+ 		default:
+-			panic(fmt.Sprintf("unknown option %T", src))
++			dst.KeepUnknown(src) // Not declared in this package.
+ 		}
+ 		return dst
+ 	}
+--- a/src/encoding/json/jsontext/encode.go
++++ b/src/encoding/json/jsontext/encode.go
+@@ -624,7 +624,7 @@
+ 		}
+ 		if e.Flags.Get(jsonflags.Multiline) {
+ 			if m := e.Tokens.NeedIndent(next); m > 0 {
+-				n += len("\n") + len(e.IndentPrefix) + (m-1)*len(e.Indent)
++				n += len("\n") + len(e.IndentPrefixValue()) + (m-1)*len(e.Indent)
+ 			}
+ 		}
+ 	}
+@@ -655,7 +655,7 @@
+ 		return b
+ 	}
+ 	b = append(b, '\n')
+-	b = append(b, e.IndentPrefix...)
++	b = append(b, e.IndentPrefixValue()...)
+ 	for ; n > 1; n-- {
+ 		b = append(b, e.Indent...)
+ 	}
+--- a/src/encoding/json/internal/jsonopts/options_test.go
++++ b/src/encoding/json/internal/jsonopts/options_test.go
+@@ -74,7 +74,7 @@
+ 			v2.Flags.Set(jsonflags.IndentPrefix | 1)
+ 			v2.Flags.Set(jsonflags.Multiline | 1)
+ 			v2.Indent = "\t"
+-			v2.IndentPrefix = "    "
++			v2.Rare = &RareValues{IndentPrefix: "    "}
+ 			return &v2
+ 		}(),
+ 	}, {
+@@ -83,7 +83,8 @@
+ 				Presence: uint64(jsonflags.Deterministic | jsonflags.Indent | jsonflags.IndentPrefix),
+ 				Values:   uint64(jsonflags.Indent | jsonflags.IndentPrefix),
+ 			},
+-			CoderValues: CoderValues{Indent: "  ", IndentPrefix: "  "},
++			CoderValues: CoderValues{Indent: "  "},
++			Rare:        &RareValues{IndentPrefix: "  "},
+ 		},
+ 		want: func() *Struct {
+ 			v2 := DefaultOptionsV2
+@@ -91,7 +92,7 @@
+ 			v2.Flags.Set(jsonflags.IndentPrefix | 1)
+ 			v2.Flags.Set(jsonflags.Multiline | 1)
+ 			v2.Indent = "  "
+-			v2.IndentPrefix = "  "
++			v2.Rare = &RareValues{IndentPrefix: "  "}
+ 			return &v2
+ 		}(),
+ 	}, {
+@@ -103,7 +104,7 @@
+ 			v2.Flags.Set(jsonflags.Multiline | 1)
+ 			v2.Flags.Set(jsonflags.FormatTagSupported | 1)
+ 			v2.Indent = "  "
+-			v2.IndentPrefix = "  "
++			v2.Rare = &RareValues{IndentPrefix: "  "}
+ 			return &v2
+ 		}(),
+ 	}, {
+@@ -115,7 +116,7 @@
+ 			v2.Flags.Set(jsonflags.Multiline | 1)
+ 			v2.Flags.Set(jsonflags.FormatTagSupported | 0)
+ 			v2.Indent = "  "
+-			v2.IndentPrefix = "  "
++			v2.Rare = &RareValues{IndentPrefix: "  "}
+ 			return &v2
+ 		}(),
+ 	}}

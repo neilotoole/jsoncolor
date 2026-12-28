@@ -1,5 +1,8 @@
 # Using colors with jsoncolor/v2
 
+This guide describes the Option C preview on the retrospective branch.
+The current package uses `WithColors`. [Option D user guide](jsonv2-user-guide.md)
+
 `github.com/neilotoole/jsoncolor/v2` has the API of Go's `encoding/json/v2`
 and adds two ways to color JSON for a terminal:
 
@@ -18,7 +21,7 @@ plain JSON, identical to `encoding/json/v2`'s.
 on by default. The prototype encodes each colored value with
 `encoding/json/v2`, then colors it, so it is slower than plain encoding.
 Try the [runnable example](../examples/v2-colormarshaler/main.go).
-[API design and prototype results](superpowers/specs/2026-12-08-jsonv2-api-design.md#option-c-in-detail-a-color-marshaler-and-a-color-writer)
+[API design and prototype results](superpowers/specs/2026-12-08-jsonv2-api-evidence.md#option-c-in-detail-a-color-marshaler-and-a-color-writer)
 
 ## Write colored JSON to stdout
 
@@ -35,12 +38,12 @@ import (
 	"log"
 	"os"
 
-	json "github.com/neilotoole/jsoncolor/v2"
+	jsoncolor2 "github.com/neilotoole/jsoncolor/v2"
 )
 
 func main() {
 	report := map[string]int{"count": 2}
-	m := json.NewColorMarshaler(json.DefaultColors())
+	m := jsoncolor2.NewColorMarshaler(jsoncolor2.DefaultColors())
 	if err := m.MarshalWrite(os.Stdout, report, jsontext.WithIndent("  ")); err != nil {
 		log.Fatal(err)
 	}
@@ -54,7 +57,7 @@ func main() {
 
 ```go
 func coloredJSON(report any) ([]byte, error) {
-	return json.NewColorMarshaler(json.DefaultColors()).Marshal(report)
+	return jsoncolor2.NewColorMarshaler(jsoncolor2.DefaultColors()).Marshal(report)
 }
 ```
 
@@ -62,7 +65,7 @@ func coloredJSON(report any) ([]byte, error) {
 
 Start from `DefaultColors` and change fields, or build a `Colors` value
 yourself. A `Color` is the ANSI prefix for a token, such as
-`json.Color("\x1b[35m")` for magenta. An unset field leaves its tokens
+`jsoncolor2.Color("\x1b[35m")` for magenta. An unset field leaves its tokens
 plain, except where the table says otherwise.
 
 | Field | Colors |
@@ -91,10 +94,10 @@ value := struct {
 	Text string    `json:"text"`
 }{Time: stamp, Text: stamp.Format(time.RFC3339Nano)}
 
-palette := json.DefaultColors()
-palette.Time = json.Color("\x1b[35m")
-palette.String = json.Color("\x1b[32m")
-b, err := json.NewColorMarshaler(palette).Marshal(value)
+palette := jsoncolor2.DefaultColors()
+palette.Time = jsoncolor2.Color("\x1b[35m")
+palette.String = jsoncolor2.Color("\x1b[32m")
+b, err := jsoncolor2.NewColorMarshaler(palette).Marshal(value)
 ```
 
 ## Turn color off
@@ -103,14 +106,14 @@ A `ColorMarshaler` with a nil palette writes plain JSON, identical to
 `encoding/json/v2`'s. Choose the palette, not the call.
 
 ```go
-var reportLayout = json.JoinOptions(jsontext.WithIndent("  "), json.Deterministic(true))
+var reportLayout = jsoncolor2.JoinOptions(jsontext.WithIndent("  "), jsoncolor2.Deterministic(true))
 
 func writeReport(w io.Writer, report any, useColor bool) error {
-	var palette *json.Colors
+	var palette *jsoncolor2.Colors
 	if useColor {
-		palette = json.DefaultColors()
+		palette = jsoncolor2.DefaultColors()
 	}
-	return json.NewColorMarshaler(palette).MarshalWrite(w, report, reportLayout)
+	return jsoncolor2.NewColorMarshaler(palette).MarshalWrite(w, report, reportLayout)
 }
 ```
 
@@ -123,33 +126,33 @@ packages and mix them freely.
 ```go
 import (
 	"encoding/json/jsontext"
-	jv2 "encoding/json/v2"
+	stdjson2 "encoding/json/v2"
 
-	json "github.com/neilotoole/jsoncolor/v2"
+	jsoncolor2 "github.com/neilotoole/jsoncolor/v2"
 )
 
 // Options built with either package work with both.
-layout := jv2.JoinOptions(jsontext.WithIndent("  "), jv2.Deterministic(true))
-if err := jv2.MarshalWrite(file, report, layout); err != nil { // Plain, to a file.
+layout := stdjson2.JoinOptions(jsontext.WithIndent("  "), stdjson2.Deterministic(true))
+if err := stdjson2.MarshalWrite(file, report, layout); err != nil { // Plain, to a file.
 	return err
 }
 return m.MarshalWrite(os.Stdout, report, layout) // Colored, to the terminal.
 ```
 
-- **Options and marshalers** from `jv2`, such as `jv2.WithMarshalers`, work
-  in a colored call. Options from `jsoncolor/v2` work in a `jv2` call, and
-  `jv2.GetOption` reads them. The palette is not an option, so no option
+- **Options and marshalers** from `stdjson2`, such as `stdjson2.WithMarshalers`, work
+  in a colored call. Options from `jsoncolor/v2` work in a `stdjson2` call, and
+  `stdjson2.GetOption` reads them. The palette is not an option, so no option
   list can surprise stdlib.
-- **Methods that call `jv2`.** A `MarshalJSONTo` method that encodes with
-  `jv2.MarshalEncode` on the encoder it is given keeps the type colors. A
-  `MarshalJSON` method that returns bytes from `jv2.Marshal`, and a
+- **Methods that call `stdjson2`.** A `MarshalJSONTo` method that encodes with
+  `stdjson2.MarshalEncode` on the encoder it is given keeps the type colors. A
+  `MarshalJSON` method that returns bytes from `stdjson2.Marshal`, and a
   `jsontext.Value`, are already JSON, so they get token colors.
-- **Errors** are stdlib's types, so `errors.As(err, new(*jv2.SemanticError))`
+- **Errors** are stdlib's types, so `errors.As(err, new(*stdjson2.SemanticError))`
   works on a `ColorMarshaler`'s errors.
-- **Function values.** `m.Marshal` has the type of `jv2.Marshal`, and
-  `m.MarshalWrite` has the type of `jv2.MarshalWrite`, so either can be
+- **Function values.** `m.Marshal` has the type of `stdjson2.Marshal`, and
+  `m.MarshalWrite` has the type of `stdjson2.MarshalWrite`, so either can be
   passed where a stdlib function is expected.
-- **Stdlib output** can't carry type colors, because `jv2` never sees the
+- **Stdlib output** can't carry type colors, because `stdjson2` never sees the
   palette. Through a `ColorWriter`, it gets token colors (see below).
 - **Colored output is not JSON.** Decode the plain output, not the colored
   bytes.
@@ -184,8 +187,8 @@ destination and give the writer to that producer. A nil palette passes
 bytes through.
 
 ```go
-out := json.NewColorWriter(os.Stdout, json.DefaultColors())
-if err := stdjson.MarshalWrite(out, report, jsontext.WithIndent("  ")); err != nil {
+out := jsoncolor2.NewColorWriter(os.Stdout, jsoncolor2.DefaultColors())
+if err := stdjson2.MarshalWrite(out, report, jsontext.WithIndent("  ")); err != nil {
 	return err
 }
 _, err := io.WriteString(out, "\n")
@@ -198,13 +201,13 @@ read.
 
 ```go
 func writeRows[T any](w io.Writer, rows iter.Seq[T]) error {
-	out := json.NewColorWriter(w, json.DefaultColors())
+	out := jsoncolor2.NewColorWriter(w, jsoncolor2.DefaultColors())
 	enc := jsontext.NewEncoder(out, jsontext.WithIndent("  "))
 	if err := enc.WriteToken(jsontext.BeginArray); err != nil {
 		return err
 	}
 	for row := range rows {
-		if err := json.MarshalEncode(enc, row); err != nil {
+		if err := jsoncolor2.MarshalEncode(enc, row); err != nil {
 			return err
 		}
 	}
@@ -225,17 +228,17 @@ the writer. Start the next value with a fresh or reset `jsontext.Encoder`.
 
 | jsoncolor v1 | jsoncolor/v2 |
 |---|---|
-| `enc := jsoncolor.NewEncoder(w)` and `enc.SetColors(c)` | `m := json.NewColorMarshaler(c)` |
+| `enc := jsoncolor.NewEncoder(w)` and `enc.SetColors(c)` | `m := jsoncolor2.NewColorMarshaler(c)` |
 | `enc.SetIndent("", "  ")` | the option `jsontext.WithIndent("  ")` |
 | `enc.Encode(v)` | `m.MarshalWrite(w, v, opts...)`, then write `"\n"` |
-| map keys sorted by default | the option `json.Deterministic(true)` |
+| map keys sorted by default | the option `jsoncolor2.Deterministic(true)` |
 | HTML escaped by default | the option `jsontext.EscapeForHTML(true)` |
 
 For the same palette and value, a `ColorMarshaler` writes the same colors
 as v1's encoder. The JSON text follows `encoding/json/v2`, which differs
 from v1 in places. For example, a nil slice is written as `[]`, a nil byte
 slice as `""`, and a byte array as a base64 string. Use
-`json.FormatNilSliceAsNull(true)` for v1's `null`.
+`jsoncolor2.FormatNilSliceAsNull(true)` for v1's `null`.
 
 ## Limits of the preview
 

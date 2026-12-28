@@ -1,13 +1,12 @@
 # Using jsoncolor/v2
 
 Use `jsoncolor/v2` to encode values with Go's JSON v2 settings and add
-terminal colors with `WithColors`. Get a palette from the root `jsoncolor`
-package.
+terminal colors with `WithColors`. Get a palette from `jsoncolor2.DefaultColors`
+or build one with `jsoncolor2.Colors`.
 
-**Preview.** The examples use the proposed public `/v2` import. To run them
-with Go 1.27 or later inside this repository, substitute
-`github.com/neilotoole/jsoncolor/internal/v2`. The prototype buffers each
-colored value. [API design and prototype results](superpowers/specs/2026-12-08-jsonv2-api-design.md#option-d-in-detail-colors-as-an-option)
+**Development preview.** Use `github.com/neilotoole/jsoncolor/v2` with
+Go 1.27 or later. The current color pass buffers each colored value.
+[API design](superpowers/specs/2026-12-08-jsonv2-api-design.md#how-colors-are-requested-an-option)
 
 ## Write colored JSON to stdout
 
@@ -24,15 +23,14 @@ import (
 	"log"
 	"os"
 
-	"github.com/neilotoole/jsoncolor"
-	json "github.com/neilotoole/jsoncolor/v2"
+	jsoncolor2 "github.com/neilotoole/jsoncolor/v2"
 )
 
 func main() {
 	report := map[string]int{"count": 2}
-	if err := json.MarshalWrite(os.Stdout, report,
+	if err := jsoncolor2.MarshalWrite(os.Stdout, report,
 		jsontext.WithIndent("  "),
-		json.WithColors(jsoncolor.DefaultColors()),
+		jsoncolor2.WithColors(jsoncolor2.DefaultColors()),
 	); err != nil {
 		log.Fatal(err)
 	}
@@ -50,9 +48,9 @@ before passing it to `WithColors`.
 
 ```go
 func coloredJSON(report any) ([]byte, error) {
-	palette := jsoncolor.DefaultColors()
-	palette.Number = jsoncolor.Color("\x1b[35m")
-	return json.Marshal(report, json.WithColors(palette))
+	palette := jsoncolor2.DefaultColors()
+	palette.Number = jsoncolor2.Color("\x1b[35m")
+	return jsoncolor2.Marshal(report, jsoncolor2.WithColors(palette))
 }
 ```
 
@@ -63,24 +61,22 @@ This helper uses `io.Writer` from the `io` package. `Deterministic(true)`
 sorts map keys.
 
 ```go
-var reportLayout = json.JoinOptions(jsontext.WithIndent("  "), json.Deterministic(true))
-var terminalLayout = json.JoinOptions(reportLayout, json.WithColors(jsoncolor.DefaultColors()))
+var reportLayout = jsoncolor2.JoinOptions(jsontext.WithIndent("  "), jsoncolor2.Deterministic(true))
 
 func writeReport(w io.Writer, report any, useColor bool) error {
-	opts := reportLayout
+	var colorOpt jsoncolor2.Options
 	if useColor {
-		opts = terminalLayout
+		colorOpt = jsoncolor2.WithColors(jsoncolor2.DefaultColors())
 	}
-	return json.MarshalWrite(w, report, opts)
+	return jsoncolor2.MarshalWrite(w, report, reportLayout, colorOpt)
 }
 ```
 
-The last `WithColors` setting wins. Use `WithColors(nil)` to clear a
-palette inherited from a bundle. Keep any bundle containing `WithColors`
-in `jsoncolor/v2` calls. Passing it directly to `encoding/json/v2` or
-`jsontext.NewEncoder` panics with `unknown option`. Pass plain bundles
-such as `reportLayout` to either `jsoncolor/v2` or stdlib.
+The last `WithColors` setting wins. Use `WithColors(nil)` to clear an
+earlier palette. Both `jsoncolor/v2` and stdlib accept `reportLayout`.
+On toolchains that support third-party options, `JoinOptions` can also
+store the palette with the layout, and
+`jsoncolor2.GetOption(layout, jsoncolor2.WithColors)` reads it back.
 
-`Unmarshal` reads plain JSON. For a caller-owned `*jsontext.Encoder`, use
-`MarshalEncode` with plain options. The prototype returns an error if you
-enable a palette on that call.
+`Unmarshal` reads plain JSON. `MarshalEncode` writes plain JSON to the
+caller-owned `*jsontext.Encoder`.
