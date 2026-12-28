@@ -8,8 +8,8 @@
 //
 // Examples:
 //
-//	$ cat example.json | jc
-//	$ cat example.json | jc -c=false
+//	$ cat testdata/example.json | jc
+//	$ cat testdata/example.json | jc -c=false
 package main
 
 import (
@@ -58,17 +58,14 @@ func main() {
 	}
 }
 
-func doMain() error {
+func doMain() (err error) {
 	if flag.NArg() > 0 {
 		// A bool flag takes its value after "=", as in -c=false: in -c false,
 		// "false" is an argument, which ends the flags.
 		return fmt.Errorf("unexpected arguments: %q", flag.Args())
 	}
 
-	var (
-		input []byte
-		err   error
-	)
+	var input []byte
 
 	if flagInputFile != nil && *flagInputFile != "" {
 		// Read from file
@@ -107,10 +104,9 @@ func doMain() error {
 	toFile := flagOutputFile != nil && *flagOutputFile != ""
 	if toFile {
 		// Output file is specified via -o flag
-		var fpath string
-		if fpath, err = filepath.Abs(*flagOutputFile); err != nil {
-			return fmt.Errorf("failed to get absolute path for -o %q: %w", *flagOutputFile, err)
-		}
+		// Open the path as given: cleaning it first could change which file
+		// it names, if it has a symlink followed by "..".
+		fpath := *flagOutputFile
 
 		// Ensure the parent dir exists
 		if err = os.MkdirAll(filepath.Dir(fpath), os.ModePerm); err != nil {
@@ -121,7 +117,12 @@ func doMain() error {
 		if f, err = os.Create(fpath); err != nil {
 			return fmt.Errorf("failed to open output file specified by -o %q: %w", *flagOutputFile, err)
 		}
-		defer f.Close()
+		defer func() {
+			// Report a failure to close the file, which may lose output.
+			if closeErr := f.Close(); err == nil {
+				err = closeErr
+			}
+		}()
 		out = f
 	} else {
 		// Output file NOT specified via -o flag, use stdout.

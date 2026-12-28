@@ -34,9 +34,8 @@ go get -u github.com/neilotoole/jsoncolor
 ```
 
 There are two packages, one for each of Go's JSON APIs: use the one that matches the API your
-code uses. The `go get` above provides both. Both color values by type as well as
-by token: a `time.Time` and a string with the same text can get different colors. They share
-one palette type, so one palette works with both.
+code uses. The `go get` above provides both. Both color values by type as well as by token: a
+`time.Time` and a string with the same text can get different colors.
 
 | Package                                                    | API                                                       | Turn on color with                                                                            |
 |------------------------------------------------------------|-----------------------------------------------------------|-----------------------------------------------------------------------------------------------|
@@ -61,8 +60,8 @@ func main() {
   var enc *jsoncolor.Encoder
 
   // IsColorTerminal reports false when stdout is not a terminal,
-  // e.g. when piped or redirected, or in an IDE run console,
-  // unless FORCE_COLOR is set.
+  // e.g. when piped or redirected, or in an IDE run console.
+  // It honors NO_COLOR and FORCE_COLOR.
   if jsoncolor.IsColorTerminal(os.Stdout) {
     // Safe to use color
     out := colorable.NewColorable(os.Stdout) // needed for Windows
@@ -149,9 +148,9 @@ func main() {
 
 Only `jsoncolor2.Marshal` and `jsoncolor2.MarshalWrite` color; `MarshalEncode` and the
 `Unmarshal` functions ignore a palette. On Go `1.27`, `encoding/json/v2` panics on an option it
-doesn't know, so its functions, `JoinOptions` and `GetOption` (`jsoncolor2`'s too) and
-`jsontext.NewEncoder` panic when given a palette. Colored output is buffered, and slower than
-plain. See the [`jsoncolor/v2` guide](docs/jsonv2-user-guide.md) for more.
+doesn't know, so `encoding/json/v2`'s functions, `JoinOptions` and `GetOption` (`jsoncolor2`'s
+too) and `jsontext.NewEncoder` panic when given a palette. Colored output is buffered, and
+slower than plain. See the [`jsoncolor/v2` guide](docs/jsonv2-user-guide.md) for more.
 
 ## Configuration
 
@@ -279,8 +278,9 @@ $ cat ./testdata/sakila_actor.json | jc2
 `jc` decodes its input into Go values, so it sorts object keys, and rounds numbers to a
 `float64`. `jc2` decodes into a
 [`jsontext.Value`](https://pkg.go.dev/encoding/json/jsontext#Value), so it keeps keys in their
-order, and numbers as they are. It also rejects input with duplicate names or invalid UTF-8,
-as `encoding/json/v2` does, where `jc` keeps the last duplicate and replaces invalid UTF-8.
+order, and numbers as they are. It also rejects input with duplicate names or invalid UTF-8, as
+`encoding/json/v2` does, where `jc` keeps the last duplicate and replaces invalid UTF-8. And
+`jc2` writes `<`, `>` and `&` as they are, where `jc` escapes them.
 
 ## Benchmarks
 

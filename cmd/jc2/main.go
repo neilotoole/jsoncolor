@@ -12,8 +12,8 @@
 //
 // Examples:
 //
-//	$ cat example.json | jc2
-//	$ cat example.json | jc2 -c=false
+//	$ cat testdata/example.json | jc2
+//	$ cat testdata/example.json | jc2 -c=false
 package main
 
 import (
@@ -64,7 +64,7 @@ func main() {
 	}
 }
 
-func doMain() error {
+func doMain() (err error) {
 	if flag.NArg() > 0 {
 		// A bool flag takes its value after "=", as in -c=false: in -c false,
 		// "false" is an argument, which ends the flags.
@@ -74,16 +74,16 @@ func doMain() error {
 	var in io.Reader
 	if flagInputFile != nil && *flagInputFile != "" {
 		// Read from file
-		f, err := os.Open(*flagInputFile)
-		if err != nil {
+		var f *os.File
+		if f, err = os.Open(*flagInputFile); err != nil {
 			return err
 		}
 		defer f.Close()
 		in = f
 	} else {
 		// Probably read from stdin...
-		fi, err := os.Stdin.Stat()
-		if err != nil {
+		var fi os.FileInfo
+		if fi, err = os.Stdin.Stat(); err != nil {
 			return err
 		}
 		if (fi.Mode() & os.ModeCharDevice) != 0 {
@@ -109,10 +109,9 @@ func doMain() error {
 	toFile := flagOutputFile != nil && *flagOutputFile != ""
 	if toFile {
 		// Output file is specified via -o flag
-		var fpath string
-		if fpath, err = filepath.Abs(*flagOutputFile); err != nil {
-			return fmt.Errorf("failed to get absolute path for -o %q: %w", *flagOutputFile, err)
-		}
+		// Open the path as given: cleaning it first could change which file
+		// it names, if it has a symlink followed by "..".
+		fpath := *flagOutputFile
 
 		// Ensure the parent dir exists
 		if err = os.MkdirAll(filepath.Dir(fpath), os.ModePerm); err != nil {
@@ -123,7 +122,12 @@ func doMain() error {
 		if f, err = os.Create(fpath); err != nil {
 			return fmt.Errorf("failed to open output file specified by -o %q: %w", *flagOutputFile, err)
 		}
-		defer f.Close()
+		defer func() {
+			// Report a failure to close the file, which may lose output.
+			if closeErr := f.Close(); err == nil {
+				err = closeErr
+			}
+		}()
 		out = f
 	} else {
 		// Output file NOT specified via -o flag, use stdout.
