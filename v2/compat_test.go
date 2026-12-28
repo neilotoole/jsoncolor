@@ -50,6 +50,25 @@ func TestWithPaletteOmittedEmptyValue(t *testing.T) {
 		}{Fallback: fallback}, palette, want)
 	}
 
+	// A caller's marshaler encodes the replacement.
+	redact := jsoncolor2.WithMarshalers(jsoncolor2.MarshalToFunc(func(e *jsontext.Encoder, v int) error {
+		return e.WriteToken(jsontext.String("redacted"))
+	}))
+	checkColors(t, struct {
+		X        emptyText      `json:"x,omitempty"`
+		Fallback map[string]int `json:",embed"`
+	}{Fallback: map[string]int{"x": 1}}, palette, `{"x":`+paint(stringColor, `"redacted"`)+`}`, redact)
+
+	// The dropped value's mark is nested, and the replacement's string is
+	// written without a marshal call of its own.
+	type inner struct {
+		T emptyText `json:"t,omitempty"`
+	}
+	checkColors(t, struct {
+		A        inner                     `json:"a,omitempty"`
+		Fallback map[string]jsontext.Value `json:",embed"`
+	}{Fallback: map[string]jsontext.Value{"a": jsontext.Value(`{"t":"x"}`)}}, palette, `{"a":{"t":`+paint(stringColor, `"x"`)+`}}`)
+
 	// Empty values that aren't dropped keep their type colors, as in v1.
 	checkColors(t, struct {
 		B []byte    `json:"b"`

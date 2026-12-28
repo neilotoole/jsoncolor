@@ -29,19 +29,26 @@ type typeMark struct {
 type observer struct {
 	enc     *jsontext.Encoder
 	palette *Palette
-	marks   map[int64]typeMark
+	marks   []offsetMark // In increasing order of offset.
+}
+
+type offsetMark struct {
+	offset int64
+	typeMark
 }
 
 func newObserver(enc *jsontext.Encoder, palette *Palette) *observer {
-	return &observer{enc: enc, palette: palette, marks: make(map[int64]typeMark)}
+	return &observer{enc: enc, palette: palette}
 }
 
-// options returns the caller's marshalers, followed by the observer's.
+// options returns observeAny, then the caller's marshalers, then the rest
+// of the observer's. observeAny only declines, so the caller's still take
+// precedence.
 func (o *observer) options() Options {
 	caller, _ := stdjson2.GetOption(o.enc.Options(), stdjson2.WithMarshalers)
 	return stdjson2.WithMarshalers(stdjson2.JoinMarshalers(
-		caller,
 		stdjson2.MarshalToFunc(o.observeAny),
+		caller,
 		stdjson2.MarshalToFunc(o.observeTime),
 		stdjson2.MarshalToFunc(o.observeTextAppender),
 		stdjson2.MarshalToFunc(o.observeTextMarshaler),
@@ -49,21 +56,26 @@ func (o *observer) options() Options {
 	))
 }
 
-// observeAny runs first for every value. A value that starts where a mark
-// was made, at the same path, means that stdlib dropped the marked value:
-// omitempty encodes a value, then removes it if it is empty, and an embedded
-// fallback may then write a member with the same name in its place. Marks
-// for this value are made again by the functions after this one.
+// observeAny runs first for every value, even one a caller's marshaler
+// encodes. Output only grows, so a mark at or past the offset where a value
+// starts was made for output that stdlib took back: omitempty encodes a
+// value, then removes it if it is empty, and an embedded fallback may then
+// write a member with the same name in its place. Those marks are cleared.
+// Marks for this value are made again by the functions after this one.
 func (o *observer) observeAny(active *jsontext.Encoder, _ any) error {
-	if len(o.marks) == 0 || active != o.enc {
-		return errors.ErrUnsupported
-	}
-	if offset, path, ok := o.location(active); ok {
-		if mark, ok := o.marks[offset]; ok && mark.path == path {
-			delete(o.marks, offset)
-		}
+	if active == o.enc {
+		o.clearFrom(active.OutputOffset())
 	}
 	return errors.ErrUnsupported
+}
+
+// clearFrom removes the marks at offset or after it.
+func (o *observer) clearFrom(offset int64) {
+	n := len(o.marks)
+	for n > 0 && o.marks[n-1].offset >= offset {
+		n--
+	}
+	o.marks = o.marks[:n]
 }
 
 func (o *observer) observeTime(active *jsontext.Encoder, t time.Time) error {
@@ -156,7 +168,8 @@ func (o *observer) mark(active *jsontext.Encoder, token []byte, color Color) {
 		return
 	}
 	if offset, path, ok := o.location(active); ok {
-		o.marks[offset] = typeMark{path: path, token: token, color: color}
+		o.clearFrom(offset)
+		o.marks = append(o.marks, offsetMark{offset, typeMark{path: path, token: token, color: color}})
 	}
 }
 
@@ -187,6 +200,10 @@ func (o *observer) verify(plain []byte) map[int]Color {
 	}
 	dec := jsontext.NewDecoder(bytes.NewReader(plain),
 		jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(true))
+	marks := make(map[int64]typeMark, len(o.marks))
+	for _, m := range o.marks {
+		marks[m.offset] = m.typeMark
+	}
 	starts := make(map[int]Color, len(o.marks))
 	for dec.InputOffset() < int64(len(plain)) {
 		offset := dec.InputOffset()
@@ -194,7 +211,7 @@ func (o *observer) verify(plain []byte) map[int]Color {
 		if err != nil {
 			return nil // Use token colors if verification cannot finish.
 		}
-		mark, ok := o.marks[offset]
+		mark, ok := marks[offset]
 		if !ok || token.Kind() != jsontext.KindString || dec.StackPointer() != mark.path {
 			continue
 		}

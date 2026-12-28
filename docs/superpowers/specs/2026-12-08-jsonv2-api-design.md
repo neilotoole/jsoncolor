@@ -317,19 +317,18 @@ stdlib.
 Where stdlib encodes, `jsoncolor` sees only JSON text. It recovers the
 `Time`, `Bytes` and `TextMarshaler` colors like this:
 
-- **How.** A hidden catch-all marshal function goes after the caller's,
-  so the caller's take precedence. It records where each such value
-  starts, then declines, so stdlib encodes the value as usual
+- **How.** Hidden catch-all marshal functions go after the caller's, so
+  the caller's take precedence. They record where each such value starts,
+  then decline, so stdlib encodes the value as usual
   ([constraint 13][c13]).
 - **Only when needed.** The function is joined only when a type color
   differs from `String`, which the token gets anyway. An unset `Time` or
   `Bytes` means plain, so it differs whenever `String` is set.
 - **Dropped values.** `omitempty` encodes a value, then drops it if it is
-  empty. An embedded fallback map may then write a member with the same
-  name at the same offset. A value that starts where a mark was made, at
-  the same path, clears that mark. An embedded `jsontext.Value` fallback
-  is written without a call that would show this, so its member can still
-  take a dropped text value's color: a known limit.
+  empty. An embedded fallback may then write a member with the same name
+  at the same offset. Output only grows, so one more function, ahead of
+  even the caller's, clears every mark at or past the offset where a
+  value starts. It only declines.
 - **Legacy method rules.** Under `CallMethodsWithLegacySemantics`, stdlib
   skips a pointer-receiver text method on an unaddressable value. Telling
   which would mean calling user code that stdlib may not, so a value with
@@ -342,6 +341,19 @@ Where stdlib encodes, `jsoncolor` sees only JSON text. It recovers the
   [checks][marks] pass. Otherwise the token keeps its plain color.
 - **Costs.** Stdlib loses three fast paths on these routes, and known
   difference 1 remains.
+- **Known limits.** These lose a type color, so the token gets `String`:
+  - a JSON method that declines, after which stdlib uses the text method
+    or base64;
+  - under the legacy semantics, a pointer-receiver JSON method that
+    stdlib skips;
+  - a `MarshalJSONTo` method that calls `MarshalEncode` with its own
+    `WithMarshalers`, which replaces the hidden functions.
+
+  These can give a string a type color it shouldn't have: a string
+  written with no marshal call where a marked value was dropped or
+  failed. That happens for an embedded `jsontext.Value` fallback, and for
+  a `MarshalJSONTo` method that recovers from a failed `MarshalEncode` by
+  writing a token itself.
 
 ### 4.5. Errors
 
