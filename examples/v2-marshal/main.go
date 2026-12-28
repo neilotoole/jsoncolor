@@ -33,7 +33,8 @@ func main() {
 	palette.TextMarshaler = colors.SGR(33) // Yellow.
 	opts := stdjson2.JoinOptions(jsontext.WithIndent("  "), stdjson2.Deterministic(true))
 
-	// Stdlib writes plain JSON, with the same options as the colored call below.
+	// Stdlib writes plain JSON, with the same formatting options as the colored
+	// call below.
 	plain, err := stdjson2.Marshal(value, opts)
 	if err != nil {
 		log.Fatal(err)

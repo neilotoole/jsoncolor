@@ -116,7 +116,7 @@ func doMain() (err error) {
 		// Ensure the parent dir exists. Unlike filepath.Dir, filepath.Split
 		// doesn't clean the path.
 		dir, file := filepath.Split(fpath)
-		if file == "" {
+		if file == "" || file == "." || file == ".." {
 			return fmt.Errorf("-o %q must name a file, not a directory", *flagOutputFile)
 		}
 		if dir != "" {

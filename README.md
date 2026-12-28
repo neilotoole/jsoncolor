@@ -149,9 +149,9 @@ func main() {
 Only `jsoncolor2.Marshal` and `jsoncolor2.MarshalWrite` color; `MarshalEncode` and the
 `Unmarshal` functions ignore a palette. On Go `1.27`, `encoding/json/v2` panics on an option it
 doesn't know. So `encoding/json/v2`'s functions panic when given a palette, as do
-`jsontext.NewEncoder`, and `JoinOptions` and `GetOption` in both packages. Colored output is
-buffered, and slower than plain. See the [`jsoncolor/v2` guide](docs/jsonv2-user-guide.md) for
-more.
+`jsontext.NewEncoder`, and the `JoinOptions` and `GetOption` functions of both
+`encoding/json/v2` and `jsoncolor/v2`. Colored output is buffered, and slower than plain. See
+the [`jsoncolor/v2` guide](docs/jsonv2-user-guide.md) for more.
 
 ## Configuration
 
