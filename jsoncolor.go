@@ -35,23 +35,20 @@ type Color = colors.Color
 // follow jq's. See [colors.Default].
 func DefaultColors() *Colors { return colors.Default() }
 
-// ansiReset is the ANSI ansiReset escape code.
-const ansiReset = "\x1b[0m"
-
 // appendNull appends a colorized "null" to b.
 func appendNull(b []byte, c *Colors) []byte {
-	if c == nil || len(c.Null) == 0 {
+	if c == nil || c.Null.IsZero() {
 		return append(b, "null"...)
 	}
 
-	b = append(b, c.Null...)
+	b = append(b, c.Null.Prefix()...)
 	b = append(b, "null"...)
-	return append(b, ansiReset...)
+	return append(b, c.Null.Suffix()...)
 }
 
 // appendBool appends the colorized bool v to b.
 func appendBool(b []byte, c *Colors, v bool) []byte {
-	if c == nil || len(c.Bool) == 0 {
+	if c == nil || c.Bool.IsZero() {
 		if v {
 			return append(b, "true"...)
 		}
@@ -59,57 +56,61 @@ func appendBool(b []byte, c *Colors, v bool) []byte {
 		return append(b, "false"...)
 	}
 
-	b = append(b, c.Bool...)
+	b = append(b, c.Bool.Prefix()...)
 	if v {
 		b = append(b, "true"...)
 	} else {
 		b = append(b, "false"...)
 	}
 
-	return append(b, ansiReset...)
+	return append(b, c.Bool.Suffix()...)
 }
 
 // appendInt64 appends the colorized int64 v to b.
 func appendInt64(b []byte, c *Colors, v int64) []byte {
-	if c == nil || len(c.Number) == 0 {
+	if c == nil || c.Number.IsZero() {
 		return appendInt(b, v)
 	}
 
-	b = append(b, c.Number...)
+	b = append(b, c.Number.Prefix()...)
 	b = appendInt(b, v)
-	return append(b, ansiReset...)
+	return append(b, c.Number.Suffix()...)
 }
 
 // appendUint64 appends the colorized uint64 v to b.
 func appendUint64(b []byte, c *Colors, v uint64) []byte {
-	if c == nil || len(c.Number) == 0 {
+	if c == nil || c.Number.IsZero() {
 		return appendUint(b, v)
 	}
 
-	b = append(b, c.Number...)
+	b = append(b, c.Number.Prefix()...)
 	b = appendUint(b, v)
-	return append(b, ansiReset...)
+	return append(b, c.Number.Suffix()...)
 }
 
-// appendPunc appends the colorized punctuation mark v to b. The color is
-// chosen by puncColor, which selects the granular field corresponding to v
-// (Brackets, Braces, Comma, Colon), falling back to Punc when that field is
-// unset.
-//
-// It's written to stay within the compiler's inlining budget: v is a constant
-// where it's called, so inlined, the choice of field costs nothing.
+// appendPunc appends the colorized punctuation mark v to b. It's kept small
+// enough for the compiler to inline.
 func appendPunc(b []byte, c *Colors, v byte) []byte {
-	var clr Color
-	if c != nil {
-		clr = puncColor(c, v)
+	if c == nil {
+		return append(b, v)
 	}
-	if len(clr) == 0 {
+	return appendColoredPunc(b, c, v)
+}
+
+// appendColoredPunc is appendPunc for a non-nil c. The color is chosen by
+// puncColor, which selects the granular field corresponding to v (Brackets,
+// Braces, Comma, Colon), falling back to Punc when that field is unset.
+//
+//go:noinline // inlined, it would make appendPunc too big to be
+func appendColoredPunc(b []byte, c *Colors, v byte) []byte {
+	clr := puncColor(c, v)
+	if clr.IsZero() {
 		return append(b, v)
 	}
 
-	b = append(b, clr...)
+	b = append(b, clr.Prefix()...)
 	b = append(b, v)
-	return append(b, ansiReset...)
+	return append(b, clr.Suffix()...)
 }
 
 // puncColor returns the Color to use for punctuation mark v. It selects the
@@ -117,21 +118,21 @@ func appendPunc(b []byte, c *Colors, v byte) []byte {
 // Comma for , and Colon for : . When the selected granular field is the zero
 // value (unset), it falls back to Punc. This preserves backward compatibility
 // for callers that set only Punc.
-func puncColor(c *Colors, v byte) Color {
-	var clr Color
+func puncColor(c *Colors, v byte) *Color {
+	clr := &c.Punc
 	switch v {
 	case '[', ']':
-		clr = c.Brackets
+		clr = &c.Brackets
 	case '{', '}':
-		clr = c.Braces
+		clr = &c.Braces
 	case ',':
-		clr = c.Comma
+		clr = &c.Comma
 	case ':':
-		clr = c.Colon
+		clr = &c.Colon
 	}
 
-	if len(clr) == 0 {
-		return c.Punc
+	if clr.IsZero() {
+		return &c.Punc
 	}
 	return clr
 }
@@ -140,9 +141,9 @@ func puncColor(c *Colors, v byte) Color {
 // MarshalText or AppendText. When TextMarshaler is the zero value (unset), it
 // falls back to String. This preserves backward compatibility for callers
 // written before TextMarshaler was added to Colors.
-func textMarshalerColor(c *Colors) Color {
-	if len(c.TextMarshaler) == 0 {
-		return c.String
+func textMarshalerColor(c *Colors) *Color {
+	if c.TextMarshaler.IsZero() {
+		return &c.String
 	}
-	return c.TextMarshaler
+	return &c.TextMarshaler
 }

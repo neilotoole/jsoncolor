@@ -5,6 +5,7 @@ import (
 	"os"
 
 	"github.com/fatih/color"
+	"github.com/neilotoole/jsoncolor/colors"
 	"github.com/neilotoole/jsoncolor/helper/fatihcolor"
 
 	"github.com/mattn/go-colorable"
@@ -26,8 +27,8 @@ func ExampleEncoder() {
 		clrs := json.DefaultColors()
 
 		// Change some values, just for fun
-		clrs.Bool = json.Color("\x1b[36m") // Change the bool color
-		clrs.String = json.Color{}         // Disable the string color
+		clrs.Bool = colors.SGR(36)   // Change the bool color to cyan
+		clrs.String = colors.Color{} // Disable the string color
 
 		enc.SetColors(clrs)
 	} else {

@@ -37,6 +37,7 @@ import (
   "fmt"
   "github.com/mattn/go-colorable"
   json "github.com/neilotoole/jsoncolor"
+  "github.com/neilotoole/jsoncolor/colors"
   "os"
 )
 
@@ -54,8 +55,8 @@ func main() {
     clrs := json.DefaultColors()
 
     // Change some values, just for fun
-    clrs.Bool = json.Color("\x1b[36m") // Change the bool color
-    clrs.String = json.Color{}         // Disable the string color
+    clrs.Bool = colors.SGR(36)   // Change the bool color to cyan
+    clrs.String = colors.Color{} // Disable the string color
 
     enc.SetColors(clrs)
   } else {
@@ -80,50 +81,43 @@ func main() {
 
 To enable colorization, invoke [`enc.SetColors`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#Encoder.SetColors).
 
-The [`Colors`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#Colors) struct
-holds color config. The zero value and `nil` are both safe for use (resulting in no colorization).
-
-The [`DefaultColors`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#DefaultColors) func
-returns a `Colors` struct that produces results similar to `jq`:
+It takes a [`*colors.Colors`](https://pkg.go.dev/github.com/neilotoole/jsoncolor/colors#Colors),
+the palette, with a color for each kind of token. A `nil` or zero palette gives plain output.
+[`DefaultColors`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#DefaultColors) returns a new
+palette with colors similar to `jq`'s, which you can change:
 
 ```go
-// DefaultColors returns the default Colors configuration.
-// These colors largely follow jq's default colorization,
-// with some deviation.
-func DefaultColors() *Colors {
-  return &Colors{
-    Null:   Color("\x1b[2m"),
-    Bool:   Color("\x1b[1m"),
-    Number: Color("\x1b[36m"),
-    String: Color("\x1b[32m"),
-    Key:    Color("\x1b[34;1m"),
-    Bytes:  Color("\x1b[2m"),
-    Time:   Color("\x1b[32;2m"),
-    Punc:   Color{}, // No colorization
-    // The granular punctuation fields (Brackets, Braces, Comma,
-    // Colon) are intentionally left as the zero value so that they
-    // fall back to Punc, preserving the default (uncolored)
-    // punctuation behavior.
-    TextMarshaler: Color("\x1b[32m"), // Same as String
-  }
-}
+// import "github.com/neilotoole/jsoncolor/colors"
+
+palette := json.DefaultColors()
+palette.Number = colors.SGR(35)                  // magenta
+palette.Key = colors.SGR(1, 38, 5, 208)          // bold, in color 208 of 256
+palette.Bool = colors.Raw("\x1b[33m", "\x1b[0m") // what to write before and after
+palette.String = colors.Color{}                  // no color
+enc.SetColors(palette)
 ```
 
-As seen above, use the `Color` zero value (`Color{}`) to
-disable colorization for that JSON element.
+[`SGR`](https://pkg.go.dev/github.com/neilotoole/jsoncolor/colors#SGR) takes
+[ANSI SGR codes](https://en.wikipedia.org/wiki/ANSI_escape_code#Select_Graphic_Rendition_parameters).
+The types `Colors` and `Color` are also in the `jsoncolor` package, as aliases.
 
 ### Punctuation
 
-[`Colors.Punc`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#Colors) colors punctuation
+[`Colors.Punc`](https://pkg.go.dev/github.com/neilotoole/jsoncolor/colors#Colors) colors punctuation
 (`[]{},:`). `Colors.Brackets`, `Colors.Braces`, `Colors.Comma` and `Colors.Colon`, when set,
 override it for each class. The quotes around strings and keys take `Colors.String` and
 `Colors.Key`.
 
 ### Color reset
 
-Each colored token ends with `\x1b[0m`, which resets all text styling. So output
-nested inside already-styled text, such as a colored diff line, clears that style. See
-[#75](https://github.com/neilotoole/jsoncolor/issues/75).
+The colors in `DefaultColors` end with `\x1b[0m`, which resets all text styling. So output nested
+inside already-styled text, such as a colored diff line, clears that style. To keep it, use colors
+made with `SGR`: they turn off only what they turn on, so `SGR(36)` ends with `\x1b[39m`, the
+default foreground color, and leaves the background as it is. To go back to a style that isn't the
+terminal's default, give `Raw` the suffix that sets it.
+
+On a Windows console without virtual terminal processing, `go-colorable` handles only some codes.
+There, for anything but basic colors, bold and underline, use `Raw` with the suffix `\x1b[0m`.
 
 ### Detecting color support
 
@@ -138,8 +132,8 @@ processing, and returns false on consoles that lack it; to color those anyway, s
 
 ### Helper for `fatih/color`
 
-It can be inconvenient to use terminal codes, e.g. `json.Color("\x1b[36m")`.
-A helper package provides an adapter for [`fatih/color`](https://github.com/fatih/color).
+If you use [`fatih/color`](https://github.com/fatih/color), a helper package converts its colors.
+They end as those made with `SGR` do.
 
 ```go
   // import "github.com/neilotoole/jsoncolor/helper/fatihcolor"

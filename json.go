@@ -180,7 +180,7 @@ func Append(b []byte, x interface{}, flags AppendFlags, clrs *Colors, indentr *I
 			// See issue #58.
 			indentr.depth = 0
 		}
-		err = finishError(err, start, indentr)
+		err = finishError(err, start, clrs, indentr)
 	}
 	return b, err
 }

@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/neilotoole/jsoncolor/colors"
 	"github.com/segmentio/encoding/json"
 	"github.com/stretchr/testify/require"
 )
@@ -1277,4 +1278,20 @@ func BenchmarkParseStringEscapeAll(b *testing.B) {
 		}
 		s = ""
 	}
+}
+
+// TestColorMarks checks that colorMarks has the prefix and suffix of every
+// field of Colors.
+func TestColorMarks(t *testing.T) {
+	clrs := new(Colors)
+	v := reflect.ValueOf(clrs).Elem()
+	var want []string
+	for i := range v.NumField() {
+		name := v.Type().Field(i).Name
+		v.Field(i).Set(reflect.ValueOf(colors.Raw("<"+name, name+">")))
+		want = append(want, "<"+name, name+">")
+	}
+	require.ElementsMatch(t, want, colorMarks(clrs))
+	require.Empty(t, colorMarks(nil))
+	require.Empty(t, colorMarks(new(Colors)))
 }

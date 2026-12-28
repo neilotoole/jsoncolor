@@ -485,7 +485,7 @@ func TestEncode_TextAppenderColor(t *testing.T) {
 
 		text, err := v.(interface{ AppendText([]byte) ([]byte, error) }).AppendText(nil)
 		require.NoError(t, err)
-		want := string(clrs.TextMarshaler) + `"` + string(text) + `"` + "\x1b[0m\n"
+		want := clrs.TextMarshaler.Prefix() + `"` + string(text) + `"` + "\x1b[0m\n"
 		require.Equal(t, want, buf.String())
 	}
 }
@@ -552,7 +552,7 @@ func TestEncode_TextKeyColor(t *testing.T) {
 		enc := jsoncolor.NewEncoder(&buf)
 		enc.SetColors(clrs)
 		require.NoError(t, enc.Encode(v))
-		require.Contains(t, buf.String(), string(clrs.Key)+`"k"`+"\x1b[0m")
+		require.Contains(t, buf.String(), clrs.Key.Prefix()+`"k"`+"\x1b[0m")
 	}
 }
 
@@ -843,7 +843,7 @@ func TestMarshal_MarshalJSONToStringOption(t *testing.T) {
 	colors := jsoncolor.DefaultColors()
 	enc.SetColors(colors)
 	require.NoError(t, enc.Encode(stringTaggedField(n)))
-	require.Contains(t, buf.String(), string(colors.String)+`"5"`+"\x1b[0m")
+	require.Contains(t, buf.String(), colors.String.Prefix()+`"5"`+"\x1b[0m")
 }
 
 type uFromStringTag struct{ N int }

@@ -339,7 +339,7 @@ func constructIntKeyEncodeFunc(t reflect.Type, seen structTypeCache) encodeFunc 
 // encode as a JSON string colored by color (see encodeToString). When
 // nilPtr is set, the value is a pointer, and a nil pointer is written as
 // null, not quoted, as encoding/json does for the "string" option.
-func constructStringEncodeFunc(encode encodeFunc, color func(*Colors) []byte, nilPtr bool) encodeFunc {
+func constructStringEncodeFunc(encode encodeFunc, color func(*Colors) *Color, nilPtr bool) encodeFunc {
 	if nilPtr {
 		return func(e encoder, b []byte, p unsafe.Pointer) ([]byte, error) {
 			if *(*unsafe.Pointer)(p) == nil {
@@ -353,10 +353,10 @@ func constructStringEncodeFunc(encode encodeFunc, color func(*Colors) []byte, ni
 	}
 }
 
-func keyColor(c *Colors) []byte    { return c.Key }
-func numberColor(c *Colors) []byte { return c.Number }
-func boolColor(c *Colors) []byte   { return c.Bool }
-func stringColor(c *Colors) []byte { return c.String }
+func keyColor(c *Colors) *Color    { return &c.Key }
+func numberColor(c *Colors) *Color { return &c.Number }
+func boolColor(c *Colors) *Color   { return &c.Bool }
+func stringColor(c *Colors) *Color { return &c.String }
 
 func constructArrayCodec(t reflect.Type, seen structTypeCache, canAddr bool) codec {
 	e := t.Elem()
@@ -2487,10 +2487,10 @@ func (e encoder) appendRawFallbackMembers(b, r []byte, n int, ind bool) ([]byte,
 			b = e.indentr.appendIndentFast(b)
 		}
 		html := e.flags&EscapeHTML != 0
-		if e.clrs != nil && len(e.clrs.Key) != 0 {
-			b = append(b, e.clrs.Key...)
+		if e.clrs != nil && !e.clrs.Key.IsZero() {
+			b = append(b, e.clrs.Key.Prefix()...)
 			b = appendStringToken(b, name, html)
-			b = append(b, ansiReset...)
+			b = append(b, e.clrs.Key.Suffix()...)
 		} else {
 			b = appendStringToken(b, name, html)
 		}

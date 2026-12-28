@@ -6,6 +6,7 @@ import (
 	"errors"
 	"math"
 	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -88,14 +89,14 @@ func memberToken(k reflect.Value) string {
 // Append into the error encoding/json returns. start is where that Append's output
 // began. encoding/json reports the offset in its compact output, just past
 // the map's '{', so color codes and indentation are not counted.
-func finishError(err error, start int, indentr *Indenter) error {
+func finishError(err error, start int, clrs *Colors, indentr *Indenter) error {
 	if de, ok := err.(*depthError); ok { //nolint:errorlint // internal type, never wrapped
 		if de.syntax != nil {
 			// A syntax error in a method's output, at its offset in the
 			// output as a whole.
 			se := *de.syntax
 			if start <= len(de.out) {
-				se.Offset += int64(compactLen(de.out[start:], indentr))
+				se.Offset += int64(compactLen(de.out[start:], clrs, indentr))
 			}
 			return marshalerError(de.v, &se, de.method)
 		}
@@ -109,7 +110,7 @@ func finishError(err error, start int, indentr *Indenter) error {
 		}
 		offset := de.extra
 		if start <= len(de.out) {
-			offset += compactLen(de.out[start:], indentr)
+			offset += compactLen(de.out[start:], clrs, indentr)
 		}
 		se := newMaxDepthError(int64(offset))
 		if de.method != "" {
@@ -134,7 +135,7 @@ func finishError(err error, start int, indentr *Indenter) error {
 	}
 	offset := 2 // the '{', and one past it
 	if start <= len(kne.out) {
-		offset += compactLen(kne.out[start:], indentr)
+		offset += compactLen(kne.out[start:], clrs, indentr)
 	}
 	b = strconv.AppendInt(append(b, " after offset "...), int64(offset), 10)
 	// encoding/json leaves Value unset.
@@ -461,19 +462,57 @@ func truncatePointer(s string, n int) string {
 	return s[:i] + middle + s[j:]
 }
 
+// colorMarks returns the prefixes and suffixes of the colors in clrs, without
+// the empty ones.
+func colorMarks(clrs *Colors) []string {
+	if clrs == nil {
+		return nil
+	}
+	var marks []string
+	for _, clr := range [...]*Color{
+		&clrs.Null, &clrs.Bool, &clrs.Number, &clrs.String, &clrs.Key, &clrs.Bytes, &clrs.Time,
+		&clrs.Punc, &clrs.Brackets, &clrs.Braces, &clrs.Comma, &clrs.Colon, &clrs.TextMarshaler,
+	} {
+		for _, mark := range [...]string{clr.Prefix(), clr.Suffix()} {
+			if mark != "" && !slices.Contains(marks, mark) {
+				marks = append(marks, mark)
+			}
+		}
+	}
+	return marks
+}
+
+// colorMarkLen returns the length of the longest of marks that b starts
+// with, or 0 if it starts with none.
+func colorMarkLen(b []byte, marks []string) int {
+	n := 0
+	for _, mark := range marks {
+		if len(mark) > n && hasPrefix(b, mark) {
+			n = len(mark)
+		}
+	}
+	return n
+}
+
 // compactLen returns the length b would have in compact, uncolored JSON:
-// without color codes and whitespace between tokens, and, when indentr is
+// without what clrs adds and whitespace between tokens, and, when indentr is
 // enabled, without the prefixes and indents it adds after each newline.
 // Strings are counted as written. The prefix and indent need not be
 // whitespace, so after a newline exactly as many indents are skipped as
 // were written: one per open object or array before a member, one fewer
 // before the closing '}' or ']', which follows a value rather than '{',
-// '[' or ','.
-func compactLen(b []byte, indentr *Indenter) int {
+// '[' or ','. What clrs adds is found by its text, so if a color's prefix or
+// suffix is itself JSON, such as "[", the length is wrong.
+func compactLen(b []byte, clrs *Colors, indentr *Indenter) int {
 	indented := indentr.enabled()
+	marks := colorMarks(clrs)
 	n, depth := 0, 0
 	var last byte // the last byte counted outside strings
 	for i := 0; i < len(b); {
+		if k := colorMarkLen(b[i:], marks); k != 0 {
+			i += k
+			continue
+		}
 		c := b[i]
 		switch {
 		case c == '"':
@@ -490,7 +529,9 @@ func compactLen(b []byte, indentr *Indenter) int {
 			i = j
 			last = '"'
 		case c == 0x1b:
-			// A color code: ESC '[' ... 'm'.
+			// Another ANSI style sequence, ESC '[' ... 'm': in a trusted
+			// RawMessage, or left where the end of one color and the start
+			// of the next were together taken for a longer one.
 			j := i + 1
 			for j < len(b) && b[j] != 'm' {
 				j++

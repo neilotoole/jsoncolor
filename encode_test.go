@@ -17,6 +17,7 @@ import (
 	"unsafe"
 
 	"github.com/neilotoole/jsoncolor"
+	"github.com/neilotoole/jsoncolor/colors"
 	"github.com/segmentio/encoding/json"
 	"github.com/stretchr/testify/require"
 )
@@ -590,7 +591,7 @@ func TestEncode_TextMarshaler(t *testing.T) {
 	buf := &bytes.Buffer{}
 	enc := jsoncolor.NewEncoder(buf)
 	enc.SetColors(&jsoncolor.Colors{
-		TextMarshaler: jsoncolor.Color("\x1b[36m"),
+		TextMarshaler: colors.Raw("\x1b[36m", colors.Reset),
 	})
 
 	text := TextMarshaler{Text: "example text"}
@@ -619,14 +620,14 @@ func TestEncode_TextMarshaler_FallbackToString(t *testing.T) {
 	}{
 		{
 			name: "unset TextMarshaler falls back to String",
-			clrs: &jsoncolor.Colors{String: jsoncolor.Color(str)},
+			clrs: &jsoncolor.Colors{String: colors.Raw(str, colors.Reset)},
 			want: str + `"example text"` + reset + "\n",
 		},
 		{
 			name: "explicit TextMarshaler overrides String",
 			clrs: &jsoncolor.Colors{
-				String:        jsoncolor.Color(str),
-				TextMarshaler: jsoncolor.Color(tmClr),
+				String:        colors.Raw(str, colors.Reset),
+				TextMarshaler: colors.Raw(tmClr, colors.Reset),
 			},
 			want: tmClr + `"example text"` + reset + "\n",
 		},
@@ -662,7 +663,7 @@ func puncEncode(t *testing.T, clrs *jsoncolor.Colors, v interface{}) string {
 // Colors.Punc is set, all punctuation ([ ] { } , :) is colored with Punc.
 func TestEncode_Punc_OnlyPunc(t *testing.T) {
 	const punc = "\x1b[1m" // bold
-	clrs := &jsoncolor.Colors{Punc: jsoncolor.Color(punc)}
+	clrs := &jsoncolor.Colors{Punc: colors.Raw(punc, colors.Reset)}
 
 	// Object inside an array exercises [ ] { } , and : .
 	v := []interface{}{
@@ -699,8 +700,8 @@ func TestEncode_Punc_GranularOverride(t *testing.T) {
 		reset    = "\x1b[0m"
 	)
 	clrs := &jsoncolor.Colors{
-		Punc:     jsoncolor.Color(punc),
-		Brackets: jsoncolor.Color(brackets),
+		Punc:     colors.Raw(punc, colors.Reset),
+		Brackets: colors.Raw(brackets, colors.Reset),
 	}
 
 	v := []interface{}{
@@ -734,10 +735,10 @@ func TestEncode_Punc_AllGranular(t *testing.T) {
 	)
 	clrs := &jsoncolor.Colors{
 		// Punc deliberately unset; every class has its own color.
-		Brackets: jsoncolor.Color(brackets),
-		Braces:   jsoncolor.Color(braces),
-		Comma:    jsoncolor.Color(comma),
-		Colon:    jsoncolor.Color(colon),
+		Brackets: colors.Raw(brackets, colors.Reset),
+		Braces:   colors.Raw(braces, colors.Reset),
+		Comma:    colors.Raw(comma, colors.Reset),
+		Colon:    colors.Raw(colon, colors.Reset),
 	}
 
 	v := []interface{}{
@@ -1122,7 +1123,7 @@ func TestEncode_PartialColors_OnlySetFieldsEmit(t *testing.T) {
 		green = "\x1b[32m"
 		reset = "\x1b[0m"
 	)
-	clrs := &jsoncolor.Colors{String: jsoncolor.Color(green)}
+	clrs := &jsoncolor.Colors{String: colors.Raw(green, colors.Reset)}
 	got := encodeWith(t, clrs, false, emptyColorValue)
 
 	// Strip the string coloring and the result must equal the plain output.
@@ -1188,7 +1189,7 @@ func TestEncode_TrustedMalformedRawMessage_NoDepthLeak(t *testing.T) {
 // token colored by Colors.Bytes alone, with exactly one reset each.
 func TestEncode_NilBytes_SingleColor(t *testing.T) {
 	const reset = "\x1b[0m"
-	clrs := &jsoncolor.Colors{Bytes: jsoncolor.Color("B"), Null: jsoncolor.Color("N")}
+	clrs := &jsoncolor.Colors{Bytes: colors.Raw("B", colors.Reset), Null: colors.Raw("N", colors.Reset)}
 
 	buf := &bytes.Buffer{}
 	enc := jsoncolor.NewEncoder(buf)

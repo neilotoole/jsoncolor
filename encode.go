@@ -105,26 +105,26 @@ func (e encoder) encodeUint64(b []byte, p unsafe.Pointer) ([]byte, error) {
 }
 
 func (e encoder) encodeFloat32(b []byte, p unsafe.Pointer) ([]byte, error) {
-	if e.clrs == nil || len(e.clrs.Number) == 0 {
+	if e.clrs == nil || e.clrs.Number.IsZero() {
 		return e.encodeFloat(b, float64(*(*float32)(p)), 32)
 	}
 
-	b = append(b, e.clrs.Number...)
+	b = append(b, e.clrs.Number.Prefix()...)
 	var err error
 	b, err = e.encodeFloat(b, float64(*(*float32)(p)), 32)
-	b = append(b, ansiReset...)
+	b = append(b, e.clrs.Number.Suffix()...)
 	return b, err
 }
 
 func (e encoder) encodeFloat64(b []byte, p unsafe.Pointer) ([]byte, error) {
-	if e.clrs == nil || len(e.clrs.Number) == 0 {
+	if e.clrs == nil || e.clrs.Number.IsZero() {
 		return e.encodeFloat(b, *(*float64)(p), 64)
 	}
 
-	b = append(b, e.clrs.Number...)
+	b = append(b, e.clrs.Number.Prefix()...)
 	var err error
 	b, err = e.encodeFloat(b, *(*float64)(p), 64)
-	b = append(b, ansiReset...)
+	b = append(b, e.clrs.Number.Suffix()...)
 	return b, err
 }
 
@@ -175,13 +175,13 @@ func (e encoder) encodeNumber(b []byte, p unsafe.Pointer) ([]byte, error) {
 		return b, err
 	}
 
-	if e.clrs == nil || len(e.clrs.Number) == 0 {
+	if e.clrs == nil || e.clrs.Number.IsZero() {
 		return append(b, n...), nil
 	}
 
-	b = append(b, e.clrs.Number...)
+	b = append(b, e.clrs.Number.Prefix()...)
 	b = append(b, n...)
-	b = append(b, ansiReset...)
+	b = append(b, e.clrs.Number.Suffix()...)
 	return b, nil
 }
 
@@ -224,16 +224,17 @@ func (e encoder) encodeKey(b []byte, p unsafe.Pointer) ([]byte, error) {
 // appendKey appends the object key k, colored by Colors.Key when set.
 // Encoding a string cannot fail, so there is no error to return.
 func (e encoder) appendKey(b []byte, k string) []byte {
-	if e.clrs == nil || len(e.clrs.Key) == 0 {
+	if e.clrs == nil || e.clrs.Key.IsZero() {
 		e.clrs = nil
 		b, _ = e.encodeString(b, unsafe.Pointer(&k))
 		return b
 	}
 
-	b = append(b, e.clrs.Key...)
+	clr := &e.clrs.Key
+	b = append(b, clr.Prefix()...)
 	e.clrs = nil
 	b, _ = e.encodeString(b, unsafe.Pointer(&k))
-	return append(b, ansiReset...)
+	return append(b, clr.Suffix()...)
 }
 
 // doEncodeString appends the string at p, quoted and escaped, with no color.
@@ -253,12 +254,10 @@ func (e encoder) encodeString(b []byte, p unsafe.Pointer) ([]byte, error) {
 	s := *(*string)(p)
 	escapeHTML := (e.flags & EscapeHTML) != 0
 
-	var clr Color
-	if e.clrs != nil {
-		clr = e.clrs.String
-	}
-	if len(clr) != 0 {
-		b = append(b, clr...)
+	var clr *Color // nil for no color
+	if e.clrs != nil && !e.clrs.String.IsZero() {
+		clr = &e.clrs.String
+		b = append(b, clr.Prefix()...)
 	}
 
 	b = append(b, '"')
@@ -275,8 +274,8 @@ func (e encoder) encodeString(b []byte, p unsafe.Pointer) ([]byte, error) {
 		if j = escapeIndex(s, escapeHTML); j < 0 {
 			b = append(b, s...)
 			b = append(b, '"')
-			if len(clr) != 0 {
-				b = append(b, ansiReset...)
+			if clr != nil {
+				b = append(b, clr.Suffix()...)
 			}
 			return b, nil
 		}
@@ -388,8 +387,8 @@ func (e encoder) encodeString(b []byte, p unsafe.Pointer) ([]byte, error) {
 
 	b = append(b, s[i:]...)
 	b = append(b, '"')
-	if len(clr) != 0 {
-		b = append(b, ansiReset...)
+	if clr != nil {
+		b = append(b, clr.Suffix()...)
 	}
 	return b, nil
 }
@@ -399,7 +398,7 @@ func (e encoder) encodeString(b []byte, p unsafe.Pointer) ([]byte, error) {
 // map keys require. The value is encoded without color, and the quoted
 // result is colored as a whole by color(e.clrs), if that is set, so that no
 // color codes end up inside the string. See issue #94.
-func (e encoder) encodeToString(b []byte, p unsafe.Pointer, encode encodeFunc, color func(*Colors) []byte) ([]byte, error) {
+func (e encoder) encodeToString(b []byte, p unsafe.Pointer, encode encodeFunc, color func(*Colors) *Color) ([]byte, error) {
 	clrs := e.clrs
 	e.clrs = nil
 
@@ -412,16 +411,16 @@ func (e encoder) encodeToString(b []byte, p unsafe.Pointer, encode encodeFunc, c
 	j := len(b)
 	s := b[i:]
 
-	var c []byte
+	var clr *Color // nil for no color
 	if clrs != nil && color != nil {
-		c = color(clrs)
-	}
-	if len(c) != 0 {
-		b = append(b, c...)
+		if c := color(clrs); !c.IsZero() {
+			clr = c
+			b = append(b, clr.Prefix()...)
+		}
 	}
 	b = e.doEncodeString(b, unsafe.Pointer(&s))
-	if len(c) != 0 {
-		b = append(b, ansiReset...)
+	if clr != nil {
+		b = append(b, clr.Suffix()...)
 	}
 
 	n := copy(b[i:], b[j:])
@@ -436,14 +435,14 @@ func (e encoder) encodeBytes(b []byte, p unsafe.Pointer) ([]byte, error) {
 		return appendNull(b, e.clrs), nil
 	}
 
-	if e.clrs == nil || len(e.clrs.Bytes) == 0 {
+	if e.clrs == nil || e.clrs.Bytes.IsZero() {
 		return e.doEncodeBytes(b, p)
 	}
 
-	b = append(b, e.clrs.Bytes...)
+	b = append(b, e.clrs.Bytes.Prefix()...)
 	var err error
 	b, err = e.doEncodeBytes(b, p)
-	return append(b, ansiReset...), err
+	return append(b, e.clrs.Bytes.Suffix()...), err
 }
 
 func (e encoder) doEncodeBytes(b []byte, p unsafe.Pointer) ([]byte, error) {
@@ -490,18 +489,18 @@ func (e encoder) encodeDuration(b []byte, p unsafe.Pointer) ([]byte, error) {
 	// 	return b, nil
 	// }
 	//
-	// b = append(b, e.clrs.Time...)
+	// b = append(b, e.clrs.Time.Prefix()...)
 	// b = append(b, '"')
 	// b = appendDuration(b, *(*time.Duration)(p))
 	// b = append(b, '"')
-	// b = append(b, ansiReset...)
+	// b = append(b, e.clrs.Time.Suffix()...)
 	// return b, nil
 }
 
 func (e encoder) encodeTime(b []byte, p unsafe.Pointer) ([]byte, error) {
-	colored := e.clrs != nil && len(e.clrs.Time) != 0
+	colored := e.clrs != nil && !e.clrs.Time.IsZero()
 	if colored {
-		b = append(b, e.clrs.Time...)
+		b = append(b, e.clrs.Time.Prefix()...)
 	}
 	b = append(b, '"')
 	b, err := appendTime(b, *(*time.Time)(p))
@@ -510,7 +509,7 @@ func (e encoder) encodeTime(b []byte, p unsafe.Pointer) ([]byte, error) {
 	}
 	b = append(b, '"')
 	if colored {
-		b = append(b, ansiReset...)
+		b = append(b, e.clrs.Time.Suffix()...)
 	}
 	return b, nil
 }
@@ -1424,12 +1423,12 @@ func (e encoder) encodeStruct(b []byte, p unsafe.Pointer, st *structType) ([]byt
 			b = e.indentr.appendIndentFast(b)
 		}
 
-		if len(e.clrs.Key) == 0 {
+		if e.clrs.Key.IsZero() {
 			b = append(b, k...)
 		} else {
-			b = append(b, e.clrs.Key...)
+			b = append(b, e.clrs.Key.Prefix()...)
 			b = append(b, k...)
-			b = append(b, ansiReset...)
+			b = append(b, e.clrs.Key.Suffix()...)
 		}
 
 		b = appendPunc(b, e.clrs, ':')
@@ -1887,36 +1886,36 @@ func (e encoder) appendRawMessageItemPrefix(b []byte, stack []rawFrame, isKey bo
 func (e encoder) appendRawMessageScalar(b []byte, v RawValue, isKey, lineTerms bool) []byte {
 	escapeHTML := (e.flags & EscapeHTML) != 0
 
-	var clr Color
+	var clr *Color
 	if e.clrs != nil {
 		switch {
 		case isKey:
-			clr = e.clrs.Key
+			clr = &e.clrs.Key
 		case v.String():
-			clr = e.clrs.String
+			clr = &e.clrs.String
 		case v.Number():
-			clr = e.clrs.Number
+			clr = &e.clrs.Number
 		case v.True(), v.False():
-			clr = e.clrs.Bool
+			clr = &e.clrs.Bool
 		case v.Null():
-			clr = e.clrs.Null
+			clr = &e.clrs.Null
 		}
 	}
 
-	if len(clr) == 0 {
+	if clr == nil || clr.IsZero() {
 		if v.String() && (escapeHTML || lineTerms) {
 			return appendStringToken(b, v, escapeHTML)
 		}
 		return append(b, v...)
 	}
 
-	b = append(b, clr...)
+	b = append(b, clr.Prefix()...)
 	if v.String() && (escapeHTML || lineTerms) {
 		b = appendStringToken(b, v, escapeHTML)
 	} else {
 		b = append(b, v...)
 	}
-	return append(b, ansiReset...)
+	return append(b, clr.Suffix()...)
 }
 
 // spareOverlaps reports whether s lies, at least in part, in the spare
@@ -2254,14 +2253,13 @@ func (e encoder) appendMarshaledText(b, s []byte) []byte {
 	}
 
 	clr := textMarshalerColor(e.clrs)
-	if len(clr) == 0 {
+	if clr.IsZero() {
 		return e.doEncodeString(b, unsafe.Pointer(&s))
 	}
 
-	b = append(b, clr...)
+	b = append(b, clr.Prefix()...)
 	b = e.doEncodeString(b, unsafe.Pointer(&s))
-	b = append(b, ansiReset...)
-	return b
+	return append(b, clr.Suffix()...)
 }
 
 // marshalerError wraps err, returned by (or about the output of) the

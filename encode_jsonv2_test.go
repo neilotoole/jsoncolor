@@ -361,13 +361,13 @@ func TestEncode_StringOptionColor(t *testing.T) {
 
 	reset := "\x1b[0m"
 	for _, member := range []string{
-		string(clrs.Number) + `"7"` + reset,
-		string(clrs.Number) + `"1.5"` + reset,
-		string(clrs.Bool) + `"true"` + reset,
-		string(clrs.String) + `"\"x\""` + reset,
-		string(clrs.Null) + `null` + reset,
-		string(clrs.Key) + `"-3"` + reset,
-		string(clrs.Key) + `"4"` + reset,
+		clrs.Number.Prefix() + `"7"` + reset,
+		clrs.Number.Prefix() + `"1.5"` + reset,
+		clrs.Bool.Prefix() + `"true"` + reset,
+		clrs.String.Prefix() + `"\"x\""` + reset,
+		clrs.Null.Prefix() + `null` + reset,
+		clrs.Key.Prefix() + `"-3"` + reset,
+		clrs.Key.Prefix() + `"4"` + reset,
 	} {
 		require.Contains(t, out, member)
 	}

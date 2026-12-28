@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/neilotoole/jsoncolor"
+	"github.com/neilotoole/jsoncolor/colors"
 	"github.com/stretchr/testify/require"
 )
 
@@ -698,7 +699,7 @@ func TestMarshal_TimeDefinedPointerKey(t *testing.T) {
 // TestMarshal_TimeColored checks that a time.Time is still colored with
 // Colors.Time.
 func TestMarshal_TimeColored(t *testing.T) {
-	clrs := &jsoncolor.Colors{Time: jsoncolor.Color("\x1b[35m")}
+	clrs := &jsoncolor.Colors{Time: colors.Raw("\x1b[35m", colors.Reset)}
 	b, err := jsoncolor.Marshal(time.Date(2000, 1, 2, 3, 4, 5, 6, time.UTC))
 	require.NoError(t, err)
 	require.Equal(t, `"2000-01-02T03:04:05.000000006Z"`, string(b))
