@@ -7,9 +7,9 @@
 //
 // The API mirrors encoding/json: use [NewEncoder] with [Encoder.Encode], or the
 // package-level [Marshal] and [MarshalIndent] functions, exactly as you would
-// with the standard library. To enable color, construct a [Colors] value (or use
-// [DefaultColors], which approximates jq's palette) and call [Encoder.SetColors].
-// A nil or zero-value [Colors] disables colorization, so jsoncolor remains a
+// with the standard library. To enable color, construct a [Palette] value (or use
+// [DefaultPalette], which approximates jq's palette) and call [Encoder.SetPalette].
+// A nil or zero-value [Palette] disables colorization, so jsoncolor remains a
 // faithful drop-in when color is not desired.
 //
 // jsoncolor tracks Go 1.27's encoding/json. It does not yet implement an API
@@ -23,17 +23,17 @@ package jsoncolor
 
 import "github.com/neilotoole/jsoncolor/colors"
 
-// Colors is the palette for colored JSON output, which [Encoder.SetColors]
-// and [Append] take. See [colors.Colors].
-type Colors = colors.Colors
+// Palette has the color for each kind of token in JSON output.
+// [Encoder.SetPalette] and [Append] take one. See [colors.Palette].
+type Palette = colors.Palette
 
-// Color is the color of one kind of token in a [Colors]. The zero value is
+// Color is the color of one kind of token in a [Palette]. The zero value is
 // no color. See [colors.Color].
 type Color = colors.Color
 
-// DefaultColors returns a new palette with the default colors, which largely
+// DefaultPalette returns a new palette with the default colors, which largely
 // follow jq's. See [colors.Default].
-func DefaultColors() *Colors { return colors.Default() }
+func DefaultPalette() *Palette { return colors.Default() }
 
 // appendSuffix appends suffix, a color's, to b. Appending a constant is
 // faster, so the most common one is.
@@ -45,7 +45,7 @@ func appendSuffix(b []byte, suffix string) []byte {
 }
 
 // appendNull appends a colorized "null" to b.
-func appendNull(b []byte, c *Colors) []byte {
+func appendNull(b []byte, c *Palette) []byte {
 	if c == nil || c.Null.IsZero() {
 		return append(b, "null"...)
 	}
@@ -56,7 +56,7 @@ func appendNull(b []byte, c *Colors) []byte {
 }
 
 // appendBool appends the colorized bool v to b.
-func appendBool(b []byte, c *Colors, v bool) []byte {
+func appendBool(b []byte, c *Palette, v bool) []byte {
 	if c == nil || c.Bool.IsZero() {
 		if v {
 			return append(b, "true"...)
@@ -76,7 +76,7 @@ func appendBool(b []byte, c *Colors, v bool) []byte {
 }
 
 // appendInt64 appends the colorized int64 v to b.
-func appendInt64(b []byte, c *Colors, v int64) []byte {
+func appendInt64(b []byte, c *Palette, v int64) []byte {
 	if c == nil || c.Number.IsZero() {
 		return appendInt(b, v)
 	}
@@ -87,7 +87,7 @@ func appendInt64(b []byte, c *Colors, v int64) []byte {
 }
 
 // appendUint64 appends the colorized uint64 v to b.
-func appendUint64(b []byte, c *Colors, v uint64) []byte {
+func appendUint64(b []byte, c *Palette, v uint64) []byte {
 	if c == nil || c.Number.IsZero() {
 		return appendUint(b, v)
 	}
@@ -98,7 +98,7 @@ func appendUint64(b []byte, c *Colors, v uint64) []byte {
 }
 
 // puncColors returns c, or nil if c doesn't color any punctuation.
-func puncColors(c *Colors) *Colors {
+func puncColors(c *Palette) *Palette {
 	if c == nil || c.Punc.IsZero() && c.Brackets.IsZero() && c.Braces.IsZero() && c.Comma.IsZero() && c.Colon.IsZero() {
 		return nil
 	}
@@ -107,7 +107,7 @@ func puncColors(c *Colors) *Colors {
 
 // appendPunc appends the punctuation mark v to b, colorized with c, which is
 // the encoder's puncClrs. It's kept small enough for the compiler to inline.
-func appendPunc(b []byte, c *Colors, v byte) []byte {
+func appendPunc(b []byte, c *Palette, v byte) []byte {
 	if c == nil {
 		return append(b, v)
 	}
@@ -119,7 +119,7 @@ func appendPunc(b []byte, c *Colors, v byte) []byte {
 // Braces, Comma, Colon), falling back to Punc when that field is unset.
 //
 //go:noinline // inlined, it would make appendPunc too big to be
-func appendColoredPunc(b []byte, c *Colors, v byte) []byte {
+func appendColoredPunc(b []byte, c *Palette, v byte) []byte {
 	clr := puncColor(c, v)
 	if clr.IsZero() {
 		return append(b, v)
@@ -135,7 +135,7 @@ func appendColoredPunc(b []byte, c *Colors, v byte) []byte {
 // Comma for , and Colon for : . When the selected granular field is the zero
 // value (unset), it falls back to Punc. This preserves backward compatibility
 // for callers that set only Punc.
-func puncColor(c *Colors, v byte) *Color {
+func puncColor(c *Palette, v byte) *Color {
 	clr := &c.Punc
 	switch v {
 	case '[', ']':
@@ -157,8 +157,8 @@ func puncColor(c *Colors, v byte) *Color {
 // textMarshalerColor returns the Color to use for values encoded through
 // MarshalText or AppendText. When TextMarshaler is the zero value (unset), it
 // falls back to String. This preserves backward compatibility for callers
-// written before TextMarshaler was added to Colors.
-func textMarshalerColor(c *Colors) *Color {
+// written before TextMarshaler was added to Palette.
+func textMarshalerColor(c *Palette) *Color {
 	if c.TextMarshaler.IsZero() {
 		return &c.String
 	}

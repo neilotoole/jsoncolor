@@ -51,14 +51,14 @@ func main() {
     out := colorable.NewColorable(os.Stdout) // needed for Windows
     enc = json.NewEncoder(out)
 
-    // DefaultColors are similar to jq
-    clrs := json.DefaultColors()
+    // These colors are similar to jq
+    clrs := json.DefaultPalette()
 
     // Change some values, just for fun
     clrs.Bool = colors.SGR(36)   // Change the bool color to cyan
     clrs.String = colors.Color{} // Disable the string color
 
-    enc.SetColors(clrs)
+    enc.SetPalette(clrs)
   } else {
     // Can't use color; but the encoder will still work
     enc = json.NewEncoder(os.Stdout)
@@ -79,38 +79,38 @@ func main() {
 
 ## Configuration
 
-To enable colorization, invoke [`enc.SetColors`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#Encoder.SetColors).
+To enable colorization, invoke [`enc.SetPalette`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#Encoder.SetPalette).
 
-It takes a [`*colors.Colors`](https://pkg.go.dev/github.com/neilotoole/jsoncolor/colors#Colors),
-the palette, with a color for each kind of token. A `nil` or zero palette gives plain output.
-[`DefaultColors`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#DefaultColors) returns a new
+It takes a [`*colors.Palette`](https://pkg.go.dev/github.com/neilotoole/jsoncolor/colors#Palette),
+with a color for each kind of token. A `nil` or zero palette gives plain output.
+[`DefaultPalette`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#DefaultPalette) returns a new
 palette with colors similar to `jq`'s, which you can change:
 
 ```go
 // import "github.com/neilotoole/jsoncolor/colors"
 
-palette := json.DefaultColors()
+palette := json.DefaultPalette()
 palette.Number = colors.SGR(35)                  // magenta
 palette.Key = colors.SGR(1, 38, 5, 208)          // bold, in color 208 of 256
 palette.Bool = colors.Raw("\x1b[33m", "\x1b[0m") // what to write before and after
 palette.String = colors.Color{}                  // no color
-enc.SetColors(palette)
+enc.SetPalette(palette)
 ```
 
 [`SGR`](https://pkg.go.dev/github.com/neilotoole/jsoncolor/colors#SGR) takes
 [ANSI SGR codes](https://en.wikipedia.org/wiki/ANSI_escape_code#Select_Graphic_Rendition_parameters).
-The types `Colors` and `Color` are also in the `jsoncolor` package, as aliases.
+The types `Palette` and `Color` are also in the `jsoncolor` package, as aliases.
 
 ### Punctuation
 
-[`Colors.Punc`](https://pkg.go.dev/github.com/neilotoole/jsoncolor/colors#Colors) colors punctuation
-(`[]{},:`). `Colors.Brackets`, `Colors.Braces`, `Colors.Comma` and `Colors.Colon`, when set,
-override it for each class. The quotes around strings and keys take `Colors.String` and
-`Colors.Key`.
+[`Palette.Punc`](https://pkg.go.dev/github.com/neilotoole/jsoncolor/colors#Palette) colors punctuation
+(`[]{},:`). `Palette.Brackets`, `Palette.Braces`, `Palette.Comma` and `Palette.Colon`, when set,
+override it for each class. The quotes around strings and keys take `Palette.String` and
+`Palette.Key`.
 
 ### Color reset
 
-The colors in `DefaultColors` end with `\x1b[0m`, which resets all text styling. So output nested
+The colors in `DefaultPalette` end with `\x1b[0m`, which resets all text styling. So output nested
 inside already-styled text, such as a colored diff line, clears that style. To keep it, use colors
 made with `SGR`: they turn off only what they turn on, so `SGR(36)` ends with `\x1b[39m`, the
 default foreground color, and leaves the background as it is. To go back to a style that isn't the
@@ -149,7 +149,7 @@ They end as those made with `SGR` do.
   fclrs.String = color.New(color.FgCyan)
   
   clrs := fatihcolor.ToCoreColors(fclrs)
-  enc.SetColors(clrs)
+  enc.SetPalette(clrs)
 ```
 
 ## Relationship to `encoding/json`
@@ -168,8 +168,8 @@ so it doesn't build with `GOEXPERIMENT=nojsonv2`. The differences worth knowing:
 - [`Marshal`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#Marshal) and
   [`MarshalIndent`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#MarshalIndent) are
   uncolored. Color comes from
-  [`Encoder.SetColors`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#Encoder.SetColors),
-  or [`Append`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#Append) with a `*Colors`.
+  [`Encoder.SetPalette`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#Encoder.SetPalette),
+  or [`Append`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#Append) with a `*Palette`.
 - An `Encoder` can turn off map key sorting, and skip validating a `RawMessage`, with
   [`SetSortMapKeys`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#Encoder.SetSortMapKeys)
   and

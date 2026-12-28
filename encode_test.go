@@ -150,8 +150,8 @@ func TestEncode(t *testing.T) {
 				enc.SetIndent("", "  ")
 			}
 			if tc.color {
-				clrs := jsoncolor.DefaultColors()
-				enc.SetColors(clrs)
+				clrs := jsoncolor.DefaultPalette()
+				enc.SetPalette(clrs)
 			}
 
 			require.NoError(t, enc.Encode(tc.v))
@@ -187,7 +187,7 @@ func TestEncode_Slice(t *testing.T) {
 				enc.SetIndent("", "  ")
 			}
 			if tc.color {
-				enc.SetColors(jsoncolor.DefaultColors())
+				enc.SetPalette(jsoncolor.DefaultPalette())
 			}
 
 			require.NoError(t, enc.Encode(tc.v))
@@ -231,7 +231,7 @@ func TestEncode_SmallStruct(t *testing.T) {
 				enc.SetIndent("", "  ")
 			}
 			if tc.color {
-				enc.SetColors(jsoncolor.DefaultColors())
+				enc.SetPalette(jsoncolor.DefaultPalette())
 			}
 
 			require.NoError(t, enc.Encode(v))
@@ -277,7 +277,7 @@ func TestEncode_Map_Nested(t *testing.T) {
 				enc.SetIndent("", "  ")
 			}
 			if tc.color {
-				enc.SetColors(jsoncolor.DefaultColors())
+				enc.SetPalette(jsoncolor.DefaultPalette())
 			}
 
 			require.NoError(t, enc.Encode(v))
@@ -321,7 +321,7 @@ func TestEncode_Map_StringNotInterface(t *testing.T) {
 				enc.SetIndent("", "  ")
 			}
 			if tc.color {
-				enc.SetColors(jsoncolor.DefaultColors())
+				enc.SetPalette(jsoncolor.DefaultPalette())
 			}
 
 			require.NoError(t, enc.Encode(tc.v))
@@ -364,7 +364,7 @@ func TestEncode_RawMessage(t *testing.T) {
 				enc.SetIndent("", "  ")
 			}
 			if tc.color {
-				enc.SetColors(jsoncolor.DefaultColors())
+				enc.SetPalette(jsoncolor.DefaultPalette())
 			}
 
 			err := enc.Encode(tc.v)
@@ -410,7 +410,7 @@ func TestEncode_Map_StringRawMessage(t *testing.T) {
 				enc.SetIndent("", "  ")
 			}
 			if tc.color {
-				enc.SetColors(jsoncolor.DefaultColors())
+				enc.SetPalette(jsoncolor.DefaultPalette())
 			}
 
 			require.NoError(t, enc.Encode(tc.v))
@@ -444,7 +444,7 @@ func TestEncode_BigStruct(t *testing.T) {
 				enc.SetIndent("", "  ")
 			}
 			if tc.color {
-				enc.SetColors(jsoncolor.DefaultColors())
+				enc.SetPalette(jsoncolor.DefaultPalette())
 			}
 
 			require.NoError(t, enc.Encode(v))
@@ -465,7 +465,7 @@ func TestEncode_Map_Not_StringInterface(t *testing.T) {
 	enc := jsoncolor.NewEncoder(buf)
 	enc.SetEscapeHTML(false)
 	enc.SetSortMapKeys(true)
-	enc.SetColors(jsoncolor.DefaultColors())
+	enc.SetPalette(jsoncolor.DefaultPalette())
 	enc.SetIndent("", "  ")
 
 	v := map[int32]string{
@@ -590,7 +590,7 @@ func (t TextMarshaler) MarshalText() ([]byte, error) {
 func TestEncode_TextMarshaler(t *testing.T) {
 	buf := &bytes.Buffer{}
 	enc := jsoncolor.NewEncoder(buf)
-	enc.SetColors(&jsoncolor.Colors{
+	enc.SetPalette(&jsoncolor.Palette{
 		TextMarshaler: colors.Raw("\x1b[36m", colors.Reset),
 	})
 
@@ -598,13 +598,13 @@ func TestEncode_TextMarshaler(t *testing.T) {
 
 	require.NoError(t, enc.Encode(text))
 	require.Equal(t, "\x1b[36m\"example text\"\x1b[0m\n", buf.String(),
-		"expected TextMarshaler encoding to use Colors.TextMarshaler")
+		"expected TextMarshaler encoding to use Palette.TextMarshaler")
 }
 
 // TestEncode_TextMarshaler_FallbackToString verifies that when
-// Colors.TextMarshaler is unset (the zero value), values implementing
-// encoding.TextMarshaler are colored with Colors.String, and that an
-// explicitly set Colors.TextMarshaler takes precedence over Colors.String.
+// Palette.TextMarshaler is unset (the zero value), values implementing
+// encoding.TextMarshaler are colored with Palette.String, and that an
+// explicitly set Palette.TextMarshaler takes precedence over Palette.String.
 // See issue #53.
 func TestEncode_TextMarshaler_FallbackToString(t *testing.T) {
 	const (
@@ -615,17 +615,17 @@ func TestEncode_TextMarshaler_FallbackToString(t *testing.T) {
 
 	testCases := []struct {
 		name string
-		clrs *jsoncolor.Colors
+		clrs *jsoncolor.Palette
 		want string
 	}{
 		{
 			name: "unset TextMarshaler falls back to String",
-			clrs: &jsoncolor.Colors{String: colors.Raw(str, colors.Reset)},
+			clrs: &jsoncolor.Palette{String: colors.Raw(str, colors.Reset)},
 			want: str + `"example text"` + reset + "\n",
 		},
 		{
 			name: "explicit TextMarshaler overrides String",
-			clrs: &jsoncolor.Colors{
+			clrs: &jsoncolor.Palette{
 				String:        colors.Raw(str, colors.Reset),
 				TextMarshaler: colors.Raw(tmClr, colors.Reset),
 			},
@@ -637,7 +637,7 @@ func TestEncode_TextMarshaler_FallbackToString(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			buf := &bytes.Buffer{}
 			enc := jsoncolor.NewEncoder(buf)
-			enc.SetColors(tc.clrs)
+			enc.SetPalette(tc.clrs)
 
 			require.NoError(t, enc.Encode(TextMarshaler{Text: "example text"}))
 			require.Equal(t, tc.want, buf.String())
@@ -645,25 +645,25 @@ func TestEncode_TextMarshaler_FallbackToString(t *testing.T) {
 	}
 }
 
-// puncEncode encodes v with the given Colors and returns the output, using
+// puncEncode encodes v with the given Palette and returns the output, using
 // no-HTML-escaping and sorted map keys so output is deterministic.
-func puncEncode(t *testing.T, clrs *jsoncolor.Colors, v interface{}) string {
+func puncEncode(t *testing.T, clrs *jsoncolor.Palette, v interface{}) string {
 	t.Helper()
 	buf := &bytes.Buffer{}
 	enc := jsoncolor.NewEncoder(buf)
 	enc.SetEscapeHTML(false)
 	enc.SetSortMapKeys(true)
 	enc.SetIndent("", "  ")
-	enc.SetColors(clrs)
+	enc.SetPalette(clrs)
 	require.NoError(t, enc.Encode(v))
 	return buf.String()
 }
 
 // TestEncode_Punc_OnlyPunc verifies the backward-compatible behavior: when only
-// Colors.Punc is set, all punctuation ([ ] { } , :) is colored with Punc.
+// Palette.Punc is set, all punctuation ([ ] { } , :) is colored with Punc.
 func TestEncode_Punc_OnlyPunc(t *testing.T) {
 	const punc = "\x1b[1m" // bold
-	clrs := &jsoncolor.Colors{Punc: colors.Raw(punc, colors.Reset)}
+	clrs := &jsoncolor.Palette{Punc: colors.Raw(punc, colors.Reset)}
 
 	// Object inside an array exercises [ ] { } , and : .
 	v := []interface{}{
@@ -699,7 +699,7 @@ func TestEncode_Punc_GranularOverride(t *testing.T) {
 		brackets = "\x1b[31m" // red (override for [ ])
 		reset    = "\x1b[0m"
 	)
-	clrs := &jsoncolor.Colors{
+	clrs := &jsoncolor.Palette{
 		Punc:     colors.Raw(punc, colors.Reset),
 		Brackets: colors.Raw(brackets, colors.Reset),
 	}
@@ -733,7 +733,7 @@ func TestEncode_Punc_AllGranular(t *testing.T) {
 		colon    = "\x1b[34m" // :
 		reset    = "\x1b[0m"
 	)
-	clrs := &jsoncolor.Colors{
+	clrs := &jsoncolor.Palette{
 		// Punc deliberately unset; every class has its own color.
 		Brackets: colors.Raw(brackets, colors.Reset),
 		Braces:   colors.Raw(braces, colors.Reset),
@@ -861,10 +861,10 @@ func TestEncode_NilEmbeddedStructPointer(t *testing.T) {
 
 	palettes := []struct {
 		name string
-		clrs *jsoncolor.Colors
+		clrs *jsoncolor.Palette
 	}{
 		{name: "nocolor", clrs: nil},
-		{name: "color", clrs: jsoncolor.DefaultColors()},
+		{name: "color", clrs: jsoncolor.DefaultPalette()},
 	}
 
 	for i, v := range values {
@@ -883,7 +883,7 @@ func TestEncode_NilEmbeddedStructPointer(t *testing.T) {
 
 					buf := &bytes.Buffer{}
 					enc := jsoncolor.NewEncoder(buf)
-					enc.SetColors(pal.clrs)
+					enc.SetPalette(pal.clrs)
 					if indent {
 						enc.SetIndent("", "  ")
 					}
@@ -1087,12 +1087,12 @@ var emptyColorValue = map[string]interface{}{
 	"nested": []interface{}{1, "x", map[string]interface{}{"y": false}},
 }
 
-func encodeWith(t *testing.T, clrs *jsoncolor.Colors, indent bool, v interface{}) string {
+func encodeWith(t *testing.T, clrs *jsoncolor.Palette, indent bool, v interface{}) string {
 	t.Helper()
 	buf := &bytes.Buffer{}
 	enc := jsoncolor.NewEncoder(buf)
 	enc.SetSortMapKeys(true)
-	enc.SetColors(clrs)
+	enc.SetPalette(clrs)
 	if indent {
 		enc.SetIndent("", "  ")
 	}
@@ -1108,7 +1108,7 @@ func TestEncode_EmptyColors_NoReset(t *testing.T) {
 	for _, indent := range []bool{false, true} {
 		t.Run(fmt.Sprintf("indent=%v", indent), func(t *testing.T) {
 			want := encodeWith(t, nil, indent, emptyColorValue)
-			got := encodeWith(t, &jsoncolor.Colors{}, indent, emptyColorValue)
+			got := encodeWith(t, &jsoncolor.Palette{}, indent, emptyColorValue)
 			require.Equal(t, want, got)
 			require.NotContains(t, got, "\x1b[")
 		})
@@ -1123,7 +1123,7 @@ func TestEncode_PartialColors_OnlySetFieldsEmit(t *testing.T) {
 		green = "\x1b[32m"
 		reset = "\x1b[0m"
 	)
-	clrs := &jsoncolor.Colors{String: colors.Raw(green, colors.Reset)}
+	clrs := &jsoncolor.Palette{String: colors.Raw(green, colors.Reset)}
 	got := encodeWith(t, clrs, false, emptyColorValue)
 
 	// Strip the string coloring and the result must equal the plain output.
@@ -1136,11 +1136,11 @@ func TestEncode_PartialColors_OnlySetFieldsEmit(t *testing.T) {
 	require.Equal(t, 4, strings.Count(got, green), "str, tm (falls back to String), nested x, and v inside raw")
 }
 
-// TestEncode_DefaultColors_NoPuncReset verifies that DefaultColors, whose
+// TestEncode_DefaultPalette_NoPuncReset verifies that DefaultPalette, whose
 // Punc is intentionally empty, emits no reset after punctuation.
-func TestEncode_DefaultColors_NoPuncReset(t *testing.T) {
+func TestEncode_DefaultPalette_NoPuncReset(t *testing.T) {
 	const reset = "\x1b[0m"
-	got := encodeWith(t, jsoncolor.DefaultColors(), false, map[string]interface{}{"a": 1, "b": []interface{}{true}})
+	got := encodeWith(t, jsoncolor.DefaultPalette(), false, map[string]interface{}{"a": 1, "b": []interface{}{true}})
 	for _, punc := range []string{"{", "}", "[", "]", ",", ":"} {
 		require.NotContains(t, got, punc+reset, "bare reset after %q in %q", punc, got)
 	}
@@ -1185,15 +1185,15 @@ func TestEncode_TrustedMalformedRawMessage_NoDepthLeak(t *testing.T) {
 }
 
 // TestEncode_NilBytes_SingleColor verifies that a nil []byte is a single null
-// token colored by Colors.Null alone, and a non-nil []byte a single bytes
-// token colored by Colors.Bytes alone, with exactly one reset each.
+// token colored by Palette.Null alone, and a non-nil []byte a single bytes
+// token colored by Palette.Bytes alone, with exactly one reset each.
 func TestEncode_NilBytes_SingleColor(t *testing.T) {
 	const reset = "\x1b[0m"
-	clrs := &jsoncolor.Colors{Bytes: colors.Raw("B", colors.Reset), Null: colors.Raw("N", colors.Reset)}
+	clrs := &jsoncolor.Palette{Bytes: colors.Raw("B", colors.Reset), Null: colors.Raw("N", colors.Reset)}
 
 	buf := &bytes.Buffer{}
 	enc := jsoncolor.NewEncoder(buf)
-	enc.SetColors(clrs)
+	enc.SetPalette(clrs)
 
 	require.NoError(t, enc.Encode(struct{ B []byte }{}))
 	require.Equal(t, `{"B":Nnull`+reset+"}\n", buf.String())
@@ -1221,7 +1221,7 @@ func TestEncode_RawMessageLineTerminators(t *testing.T) {
 	require.NoError(t, enc.Encode(raw))
 	require.Equal(t, want+"\n", buf.String())
 
-	got, err = jsoncolor.Append(nil, raw, 0, jsoncolor.DefaultColors(), nil)
+	got, err = jsoncolor.Append(nil, raw, 0, jsoncolor.DefaultPalette(), nil)
 	require.NoError(t, err)
 	require.NotContains(t, string(got), "\u2028")
 	require.NotContains(t, string(got), "\u2029")
@@ -1276,13 +1276,13 @@ func TestAppend_RawMessageInSpareCapacity(t *testing.T) {
 		for _, tc := range []struct {
 			name  string
 			flags jsoncolor.AppendFlags
-			clrs  *jsoncolor.Colors
+			clrs  *jsoncolor.Palette
 			ind   *jsoncolor.Indenter
 		}{
 			{"plain", 0, nil, nil},
 			{"trusted", jsoncolor.TrustRawMessage, nil, nil},
 			{"html", jsoncolor.EscapeHTML, nil, nil},
-			{"colors", 0, jsoncolor.DefaultColors(), nil},
+			{"colors", 0, jsoncolor.DefaultPalette(), nil},
 			{"indent", 0, nil, jsoncolor.NewIndenter("", "  ")},
 		} {
 			want, err := jsoncolor.Append(nil, jsoncolor.RawMessage(in), tc.flags, tc.clrs, tc.ind)
@@ -1537,7 +1537,7 @@ func TestMarshal_MapNaNKey(t *testing.T) {
 			enc := jsoncolor.NewEncoder(&buf)
 			enc.SetSortMapKeys(sorted)
 			if colors {
-				enc.SetColors(jsoncolor.DefaultColors())
+				enc.SetPalette(jsoncolor.DefaultPalette())
 			}
 			require.NoError(t, enc.Encode(m))
 			got := buf.String()
@@ -1997,7 +1997,7 @@ func TestMarshal_ShallowPointerCycle(t *testing.T) {
 
 			var buf bytes.Buffer
 			enc := jsoncolor.NewEncoder(&buf)
-			enc.SetColors(jsoncolor.DefaultColors())
+			enc.SetPalette(jsoncolor.DefaultPalette())
 			enc.SetIndent("", "  ")
 			require.ErrorAs(t, enc.Encode(tc.v), &uv)
 			require.Equal(t, "encountered a cycle via "+tc.wantVia, uv.Str)

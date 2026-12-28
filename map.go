@@ -89,7 +89,7 @@ func memberToken(k reflect.Value) string {
 // Append into the error encoding/json returns. start is where that Append's output
 // began. encoding/json reports the offset in its compact output, just past
 // the map's '{', so color codes and indentation are not counted.
-func finishError(err error, start int, clrs *Colors, indentr *Indenter) error {
+func finishError(err error, start int, clrs *Palette, indentr *Indenter) error {
 	if de, ok := err.(*depthError); ok { //nolint:errorlint // internal type, never wrapped
 		if de.syntax != nil {
 			// A syntax error in a method's output, at its offset in the
@@ -464,7 +464,7 @@ func truncatePointer(s string, n int) string {
 
 // colorMarks returns the prefixes and suffixes of the colors in clrs, without
 // the empty ones.
-func colorMarks(clrs *Colors) []string {
+func colorMarks(clrs *Palette) []string {
 	if clrs == nil {
 		return nil
 	}
@@ -503,7 +503,7 @@ func colorMarkLen(b []byte, marks []string) int {
 // before the closing '}' or ']', which follows a value rather than '{',
 // '[' or ','. What clrs adds is found by its text, so if a color's prefix or
 // suffix is itself JSON, such as "[", the length is wrong.
-func compactLen(b []byte, clrs *Colors, indentr *Indenter) int {
+func compactLen(b []byte, clrs *Palette, indentr *Indenter) int {
 	indented := indentr.enabled()
 	marks := colorMarks(clrs)
 	n, depth := 0, 0

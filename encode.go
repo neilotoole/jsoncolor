@@ -221,7 +221,7 @@ func (e encoder) encodeKey(b []byte, p unsafe.Pointer) ([]byte, error) {
 	return e.appendKey(b, *(*string)(p)), nil
 }
 
-// appendKey appends the object key k, colored by Colors.Key when set.
+// appendKey appends the object key k, colored by Palette.Key when set.
 // Encoding a string cannot fail, so there is no error to return.
 func (e encoder) appendKey(b []byte, k string) []byte {
 	if e.clrs == nil || e.clrs.Key.IsZero() {
@@ -239,7 +239,7 @@ func (e encoder) appendKey(b []byte, k string) []byte {
 
 // doEncodeString appends the string at p, quoted and escaped, with no color.
 // It is encodeString with the palette masked off; callers that want a color
-// other than Colors.String, such as appendKey, wrap it themselves.
+// other than Palette.String, such as appendKey, wrap it themselves.
 func (e encoder) doEncodeString(b []byte, p unsafe.Pointer) []byte {
 	e.clrs = nil
 	b, _ = e.encodeString(b, p)
@@ -247,7 +247,7 @@ func (e encoder) doEncodeString(b []byte, p unsafe.Pointer) []byte {
 }
 
 // encodeString appends the string at p, quoted and escaped, colored by
-// Colors.String when set. The escape loop lives here rather than in a helper
+// Palette.String when set. The escape loop lives here rather than in a helper
 // so that string values, the most common leaf, reach it in a single call
 // from the codec; encoding a string cannot fail.
 func (e encoder) encodeString(b []byte, p unsafe.Pointer) ([]byte, error) {
@@ -398,7 +398,7 @@ func (e encoder) encodeString(b []byte, p unsafe.Pointer) ([]byte, error) {
 // map keys require. The value is encoded without color, and the quoted
 // result is colored as a whole by color(e.clrs), if that is set, so that no
 // color codes end up inside the string. See issue #94.
-func (e encoder) encodeToString(b []byte, p unsafe.Pointer, encode encodeFunc, color func(*Colors) *Color) ([]byte, error) {
+func (e encoder) encodeToString(b []byte, p unsafe.Pointer, encode encodeFunc, color func(*Palette) *Color) ([]byte, error) {
 	clrs := e.clrs
 	e.clrs, e.puncClrs = nil, nil
 

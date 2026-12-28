@@ -93,8 +93,8 @@ func wrapValues() map[string]any {
 
 // markedPalette returns a palette in which each field's color is marked with
 // the field's name: \x01Name\x02 before a token and \x03Name\x04 after it.
-func markedPalette() *jsoncolor.Colors {
-	palette := new(jsoncolor.Colors)
+func markedPalette() *jsoncolor.Palette {
+	palette := new(jsoncolor.Palette)
 	v := reflect.ValueOf(palette).Elem()
 	for i := range v.NumField() {
 		name := v.Type().Field(i).Name
@@ -103,7 +103,7 @@ func markedPalette() *jsoncolor.Colors {
 	return palette
 }
 
-// coloredToken is a token in the output, and the field of Colors that it was
+// coloredToken is a token in the output, and the field of Palette that it was
 // written with.
 type coloredToken struct {
 	color, token string
@@ -135,13 +135,13 @@ func cutColored(t *testing.T, out string) (tokens []coloredToken, plain string) 
 }
 
 // encodeOpts returns v encoded with the given settings.
-func encodeOpts(t *testing.T, clrs *jsoncolor.Colors, html bool, indent string, v any) string {
+func encodeOpts(t *testing.T, clrs *jsoncolor.Palette, html bool, indent string, v any) string {
 	t.Helper()
 	var buf bytes.Buffer
 	enc := jsoncolor.NewEncoder(&buf)
 	enc.SetEscapeHTML(html)
 	enc.SetIndent("", indent)
-	enc.SetColors(clrs)
+	enc.SetPalette(clrs)
 	require.NoError(t, enc.Encode(v))
 	return buf.String()
 }
@@ -167,7 +167,7 @@ func TestEncode_ColorWraps(t *testing.T) {
 }
 
 // TestEncode_ColorWraps_AllFields checks that wrapValues has a token for each
-// field of Colors but Punc, which is only used in place of an unset field;
+// field of Palette but Punc, which is only used in place of an unset field;
 // see TestEncode_Punc_OnlyPunc.
 func TestEncode_ColorWraps_AllFields(t *testing.T) {
 	seen := map[string]bool{}
@@ -177,14 +177,14 @@ func TestEncode_ColorWraps_AllFields(t *testing.T) {
 			seen[tok.color] = true
 		}
 	}
-	fields := reflect.TypeFor[jsoncolor.Colors]()
+	fields := reflect.TypeFor[jsoncolor.Palette]()
 	for i := range fields.NumField() {
 		name := fields.Field(i).Name
 		require.Equal(t, name != "Punc", seen[name], name)
 	}
 }
 
-// wantColors returns the fields of Colors that tok may have, in the entry
+// wantColors returns the fields of Palette that tok may have, in the entry
 // name of wrapValues.
 func wantColors(name string, tok coloredToken) []string {
 	quoted := strings.HasPrefix(tok.token, `"`)
@@ -225,7 +225,7 @@ func wantColors(name string, tok coloredToken) []string {
 // TestEncode_ColorNoSuffix checks that a color without a suffix writes
 // nothing after its token.
 func TestEncode_ColorNoSuffix(t *testing.T) {
-	clrs := &jsoncolor.Colors{Key: colors.Raw("K", ""), Number: colors.Raw("N", ""), String: colors.Raw("S", "")}
+	clrs := &jsoncolor.Palette{Key: colors.Raw("K", ""), Number: colors.Raw("N", ""), String: colors.Raw("S", "")}
 	require.Equal(t, "{K\"a\":[N1,S\"b\",S\"longer string\"]}\n",
 		encodeWith(t, clrs, false, map[string]any{"a": []any{1, "b", "longer string"}}))
 }
@@ -233,7 +233,7 @@ func TestEncode_ColorNoSuffix(t *testing.T) {
 // TestEncode_ColorKeepsBackground checks that JSON in colors from SGR
 // doesn't turn off the background it is written on (#75).
 func TestEncode_ColorKeepsBackground(t *testing.T) {
-	clrs := &jsoncolor.Colors{Key: colors.SGR(34, 1), Number: colors.SGR(36)}
+	clrs := &jsoncolor.Palette{Key: colors.SGR(34, 1), Number: colors.SGR(36)}
 	require.Equal(t, "{\x1b[34;1m\"a\"\x1b[39;22m:\x1b[36m1\x1b[39m}\n",
 		encodeWith(t, clrs, false, map[string]int{"a": 1}))
 }
@@ -245,8 +245,8 @@ func TestEncode_ColorErrorOffset(t *testing.T) {
 	_, wantErr := jsoncolor.Append(nil, v, 0, nil, nil)
 	require.ErrorContains(t, wantErr, "after offset")
 
-	for name, clrs := range map[string]*jsoncolor.Colors{
-		"default": jsoncolor.DefaultColors(),
+	for name, clrs := range map[string]*jsoncolor.Palette{
+		"default": jsoncolor.DefaultPalette(),
 		"marked":  markedPalette(),
 		"plain_text": {
 			Number: colors.Raw("\x1b[36m", ">"), String: colors.Raw("<", ">>"), Null: colors.Raw("<<", ""),

@@ -13,7 +13,7 @@ import (
 )
 
 // Colors encapsulates JSON color output, using fatih/color elements.
-// It can be converted to a jsoncolor.Colors using ToCoreColors.
+// It can be converted to a jsoncolor.Palette using ToCoreColors.
 type Colors struct {
 	// Bool is the color for boolean values.
 	Bool *color.Color
@@ -60,13 +60,13 @@ func DefaultColors() *Colors {
 	}
 }
 
-// ToCoreColors converts clrs to a core jsoncolor.Colors instance.
-func ToCoreColors(clrs *Colors) *jsoncolor.Colors {
+// ToCoreColors converts clrs to a core jsoncolor.Palette instance.
+func ToCoreColors(clrs *Colors) *jsoncolor.Palette {
 	if clrs == nil {
 		return nil
 	}
 
-	return &jsoncolor.Colors{
+	return &jsoncolor.Palette{
 		Null:          ToCoreColor(clrs.Null),
 		Bool:          ToCoreColor(clrs.Bool),
 		Number:        ToCoreColor(clrs.Number),

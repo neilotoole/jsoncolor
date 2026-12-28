@@ -522,7 +522,7 @@ func TestMarshal_EmbedFallbackMatchesStdlib(t *testing.T) {
 
 			// Colored, the output is the same but for the colors, and
 			// the catch-all's keys are colored like the others.
-			colored, err := jsoncolor.Append(nil, v, jsoncolor.EscapeHTML|jsoncolor.SortMapKeys, jsoncolor.DefaultColors(), nil)
+			colored, err := jsoncolor.Append(nil, v, jsoncolor.EscapeHTML|jsoncolor.SortMapKeys, jsoncolor.DefaultPalette(), nil)
 			require.NoError(t, err)
 			want, _ = stdjson.Marshal(v)
 			require.Equal(t, string(want), ansiRe.ReplaceAllString(string(colored), ""))
@@ -1124,7 +1124,7 @@ func TestMarshal_OmitZeroMatchesStdlib(t *testing.T) {
 
 			var buf bytes.Buffer
 			enc := jsoncolor.NewEncoder(&buf)
-			enc.SetColors(jsoncolor.DefaultColors())
+			enc.SetPalette(jsoncolor.DefaultPalette())
 			enc.SetIndent("", "  ")
 			require.NoError(t, enc.Encode(tc.v))
 			require.Equal(t, string(want)+"\n", ansiRE.ReplaceAllString(buf.String(), ""), "colored Encoder")

@@ -238,7 +238,7 @@ func TestMarshal_MapKeysMatchStdlib(t *testing.T) {
 			want, wantErr = stdjson.MarshalIndent(tc.v, "", "  ")
 			var buf bytes.Buffer
 			enc := jsoncolor.NewEncoder(&buf)
-			enc.SetColors(jsoncolor.DefaultColors())
+			enc.SetPalette(jsoncolor.DefaultPalette())
 			enc.SetIndent("", "  ")
 			gotErr = enc.Encode(tc.v)
 			got = bytes.TrimSuffix([]byte(methodANSI.ReplaceAllString(buf.String(), "")), []byte("\n"))
@@ -350,10 +350,10 @@ func TestEncode_StringOptionColor(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, string(want), string(got))
 
-	clrs := jsoncolor.DefaultColors()
+	clrs := jsoncolor.DefaultPalette()
 	var buf bytes.Buffer
 	enc := jsoncolor.NewEncoder(&buf)
-	enc.SetColors(clrs)
+	enc.SetPalette(clrs)
 	require.NoError(t, enc.Encode(v))
 	out := buf.String()
 	require.NotContains(t, out, `\u001b`)
@@ -548,7 +548,7 @@ func TestMarshal_DepthMatchesStdlib(t *testing.T) {
 			want, wantErr = stdjson.MarshalIndent(tc.v, ">", "")
 			var buf bytes.Buffer
 			enc := jsoncolor.NewEncoder(&buf)
-			enc.SetColors(jsoncolor.DefaultColors())
+			enc.SetPalette(jsoncolor.DefaultPalette())
 			enc.SetIndent(">", "")
 			gotErr = enc.Encode(tc.v)
 			got = bytes.TrimSuffix([]byte(methodANSI.ReplaceAllString(buf.String(), "")), []byte("\n"))
@@ -665,7 +665,7 @@ func TestMarshal_PointerShapedArrays(t *testing.T) {
 
 		var buf bytes.Buffer
 		enc := jsoncolor.NewEncoder(&buf)
-		enc.SetColors(jsoncolor.DefaultColors())
+		enc.SetPalette(jsoncolor.DefaultPalette())
 		require.NoError(t, enc.Encode(v))
 		require.Equal(t, string(want)+"\n", methodANSI.ReplaceAllString(buf.String(), ""))
 	}

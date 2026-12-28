@@ -40,12 +40,12 @@ type codec struct {
 // effect, the color palette, and the indenter. It is passed by value to
 // every encodeFunc. A nil clrs selects the colorless fast paths; a nil or
 // disabled indentr produces compact output. puncClrs is clrs, or nil if clrs
-// doesn't color punctuation, as DefaultColors doesn't, so that writing it
+// doesn't color punctuation, as DefaultPalette doesn't, so that writing it
 // takes no more than a nil check.
 type encoder struct {
 	flags    AppendFlags
-	clrs     *Colors
-	puncClrs *Colors
+	clrs     *Palette
+	puncClrs *Palette
 	indentr  *Indenter
 }
 
@@ -342,7 +342,7 @@ func constructIntKeyEncodeFunc(t reflect.Type, seen structTypeCache) encodeFunc 
 // encode as a JSON string colored by color (see encodeToString). When
 // nilPtr is set, the value is a pointer, and a nil pointer is written as
 // null, not quoted, as encoding/json does for the "string" option.
-func constructStringEncodeFunc(encode encodeFunc, color func(*Colors) *Color, nilPtr bool) encodeFunc {
+func constructStringEncodeFunc(encode encodeFunc, color func(*Palette) *Color, nilPtr bool) encodeFunc {
 	if nilPtr {
 		return func(e encoder, b []byte, p unsafe.Pointer) ([]byte, error) {
 			if *(*unsafe.Pointer)(p) == nil {
@@ -356,10 +356,10 @@ func constructStringEncodeFunc(encode encodeFunc, color func(*Colors) *Color, ni
 	}
 }
 
-func keyColor(c *Colors) *Color    { return &c.Key }
-func numberColor(c *Colors) *Color { return &c.Number }
-func boolColor(c *Colors) *Color   { return &c.Bool }
-func stringColor(c *Colors) *Color { return &c.String }
+func keyColor(c *Palette) *Color    { return &c.Key }
+func numberColor(c *Palette) *Color { return &c.Number }
+func boolColor(c *Palette) *Color   { return &c.Bool }
+func stringColor(c *Palette) *Color { return &c.String }
 
 func constructArrayCodec(t reflect.Type, seen structTypeCache, canAddr bool) codec {
 	e := t.Elem()

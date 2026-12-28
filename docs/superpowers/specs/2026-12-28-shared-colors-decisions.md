@@ -9,7 +9,7 @@ change in review.
 |---|---|---|---|
 | 1 | One shared package, `jsoncolor/colors`, for the root package and `jsoncolor/v2` | Maintainer | They will be used side by side |
 | 2 | Require `encoding/json/v2` from v0.12.0 | Maintainer | Removes a second mode to build, test and document |
-| 3 | `jsoncolor.Colors`, `Color` and `DefaultColors` stay, as permanent aliases | Maintainer | Most callers need one import |
+| 3 | `jsoncolor.Colors`, `Color` and `DefaultColors` stay, as permanent aliases (two were later renamed, see 19 and 20) | Maintainer | Most callers need one import |
 | 4 | `fatihcolor`'s output changes to matching endings | Maintainer | Its users get the #75 fix without changing code |
 | 5 | Up to 5% slower is acceptable, with one round of optimization | Maintainer | Benchmarks can be revisited |
 | 6 | One draft PR of separate commits, each reviewed by Claude and Codex for at most two rounds | Maintainer | |
@@ -17,14 +17,19 @@ change in review.
 | 8 | An empty prefix gives the zero `Color`, whatever the suffix | | Otherwise a color could write an ending with no beginning (as in #54), and fallbacks such as `Comma` to `Punc` would be ambiguous |
 | 9 | `Raw` takes both ends, with no default suffix | | "None given" and "none wanted" can't be confused |
 | 10 | `SGR` falls back to `Reset` for a code it can't undo | | Clearing too much is safer than leaking a style |
-| 11 | `DefaultColors` keeps `\x1b[0m` | | Its output is unchanged, so golden files are too |
+| 11 | The default palette keeps `\x1b[0m` | | Its output is unchanged, so golden files are too |
 | 12 | The root package gets no wrappers for `SGR` and `Raw` | | One home for each function; adding them later is compatible |
-| 13 | `colors.Colors` doesn't embed json/v2's `Options` yet | | Only `jsoncolor/v2` needs it, and adding it later is compatible for keyed literals |
+| 13 | `colors.Palette` doesn't embed json/v2's `Options` yet | | Only `jsoncolor/v2` needs it, and adding it later is compatible for keyed literals |
 | 14 | The fallback rules stay unexported, with the encoder | | `jsoncolor/v2` is to share the encoder, so there is one copy |
 | 15 | The `goexperiment.jsonv2` build tags are removed too | | If Go retires the experiment, files that need its tag would silently leave the build |
 | 16 | An error's offset leaves out the palette's own prefixes and suffixes, found by their text | | They can now be anything, not only `ESC [ ... m`. A color whose text is itself JSON, such as `Raw("[", "]")`, still gives a wrong offset, as it did before |
 | 17 | Stop optimizing after one round | Maintainer | Colored punctuation is still slower than the 5% target; see below |
 | 18 | The README advises `Raw` with `\x1b[0m` on Windows consoles without virtual terminal processing | | go-colorable, which translates codes there, handles only some of the codes that `SGR` ends with |
+| 19 | The palette type is `Palette`, not `Colors`, in `colors` and in the root package | Maintainer | `colors.Colors` repeats itself, and `Palette` says what it is |
+| 20 | `DefaultColors` is renamed `DefaultPalette`, and `Encoder.SetColors` is renamed `Encoder.SetPalette` | Maintainer | To match the type's name |
+| 21 | The package is `colors`, not `color` | | `color` would clash with `fatih/color` and `image/color`, and with variables named `color` |
+| 22 | The root package's former names, `Colors`, `DefaultColors` and `Encoder.SetColors`, stay as deprecated ones. `colors` and `jsoncolor/v2` don't get them | Maintainer | Code that uses only the default palette needs no change to upgrade |
+| 23 | `DefaultColors` has no `go:fix` directive; the other two do | Maintainer | With it on all three, Go 1.27's `go fix` changes nothing in a file that has `SetColors(DefaultColors())` |
 
 ## Reviews
 
@@ -51,8 +56,8 @@ should be run on a quiet machine before the release.
 | Output | Change |
 |---|---|
 | Plain | -0.1% to +2.2% |
-| `DefaultColors` | +1.3% to +4.3% |
-| `DefaultColors` with `Punc` set | +4.9% to +21.1% |
+| Default palette | +1.3% to +4.3% |
+| Default palette with `Punc` set | +4.9% to +21.1% |
 
 Before the last commit, colored output was at +5% to +30%. What remains for
 colored punctuation is a function call for each character, which v0.11.1

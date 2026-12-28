@@ -21,7 +21,7 @@
 1. A package `github.com/neilotoole/jsoncolor/colors` owns the palette types.
    The root package aliases them, and `jsoncolor/v2` will too.
 2. A `Color` holds what is written before a token and what is written after.
-3. `DefaultColors` output stays byte for byte the same.
+3. The default palette's output stays byte for byte the same.
 4. jsoncolor requires `encoding/json/v2`. `GOEXPERIMENT=nojsonv2` is no
    longer supported.
 
@@ -47,16 +47,18 @@ func (c Color) Prefix() string
 func (c Color) Suffix() string
 func (c Color) IsZero() bool
 
-type Colors struct{ Null, Bool, Number /* ... */ Color }
-func Default() *Colors
+type Palette struct{ Null, Bool, Number /* ... */ Color }
+func Default() *Palette
 ```
 
 ```go
 package jsoncolor
 
 type Color = colors.Color
-type Colors = colors.Colors
-func DefaultColors() *Colors { return colors.Default() }
+type Palette = colors.Palette
+func DefaultPalette() *Palette { return colors.Default() }
+
+// Deprecated: the former names, Colors, DefaultColors and Encoder.SetColors.
 ```
 
 - **`Raw`** writes the bytes given. An empty suffix means no ending. An empty
@@ -74,10 +76,10 @@ func DefaultColors() *Colors { return colors.Default() }
 - **The palette's fallbacks** (`Comma` and its like to `Punc`,
   `TextMarshaler` to `String`) are applied by the encoder, in the root
   package, which `jsoncolor/v2` is to share. They aren't exported.
-- **The json/v2 option.** The v2 design (see below) makes `*Colors` itself
-  the `WithColors` option, which needs `Colors` to embed json/v2's
+- **The json/v2 option.** The v2 design (see below) makes the palette itself
+  the `WithColors` option, which needs `Palette` to embed json/v2's
   `Options`. An alias can't add that, so `jsoncolor/v2` will add it to
-  `colors.Colors`, which then imports `encoding/json/v2`: through an
+  `colors.Palette`, which then imports `encoding/json/v2`: through an
   unexported alias, `type options = Options`, so that it isn't an exported
   field. Go 1.27's json/v2 panics on an option it doesn't know, so
   `jsoncolor/v2` still has to take the palette out before it calls json/v2.
@@ -89,12 +91,15 @@ The v2 design is a draft on the unmerged `jsoncolor-jsonv2` branches:
 
 | Before | After |
 |---|---|
+| `jsoncolor.Colors` | `jsoncolor.Palette` |
+| `jsoncolor.DefaultColors` | `jsoncolor.DefaultPalette` |
+| `Encoder.SetColors` | `Encoder.SetPalette` |
 | `jsoncolor.Color("\x1b[36m")` | `colors.SGR(36)`, or `colors.Raw("\x1b[36m", colors.Reset)` for the same bytes as before |
 | `jsoncolor.Color{}` | unchanged |
 | `len(c) == 0` | `c.IsZero()` |
 | `string(c)`, `[]byte(c)` | `c.Prefix()`, `[]byte(c.Prefix())` |
 
-`Colors`, `DefaultColors` and `Encoder.SetColors` are used as before.
+The first three are optional: the old names still work, but are deprecated.
 
 ## Approaches considered
 

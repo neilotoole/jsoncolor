@@ -51,7 +51,7 @@ func TestMarshal_OmitZeroIsZeroReceiverOutlives(t *testing.T) {
 	marshalers := map[string]func(any) ([]byte, error){
 		"Marshal": jsoncolor.Marshal,
 		"colored": func(v any) ([]byte, error) {
-			return jsoncolor.Append(nil, v, jsoncolor.SortMapKeys, jsoncolor.DefaultColors(), nil)
+			return jsoncolor.Append(nil, v, jsoncolor.SortMapKeys, jsoncolor.DefaultPalette(), nil)
 		},
 		"indented": func(v any) ([]byte, error) { return jsoncolor.MarshalIndent(v, "", "  ") },
 	}
@@ -385,7 +385,7 @@ func TestFormatOptionFails(t *testing.T) {
 
 	var buf bytes.Buffer
 	enc := jsoncolor.NewEncoder(&buf)
-	enc.SetColors(jsoncolor.DefaultColors())
+	enc.SetPalette(jsoncolor.DefaultPalette())
 	enc.SetIndent("", "  ")
 	require.ErrorAs(t, enc.Encode([]any{1, outer{}}), &uve)
 	require.Empty(t, buf.String())
@@ -660,10 +660,10 @@ func TestMarshal_TimeOutOfRange(t *testing.T) {
 			"pointer-key": map[*time.Time]int{&tt: 1},
 			"any-key":     map[any]int{tt: 1},
 		} {
-			for _, clrs := range []*jsoncolor.Colors{nil, jsoncolor.DefaultColors()} {
+			for _, clrs := range []*jsoncolor.Palette{nil, jsoncolor.DefaultPalette()} {
 				msg := tc.name + "/" + name + ", colors " + strconv.FormatBool(clrs != nil)
 				enc := jsoncolor.NewEncoder(new(discard))
-				enc.SetColors(clrs)
+				enc.SetPalette(clrs)
 				err := enc.Encode(v)
 				var me *jsoncolor.MarshalerError
 				require.ErrorAs(t, err, &me, msg)
@@ -697,16 +697,16 @@ func TestMarshal_TimeDefinedPointerKey(t *testing.T) {
 }
 
 // TestMarshal_TimeColored checks that a time.Time is still colored with
-// Colors.Time.
+// Palette.Time.
 func TestMarshal_TimeColored(t *testing.T) {
-	clrs := &jsoncolor.Colors{Time: colors.Raw("\x1b[35m", colors.Reset)}
+	clrs := &jsoncolor.Palette{Time: colors.Raw("\x1b[35m", colors.Reset)}
 	b, err := jsoncolor.Marshal(time.Date(2000, 1, 2, 3, 4, 5, 6, time.UTC))
 	require.NoError(t, err)
 	require.Equal(t, `"2000-01-02T03:04:05.000000006Z"`, string(b))
 
 	w := new(recorder)
 	enc := jsoncolor.NewEncoder(w)
-	enc.SetColors(clrs)
+	enc.SetPalette(clrs)
 	require.NoError(t, enc.Encode(time.Date(2000, 1, 2, 3, 4, 5, 6, time.FixedZone("", 3600))))
 	require.Equal(t, "\x1b[35m\"2000-01-02T03:04:05.000000006+01:00\"\x1b[0m\n", string(w.b))
 }

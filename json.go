@@ -150,7 +150,7 @@ const (
 // The indentr argument controls indentation. Pass nil for compact output, or
 // construct an [Indenter] via [NewIndenter] to indent the output. The clrs
 // argument may be nil to disable colorization.
-func Append(b []byte, x interface{}, flags AppendFlags, clrs *Colors, indentr *Indenter) ([]byte, error) {
+func Append(b []byte, x interface{}, flags AppendFlags, clrs *Palette, indentr *Indenter) ([]byte, error) {
 	if x == nil {
 		return appendNull(b, clrs), nil
 	}
@@ -1146,15 +1146,15 @@ type Encoder struct {
 	writer  io.Writer
 	err     error
 	flags   AppendFlags
-	clrs    *Colors
+	clrs    *Palette
 	indentr *Indenter
 }
 
 // NewEncoder is documented at https://golang.org/pkg/encoding/json/#NewEncoder
 func NewEncoder(w io.Writer) *Encoder { return &Encoder{writer: w, flags: EscapeHTML | SortMapKeys} }
 
-// SetColors sets the colors for the encoder to use.
-func (enc *Encoder) SetColors(c *Colors) {
+// SetPalette sets the palette for the encoder to use. If c is nil, output isn't colored.
+func (enc *Encoder) SetPalette(c *Palette) {
 	enc.clrs = c
 }
 

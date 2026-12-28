@@ -6,12 +6,12 @@
 // [jsoncolor]: https://pkg.go.dev/github.com/neilotoole/jsoncolor
 package colors
 
-// Colors is a palette: the color for each kind of token in JSON output. A nil
-// or zero Colors gives plain output.
+// Palette has the color for each kind of token in JSON output. A nil or zero
+// Palette gives plain output.
 //
 // An encoder only reads the palette it is given, so one can be shared by
 // several, also at the same time, as long as nothing changes it meanwhile.
-type Colors struct {
+type Palette struct {
 	// Null is the color for JSON nil.
 	Null Color
 
@@ -76,8 +76,8 @@ type Colors struct {
 // Default returns a new palette, the default one.
 // These colors largely follow jq's default colorization,
 // with some deviation.
-func Default() *Colors {
-	return &Colors{
+func Default() *Palette {
+	return &Palette{
 		Null:   Raw("\x1b[2m", Reset),
 		Bool:   Raw("\x1b[1m", Reset),
 		Number: Raw("\x1b[36m", Reset),

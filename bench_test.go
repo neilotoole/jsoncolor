@@ -142,8 +142,8 @@ func newEncNeilotoole(w io.Writer, indent, color bool) encoder {
 	enc.SetEscapeHTML(true)
 
 	if color {
-		clrs := jsoncolor.DefaultColors()
-		enc.SetColors(clrs)
+		clrs := jsoncolor.DefaultPalette()
+		enc.SetPalette(clrs)
 	}
 
 	return enc
@@ -236,10 +236,10 @@ func BenchmarkEncode_EmbeddedPointer(b *testing.B) {
 
 	palettes := []struct {
 		name string
-		clrs *jsoncolor.Colors
+		clrs *jsoncolor.Palette
 	}{
 		{name: "nocolor", clrs: nil},
-		{name: "color", clrs: jsoncolor.DefaultColors()},
+		{name: "color", clrs: jsoncolor.DefaultPalette()},
 	}
 
 	for _, pal := range palettes {
@@ -247,7 +247,7 @@ func BenchmarkEncode_EmbeddedPointer(b *testing.B) {
 			b.Run(pal.name+"/"+val.name, func(b *testing.B) {
 				buf := &bytes.Buffer{}
 				enc := jsoncolor.NewEncoder(buf)
-				enc.SetColors(pal.clrs)
+				enc.SetPalette(pal.clrs)
 				b.ReportAllocs()
 				b.ResetTimer()
 				for n := 0; n < b.N; n++ {
@@ -435,13 +435,13 @@ func cmpShapes(tb testing.TB) []struct {
 // BenchmarkCmp encodes one value of each shape with the segmentio/encoding
 // upstream, with jsoncolor and no colors, with jsoncolor and an empty
 // palette (the colorized walk with nothing to color), and with jsoncolor and
-// DefaultColors. Reading the cells for one shape together separates the
+// DefaultPalette. Reading the cells for one shape together separates the
 // cost of the walk from the cost of the color bytes, and the upstream cell
 // shows how far the fork has drifted. Each call appends into a reused
 // buffer, so the numbers exclude output allocation.
 func BenchmarkCmp(b *testing.B) {
 	shapes := cmpShapes(b)
-	clrs := jsoncolor.DefaultColors()
+	clrs := jsoncolor.DefaultPalette()
 	for _, sh := range shapes {
 		b.Run(sh.name+"/segmentj", func(b *testing.B) {
 			var buf []byte
@@ -465,7 +465,7 @@ func BenchmarkCmp(b *testing.B) {
 		})
 		b.Run(sh.name+"/jc_empty", func(b *testing.B) {
 			var buf []byte
-			empty := &jsoncolor.Colors{}
+			empty := &jsoncolor.Palette{}
 			b.ReportAllocs()
 			for i := 0; i < b.N; i++ {
 				var err error

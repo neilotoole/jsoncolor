@@ -46,11 +46,11 @@ func TestToCoreColor_Disabled(t *testing.T) {
 
 func TestToCoreColors(t *testing.T) {
 	require.Nil(t, fatihcolor.ToCoreColors(nil))
-	require.Equal(t, &jsoncolor.Colors{}, fatihcolor.ToCoreColors(&fatihcolor.Colors{}))
+	require.Equal(t, &jsoncolor.Palette{}, fatihcolor.ToCoreColors(&fatihcolor.Colors{}))
 
 	var buf bytes.Buffer
 	enc := jsoncolor.NewEncoder(&buf)
-	enc.SetColors(fatihcolor.ToCoreColors(fatihcolor.DefaultColors()))
+	enc.SetPalette(fatihcolor.ToCoreColors(fatihcolor.DefaultColors()))
 	require.NoError(t, enc.Encode(map[string]any{"a": 1}))
 	require.Equal(t, "\x1b[1m{\x1b[22m\x1b[34;1m\"a\"\x1b[39;22m\x1b[1m:\x1b[22m\x1b[36m1\x1b[39m\x1b[1m}\x1b[22m\n", buf.String())
 }

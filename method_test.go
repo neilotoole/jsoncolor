@@ -212,11 +212,11 @@ func TestAppend_MethodAllocs(t *testing.T) {
 		for _, f := range []struct {
 			name  string
 			flags jsoncolor.AppendFlags
-			clrs  *jsoncolor.Colors
+			clrs  *jsoncolor.Palette
 			ind   bool
 		}{
 			{"plain", 0, nil, false},
-			{"color", 0, jsoncolor.DefaultColors(), false},
+			{"color", 0, jsoncolor.DefaultPalette(), false},
 			{"indent", 0, nil, true},
 			{"trusted", jsoncolor.TrustRawMessage, nil, false},
 		} {
@@ -259,8 +259,8 @@ func BenchmarkEncodeMethods(b *testing.B) {
 	}
 	for _, f := range []struct {
 		name string
-		clrs *jsoncolor.Colors
-	}{{"plain", nil}, {"color", jsoncolor.DefaultColors()}} {
+		clrs *jsoncolor.Palette
+	}{{"plain", nil}, {"color", jsoncolor.DefaultPalette()}} {
 		b.Run(f.name, func(b *testing.B) {
 			b.ReportAllocs()
 			buf := make([]byte, 0, 1<<16)

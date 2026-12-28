@@ -19,17 +19,17 @@ func TestDefault(t *testing.T) {
 	require.NotSame(t, a, b)
 	a.Number = a.String
 	require.Equal(t, b, colors.Default())
-	require.Equal(t, b, jsoncolor.DefaultColors())
+	require.Equal(t, b, jsoncolor.DefaultPalette())
 }
 
 // TestRootAliases checks that the root package takes this package's types.
 func TestRootAliases(t *testing.T) {
-	var palette *jsoncolor.Colors = colors.Default() //nolint:staticcheck // the type is the point
-	var _ colors.Color = jsoncolor.Color{}           //nolint:staticcheck // the type is the point
+	var palette *jsoncolor.Palette = colors.Default() //nolint:staticcheck // the type is the point
+	var _ colors.Color = jsoncolor.Color{}            //nolint:staticcheck // the type is the point
 
 	var buf bytes.Buffer
 	enc := jsoncolor.NewEncoder(&buf)
-	enc.SetColors(palette)
+	enc.SetPalette(palette)
 	require.NoError(t, enc.Encode(1))
 	require.Equal(t, "\x1b[36m1\x1b[0m\n", buf.String())
 }
@@ -55,7 +55,7 @@ func TestDefault_Output(t *testing.T) {
 	} {
 		var buf bytes.Buffer
 		enc := jsoncolor.NewEncoder(&buf)
-		enc.SetColors(colors.Default())
+		enc.SetPalette(colors.Default())
 		require.NoError(t, enc.Encode(tc.in))
 		require.Equal(t, tc.want+"\n", buf.String())
 	}
