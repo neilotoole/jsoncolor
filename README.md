@@ -61,7 +61,8 @@ func main() {
 
   // IsColorTerminal reports false when stdout is not a terminal,
   // e.g. when piped or redirected, or in an IDE run console.
-  // FORCE_COLOR overrides that, and NO_COLOR overrides both.
+  // FORCE_COLOR overrides that (but 0 or false turns color off),
+  // and NO_COLOR overrides both.
   if jsoncolor.IsColorTerminal(os.Stdout) {
     // Safe to use color
     out := colorable.NewColorable(os.Stdout) // needed for Windows
@@ -204,14 +205,15 @@ the same for 256-color or RGB codes on a terminal that may not support them.
 in the `colors` package, reports whether a writer is a color terminal;
 `jsoncolor.IsColorTerminal` calls it. It honors `NO_COLOR`, `FORCE_COLOR` and `TERM=dumb`, and
 returns false when output is piped or redirected; set `FORCE_COLOR` to colorize anyway, as in
-`FORCE_COLOR=1 jc | less -R`, unless `NO_COLOR` is set, which wins. `FORCE_COLOR=0` or `false`
-turns color off, as in the npm package
+`FORCE_COLOR=1 jc | less -R`, unless `NO_COLOR` is set and not empty, which wins.
+`FORCE_COLOR=0` or `false` turns color off, as in the npm package
 [`supports-color`](https://github.com/chalk/supports-color), though
-[force-color.org](https://force-color.org/) says any value forces color. An IDE's run console
-isn't a terminal: in JetBrains IDEs, enable *Emulate terminal in output console*. On Windows,
-when the environment doesn't decide, `IsColorTerminal` enables virtual terminal processing, and
-returns false on consoles that lack it; to color those anyway, set `FORCE_COLOR` and wrap stdout
-with [`colorable.NewColorable`](https://pkg.go.dev/github.com/mattn/go-colorable#NewColorable).
+[force-color.org](https://force-color.org/) says any value that isn't empty forces color. An
+IDE's run console isn't a terminal: in JetBrains IDEs, enable *Emulate terminal in output
+console*. On Windows, when the environment doesn't decide, `IsColorTerminal` enables virtual
+terminal processing, and returns false on consoles that lack it; to color those anyway, set
+`FORCE_COLOR` and wrap stdout with
+[`colorable.NewColorable`](https://pkg.go.dev/github.com/mattn/go-colorable#NewColorable).
 
 ### Helper for `fatih/color`
 
