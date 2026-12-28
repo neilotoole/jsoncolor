@@ -1,5 +1,3 @@
-//go:build goexperiment.jsonv2
-
 // Command v2-colormarshaler shows plain and colored output using the same
 // layout with stdlib's stdjson2.Marshal and jsoncolor's Marshal.
 package main
@@ -13,6 +11,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/neilotoole/jsoncolor/colors"
 	jsoncolor2 "github.com/neilotoole/jsoncolor/v2"
 )
 
@@ -25,11 +24,11 @@ func main() {
 		Addr   netip.Addr `json:"addr"`
 	}{stamp, stamp.Format(time.RFC3339Nano), []byte("jsoncolor"), netip.MustParseAddr("192.0.2.1")}
 
-	palette := jsoncolor2.DefaultColors()
-	palette.Time = jsoncolor2.Color("\x1b[35m")          // Magenta.
-	palette.String = jsoncolor2.Color("\x1b[32m")        // Green.
-	palette.Bytes = jsoncolor2.Color("\x1b[36m")         // Cyan.
-	palette.TextMarshaler = jsoncolor2.Color("\x1b[33m") // Yellow.
+	palette := jsoncolor2.DefaultPalette()
+	palette.Time = colors.SGR(35)          // Magenta.
+	palette.String = colors.SGR(32)        // Green.
+	palette.Bytes = colors.SGR(36)         // Cyan.
+	palette.TextMarshaler = colors.SGR(33) // Yellow.
 	opts := stdjson2.JoinOptions(jsontext.WithIndent("  "), stdjson2.Deterministic(true))
 
 	// Stdlib writes plain JSON with the shared layout.
@@ -37,13 +36,13 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	if _, err := fmt.Fprintln(os.Stdout, string(plain)); err != nil {
+	if _, err = fmt.Fprintln(os.Stdout, string(plain)); err != nil {
 		log.Fatal(err)
 	}
 
 	// jsoncolor's Marshal sees the Go values, so it colors by type, as
 	// jsoncolor v1 does: time, text, digest, and addr each differ.
-	typed, err := jsoncolor2.Marshal(value, opts, jsoncolor2.WithColors(palette))
+	typed, err := jsoncolor2.Marshal(value, opts, jsoncolor2.WithPalette(palette))
 	if err != nil {
 		log.Fatal(err)
 	}

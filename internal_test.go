@@ -1287,6 +1287,9 @@ func TestColorMarks(t *testing.T) {
 	v := reflect.ValueOf(clrs).Elem()
 	var want []string
 	for i := range v.NumField() {
+		if !v.Type().Field(i).IsExported() {
+			continue // the embedded json/v2 Options
+		}
 		name := v.Type().Field(i).Name
 		v.Field(i).Set(reflect.ValueOf(colors.Raw("<"+name, name+">")))
 		want = append(want, "<"+name, name+">")

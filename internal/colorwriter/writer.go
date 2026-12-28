@@ -1,5 +1,3 @@
-//go:build goexperiment.jsonv2
-
 // Package colorwriter prototypes adding terminal colors at the io.Writer boundary.
 package colorwriter
 
@@ -7,14 +5,14 @@ import (
 	"io"
 	"unicode/utf8"
 
-	"github.com/neilotoole/jsoncolor"
+	"github.com/neilotoole/jsoncolor/colors"
 )
 
 // Writer colors a stream of JSON values as they are written. Its caller is
 // responsible for producing valid JSON and separating successive values.
 type Writer struct {
 	dst     io.Writer
-	palette *jsoncolor.Colors
+	palette *colors.Palette
 	scanner scanner
 	err     error
 	rune    [utf8.UTFMax]byte
@@ -22,7 +20,7 @@ type Writer struct {
 }
 
 // New wraps dst with a JSON color writer. A nil palette passes bytes through.
-func New(dst io.Writer, palette *jsoncolor.Colors) *Writer {
+func New(dst io.Writer, palette *colors.Palette) *Writer {
 	return &Writer{dst: dst, palette: palette}
 }
 
@@ -30,7 +28,7 @@ func New(dst io.Writer, palette *jsoncolor.Colors) *Writer {
 // starts at a byte offset in marks takes that mark's color in place of the
 // palette's String color. An empty mark color leaves the token plain. Marks
 // are only honored at a value boundary, so w must not hold a split rune.
-func WriteMarked(w *Writer, p []byte, marks map[int]jsoncolor.Color) error {
+func WriteMarked(w *Writer, p []byte, marks map[int]colors.Color) error {
 	if len(marks) == 0 || w.palette == nil || w.runeLen != 0 {
 		_, err := w.Write(p)
 		return err
@@ -108,7 +106,7 @@ func completeUTF8Prefix(p []byte) int {
 	return len(p)
 }
 
-func (w *Writer) writeTokens(p []byte, marks map[int]jsoncolor.Color) (int, error) {
+func (w *Writer) writeTokens(p []byte, marks map[int]colors.Color) (int, error) {
 	for offset := 0; offset < len(p); {
 		length, kind, err := w.scanner.span(p[offset:])
 		if err != nil {
@@ -129,19 +127,27 @@ func (w *Writer) writeTokens(p []byte, marks map[int]jsoncolor.Color) (int, erro
 	return len(p), nil
 }
 
-func (w *Writer) writeSpan(p []byte, color jsoncolor.Color) (int, error) {
-	if len(color) == 0 {
+func (w *Writer) writeSpan(p []byte, color colors.Color) (int, error) {
+	if color.IsZero() {
 		return writeBytes(w.dst, p)
 	}
-	if _, err := writeBytes(w.dst, color); err != nil {
+	if err := writeString(w.dst, color.Prefix()); err != nil {
 		return 0, err
 	}
 	n, err := writeBytes(w.dst, p)
 	if err != nil {
 		return n, err
 	}
-	_, err = writeBytes(w.dst, []byte("\x1b[0m"))
+	err = writeString(w.dst, color.Suffix())
 	return n, err
+}
+
+func writeString(w io.Writer, s string) error {
+	if s == "" {
+		return nil // an empty suffix writes nothing
+	}
+	_, err := writeBytes(w, []byte(s))
+	return err
 }
 
 func writeBytes(w io.Writer, p []byte) (int, error) {
@@ -152,11 +158,11 @@ func writeBytes(w io.Writer, p []byte) (int, error) {
 	return n, err
 }
 
-func (w *Writer) color(kind tokenKind) jsoncolor.Color {
-	var punctuation jsoncolor.Color
+func (w *Writer) color(kind tokenKind) colors.Color {
+	var punctuation colors.Color
 	switch kind {
 	case whitespace:
-		return nil
+		return colors.Color{}
 	case keyToken:
 		return w.palette.Key
 	case stringToken:
@@ -176,7 +182,7 @@ func (w *Writer) color(kind tokenKind) jsoncolor.Color {
 	case ':':
 		punctuation = w.palette.Colon
 	}
-	if len(punctuation) != 0 {
+	if !punctuation.IsZero() {
 		return punctuation
 	}
 	return w.palette.Punc

@@ -1,5 +1,3 @@
-//go:build goexperiment.jsonv2
-
 package main
 
 import (
@@ -27,7 +25,7 @@ func main() {
 		S S `json:"s"`
 	}{S: S{Count: 3}}
 
-	out := colorwriter.New(os.Stdout, jsoncolor.DefaultColors())
+	out := colorwriter.New(os.Stdout, jsoncolor.DefaultPalette())
 	if err := json.MarshalWrite(out, value, jsontext.WithIndent("  ")); err != nil {
 		log.Fatal(err)
 	}

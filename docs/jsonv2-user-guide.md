@@ -1,8 +1,10 @@
 # Using jsoncolor/v2
 
 Use `jsoncolor/v2` to encode values with Go's JSON v2 settings and add
-terminal colors with `WithColors`. Get a palette from `jsoncolor2.DefaultColors`
-or build one with `jsoncolor2.Colors`.
+terminal colors with `WithPalette`. Get a palette from
+`jsoncolor2.DefaultPalette` or build one with `jsoncolor2.Palette`. It is
+the same type as the root package's `jsoncolor.Palette`, so one palette
+works with both.
 
 **Development preview.** Use `github.com/neilotoole/jsoncolor/v2` with
 Go 1.27 or later. The current color pass buffers each colored value.
@@ -30,7 +32,7 @@ func main() {
 	report := map[string]int{"count": 2}
 	if err := jsoncolor2.MarshalWrite(os.Stdout, report,
 		jsontext.WithIndent("  "),
-		jsoncolor2.WithColors(jsoncolor2.DefaultColors()),
+		jsoncolor2.WithPalette(jsoncolor2.DefaultPalette()),
 	); err != nil {
 		log.Fatal(err)
 	}
@@ -43,14 +45,16 @@ func main() {
 ## Get colored bytes
 
 Use `Marshal` to get a `[]byte` for display in a CLI or log viewer. To
-customize the palette, change fields on the value from `DefaultColors`
-before passing it to `WithColors`.
+customize the palette, change fields on the value from `DefaultPalette`
+before passing it to `WithPalette`. Make a color with `colors.SGR` from
+`github.com/neilotoole/jsoncolor/colors`, which ends it by turning off
+only what it turned on, or with `colors.Raw` to give both ends yourself.
 
 ```go
 func coloredJSON(report any) ([]byte, error) {
-	palette := jsoncolor2.DefaultColors()
-	palette.Number = jsoncolor2.Color("\x1b[35m")
-	return jsoncolor2.Marshal(report, jsoncolor2.WithColors(palette))
+	palette := jsoncolor2.DefaultPalette()
+	palette.Number = colors.SGR(35) // magenta
+	return jsoncolor2.Marshal(report, jsoncolor2.WithPalette(palette))
 }
 ```
 
@@ -66,17 +70,17 @@ var reportLayout = jsoncolor2.JoinOptions(jsontext.WithIndent("  "), jsoncolor2.
 func writeReport(w io.Writer, report any, useColor bool) error {
 	var colorOpt jsoncolor2.Options
 	if useColor {
-		colorOpt = jsoncolor2.WithColors(jsoncolor2.DefaultColors())
+		colorOpt = jsoncolor2.WithPalette(jsoncolor2.DefaultPalette())
 	}
 	return jsoncolor2.MarshalWrite(w, report, reportLayout, colorOpt)
 }
 ```
 
-The last `WithColors` setting wins. Use `WithColors(nil)` to clear an
+The last `WithPalette` setting wins. Use `WithPalette(nil)` to clear an
 earlier palette. Both `jsoncolor/v2` and stdlib accept `reportLayout`.
 On toolchains that support third-party options, `JoinOptions` can also
 store the palette with the layout, and
-`jsoncolor2.GetOption(layout, jsoncolor2.WithColors)` reads it back.
+`jsoncolor2.GetOption(layout, jsoncolor2.WithPalette)` reads it back.
 
 `Unmarshal` reads plain JSON. `MarshalEncode` writes plain JSON to the
 caller-owned `*jsontext.Encoder`.

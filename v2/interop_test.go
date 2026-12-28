@@ -1,5 +1,3 @@
-//go:build goexperiment.jsonv2
-
 package json_test
 
 import (
@@ -11,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/neilotoole/jsoncolor/colors"
 	jsoncolor2 "github.com/neilotoole/jsoncolor/v2"
 )
 
@@ -42,7 +41,7 @@ func (l legacyJSON) MarshalJSON() ([]byte, error) {
 func TestStdlibInterop(t *testing.T) {
 	stamp := time.Unix(0, 0).UTC()
 	const quoted = `"1970-01-01T00:00:00Z"`
-	palette := &jsoncolor2.Colors{Time: jsoncolor2.Color(timeColor), String: jsoncolor2.Color(stringColor)}
+	palette := &jsoncolor2.Palette{Time: colors.Raw(timeColor, colors.Reset), String: colors.Raw(stringColor, colors.Reset)}
 	value := struct {
 		At   time.Time `json:"at"`
 		Text string    `json:"text"`
@@ -81,7 +80,7 @@ func TestStdlibInterop(t *testing.T) {
 	})
 	t.Run("caller-owned encoders write plain JSON", func(t *testing.T) {
 		var buf bytes.Buffer
-		if err := jsoncolor2.MarshalEncode(jsontext.NewEncoder(&buf), value, jsoncolor2.WithColors(palette)); err != nil {
+		if err := jsoncolor2.MarshalEncode(jsontext.NewEncoder(&buf), value, jsoncolor2.WithPalette(palette)); err != nil {
 			t.Fatal(err)
 		}
 		if want := `{"at":` + quoted + `,"text":` + quoted + "}\n"; buf.String() != want {
@@ -89,7 +88,7 @@ func TestStdlibInterop(t *testing.T) {
 		}
 	})
 	t.Run("errors are stdlib's", func(t *testing.T) {
-		_, err := jsoncolor2.Marshal(make(chan int), jsoncolor2.WithColors(palette))
+		_, err := jsoncolor2.Marshal(make(chan int), jsoncolor2.WithPalette(palette))
 		var se *stdjson2.SemanticError
 		if !errors.As(err, &se) {
 			t.Errorf("error %v (%T) is not a *stdjson2.SemanticError", err, err)
@@ -114,7 +113,7 @@ func TestStdlibInterop(t *testing.T) {
 
 func TestDecodersIgnoreDirectPalette(t *testing.T) {
 	const input = `"3"`
-	opts := []jsoncolor2.Options{stdjson2.StringifyNumbers(true), jsoncolor2.WithColors(jsoncolor2.DefaultColors())}
+	opts := []jsoncolor2.Options{stdjson2.StringifyNumbers(true), jsoncolor2.WithPalette(jsoncolor2.DefaultPalette())}
 	for _, tc := range []struct {
 		name   string
 		decode func(*int) error

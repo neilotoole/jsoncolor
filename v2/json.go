@@ -1,8 +1,6 @@
-//go:build goexperiment.jsonv2
-
 // Package json provides the encoding/json/v2 API with terminal colors.
 //
-// Pass [WithColors] to [Marshal] or [MarshalWrite] to select terminal
+// Pass [WithPalette] to [Marshal] or [MarshalWrite] to select terminal
 // colors. A palette can distinguish time values, bytes, and values encoded
 // by their text method, as in jsoncolor v1.
 package json
@@ -38,21 +36,21 @@ type SemanticError = stdjson2.SemanticError
 var ErrUnknownName = stdjson2.ErrUnknownName
 
 // Marshal returns the JSON encoding of in, with terminal colors if
-// [WithColors] supplies a palette. See [stdjson2.Marshal].
+// [WithPalette] supplies a palette. See [stdjson2.Marshal].
 func Marshal(in any, opts ...Options) ([]byte, error) {
 	forwarded, palette := splitOptions(opts)
-	if !palette.enabled() {
+	if !enabled(palette) {
 		return stdjson2.Marshal(in, forwarded...)
 	}
 	return marshalColored(in, palette, forwarded)
 }
 
 // MarshalWrite encodes in as a JSON value and writes it to out, with terminal
-// colors if [WithColors] supplies a palette.
+// colors if [WithPalette] supplies a palette.
 // See [stdjson2.MarshalWrite].
 func MarshalWrite(out io.Writer, in any, opts ...Options) error {
 	forwarded, palette := splitOptions(opts)
-	if !palette.enabled() {
+	if !enabled(palette) {
 		return stdjson2.MarshalWrite(out, in, forwarded...)
 	}
 	b, err := marshalColored(in, palette, forwarded)

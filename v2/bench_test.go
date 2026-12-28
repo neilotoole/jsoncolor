@@ -1,5 +1,3 @@
-//go:build goexperiment.jsonv2
-
 package json_test
 
 import (
@@ -18,7 +16,7 @@ import (
 //
 //   - stdlib: plain encoding/json/v2, for reference,
 //   - writer: stdlib through the internal color writer, which colors by token,
-//   - v2: Marshal with WithColors, which also colors by Go type,
+//   - v2: Marshal with WithPalette, which also colors by Go type,
 //   - v1: jsoncolor v1's encoder, which also colors by Go type.
 func BenchmarkColorMarshal(b *testing.B) {
 	type row struct {
@@ -36,8 +34,8 @@ func BenchmarkColorMarshal(b *testing.B) {
 		rows[i] = row{i + 1, "payments", true, 12.5 + float64(i)/8, []string{"west", "prod"},
 			start.Add(time.Duration(i) * time.Second), []byte{byte(i), 1, 2, 3}}
 	}
-	palette := jsoncolor.DefaultColors()
-	colorOpt := jsoncolor2.WithColors(jsoncolor2.DefaultColors())
+	palette := jsoncolor.DefaultPalette()
+	colorOpt := jsoncolor2.WithPalette(jsoncolor2.DefaultPalette())
 	for _, format := range []struct {
 		name   string
 		indent string
@@ -61,7 +59,7 @@ func BenchmarkColorMarshal(b *testing.B) {
 			{"v1", func() ([]byte, error) {
 				var out bytes.Buffer
 				enc := jsoncolor.NewEncoder(&out)
-				enc.SetColors(palette)
+				enc.SetPalette(palette)
 				enc.SetIndent("", format.indent)
 				err := enc.Encode(rows)
 				return out.Bytes(), err

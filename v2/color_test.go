@@ -1,5 +1,3 @@
-//go:build goexperiment.jsonv2
-
 package json_test
 
 import (
@@ -10,12 +8,14 @@ import (
 	"errors"
 	"io"
 	"net/netip"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/neilotoole/jsoncolor"
+	"github.com/neilotoole/jsoncolor/colors"
 	"github.com/neilotoole/jsoncolor/internal/colorwriter"
 	jsoncolor2 "github.com/neilotoole/jsoncolor/v2"
 )
@@ -68,7 +68,7 @@ func newTyped() typed {
 	}
 }
 
-func TestWithColorsTypeColors(t *testing.T) {
+func TestWithPaletteTypeColors(t *testing.T) {
 	const (
 		stamp = `"1970-01-01T00:00:01.123456789Z"`
 		hi    = `"aGk="`
@@ -77,13 +77,13 @@ func TestWithColorsTypeColors(t *testing.T) {
 	)
 	for _, tc := range []struct {
 		name                string
-		palette             jsoncolor2.Colors
+		palette             jsoncolor2.Palette
 		wantTime, wantBytes string
 		wantText            string
 	}{
 		{
 			name:      "distinct colors",
-			palette:   jsoncolor2.Colors{Time: jsoncolor2.Color(timeColor), Bytes: jsoncolor2.Color(bytesColor), TextMarshaler: jsoncolor2.Color(textColor)},
+			palette:   jsoncolor2.Palette{Time: colors.Raw(timeColor, colors.Reset), Bytes: colors.Raw(bytesColor, colors.Reset), TextMarshaler: colors.Raw(textColor, colors.Reset)},
 			wantTime:  timeColor,
 			wantBytes: bytesColor,
 			wantText:  textColor,
@@ -97,8 +97,8 @@ func TestWithColorsTypeColors(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := tc.palette
-			p.String = jsoncolor2.Color(stringColor)
-			p.Null = jsoncolor2.Color(nullColor)
+			p.String = colors.Raw(stringColor, colors.Reset)
+			p.Null = colors.Raw(nullColor, colors.Reset)
 			want := `{"time":` + paint(tc.wantTime, stamp) +
 				`,"text":` + paint(stringColor, stamp) +
 				`,"bytes":` + paint(tc.wantBytes, hi) +
@@ -113,48 +113,65 @@ func TestWithColorsTypeColors(t *testing.T) {
 	}
 }
 
-// TestWithColorsMatchesV1 compares the output with jsoncolor v1's
-// encoder for the same palette and value.
-func TestWithColorsMatchesV1(t *testing.T) {
-	palette := jsoncolor.DefaultColors()
-	palette.Time = jsoncolor.Color(timeColor)
-	palette.Bytes = jsoncolor.Color(bytesColor)
-	palette.TextMarshaler = jsoncolor.Color(textColor)
+// TestWithPaletteMatchesV1 compares the output with jsoncolor v1's
+// encoder, given the same palette value and the same Go value.
+func TestWithPaletteMatchesV1(t *testing.T) {
+	defaults := jsoncolor.DefaultPalette()
+	defaults.Time = colors.Raw(timeColor, colors.Reset)
+	defaults.Bytes = colors.Raw(bytesColor, colors.Reset)
+	defaults.TextMarshaler = colors.Raw(textColor, colors.Reset)
 	value := newTyped()
 	value.Nil = nil
 
-	for _, indent := range []string{"", "  "} {
-		t.Run("indent="+strings.Repeat("_", len(indent)), func(t *testing.T) {
-			var v1 bytes.Buffer
-			enc := jsoncolor.NewEncoder(&v1)
-			enc.SetColors(palette)
-			enc.SetIndent("", indent)
-			if err := enc.Encode(value); err != nil {
-				t.Fatal(err)
-			}
-			var opts []jsoncolor2.Options
-			if indent != "" {
-				opts = append(opts, jsontext.WithIndent(indent))
-			}
-			p := jsoncolor2.DefaultColors()
-			p.Time = jsoncolor2.Color(timeColor)
-			p.Bytes = jsoncolor2.Color(bytesColor)
-			p.TextMarshaler = jsoncolor2.Color(textColor)
-			opts = append(opts, jsoncolor2.WithColors(p))
-			got, err := jsoncolor2.Marshal(value, opts...)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if want := bytes.TrimSuffix(v1.Bytes(), []byte("\n")); !bytes.Equal(got, want) {
-				t.Errorf("v2 = %q\nv1 = %q", got, want)
-			}
-		})
+	for name, palette := range map[string]*jsoncolor.Palette{
+		"defaults":  defaults,
+		"marked":    markedPalette(),
+		"sgr":       {Key: colors.SGR(34, 1), String: colors.SGR(32), Time: colors.SGR(35), Punc: colors.SGR(2)},
+		"no suffix": {String: colors.Raw("<s", ""), Time: colors.Raw("<t", ""), Comma: colors.Raw("<c", "")},
+	} {
+		for _, indent := range []string{"", "  "} {
+			t.Run(name+"/indent="+strings.Repeat("_", len(indent)), func(t *testing.T) {
+				var v1 bytes.Buffer
+				enc := jsoncolor.NewEncoder(&v1)
+				enc.SetPalette(palette)
+				enc.SetIndent("", indent)
+				if err := enc.Encode(value); err != nil {
+					t.Fatal(err)
+				}
+				var opts []jsoncolor2.Options
+				if indent != "" {
+					opts = append(opts, jsontext.WithIndent(indent))
+				}
+				got, err := jsoncolor2.Marshal(value, append(opts, jsoncolor2.WithPalette(palette))...)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if want := bytes.TrimSuffix(v1.Bytes(), []byte("\n")); !bytes.Equal(got, want) {
+					t.Errorf("v2 = %q\nv1 = %q", got, want)
+				}
+			})
+		}
 	}
 }
 
-func TestWithColorsKeepsKeyColor(t *testing.T) {
+// markedPalette returns a palette in which each field's color is marked with
+// the field's name: <Name before a token and Name> after it.
+func markedPalette() *jsoncolor2.Palette {
+	palette := new(jsoncolor2.Palette)
+	v := reflect.ValueOf(palette).Elem()
+	for i := range v.NumField() {
+		if !v.Type().Field(i).IsExported() {
+			continue // the embedded json/v2 Options
+		}
+		name := v.Type().Field(i).Name
+		v.Field(i).Set(reflect.ValueOf(colors.Raw("<"+name, name+">")))
+	}
+	return palette
+}
+
+func TestWithPaletteKeepsKeyColor(t *testing.T) {
 	stamp := time.Unix(0, 0).UTC()
-	palette := &jsoncolor2.Colors{Time: jsoncolor2.Color(timeColor), TextMarshaler: jsoncolor2.Color(textColor), Key: jsoncolor2.Color(keyColor)}
+	palette := &jsoncolor2.Palette{Time: colors.Raw(timeColor, colors.Reset), TextMarshaler: colors.Raw(textColor, colors.Reset), Key: colors.Raw(keyColor, colors.Reset)}
 	const quoted = `"1970-01-01T00:00:00Z"`
 	t.Run("time", func(t *testing.T) {
 		want := `{` + paint(keyColor, quoted) + `:` + paint(timeColor, quoted) + `}`
@@ -179,15 +196,15 @@ type textBytes []byte
 
 func (b textBytes) MarshalText() ([]byte, error) { return []byte(strings.ToUpper(string(b))), nil }
 
-func TestWithColorsFollowsStdlibMethodChoice(t *testing.T) {
-	palette := &jsoncolor2.Colors{String: jsoncolor2.Color(stringColor), Bytes: jsoncolor2.Color(bytesColor), TextMarshaler: jsoncolor2.Color(textColor)}
+func TestWithPaletteFollowsStdlibMethodChoice(t *testing.T) {
+	palette := &jsoncolor2.Palette{String: colors.Raw(stringColor, colors.Reset), Bytes: colors.Raw(bytesColor, colors.Reset), TextMarshaler: colors.Raw(textColor, colors.Reset)}
 	checkColors(t, bothMethods{}, palette, paint(stringColor, `"json"`))
 	checkColors(t, textBytes("ab"), palette, paint(textColor, `"AB"`))
 }
 
-func TestWithColorsHonorsCallerMarshaler(t *testing.T) {
+func TestWithPaletteHonorsCallerMarshaler(t *testing.T) {
 	stamp := time.Unix(0, 0).UTC()
-	palette := &jsoncolor2.Colors{Time: jsoncolor2.Color(timeColor), String: jsoncolor2.Color(stringColor)}
+	palette := &jsoncolor2.Palette{Time: colors.Raw(timeColor, colors.Reset), String: colors.Raw(stringColor, colors.Reset)}
 	marshaler := jsoncolor2.MarshalFunc(func(value time.Time) ([]byte, error) {
 		return value.MarshalJSON()
 	})
@@ -215,9 +232,9 @@ func (value timeThroughOtherEncoder) MarshalJSONTo(enc *jsontext.Encoder) error 
 	return enc.WriteValue(bytes.TrimSuffix(buf.Bytes(), []byte("\n")))
 }
 
-func TestWithColorsUserMethods(t *testing.T) {
+func TestWithPaletteUserMethods(t *testing.T) {
 	stamp := time.Unix(0, 0).UTC()
-	palette := &jsoncolor2.Colors{Time: jsoncolor2.Color(timeColor), String: jsoncolor2.Color(stringColor)}
+	palette := &jsoncolor2.Palette{Time: colors.Raw(timeColor, colors.Reset), String: colors.Raw(stringColor, colors.Reset)}
 	const quoted = `"1970-01-01T00:00:00Z"`
 	t.Run("same encoder", func(t *testing.T) {
 		checkColors(t, timeThroughMethod{stamp}, palette, `{"at":`+paint(timeColor, quoted)+`}`)
@@ -231,9 +248,9 @@ type enableFormatTags struct{ jsoncolor2.Options }
 
 func (enableFormatTags) ExperimentalSupportFormatTag() bool { return true }
 
-func TestWithColorsIgnoresOmittedFormat(t *testing.T) {
+func TestWithPaletteIgnoresOmittedFormat(t *testing.T) {
 	stamp := time.Unix(0, 0).UTC()
-	palette := &jsoncolor2.Colors{Time: jsoncolor2.Color(timeColor), String: jsoncolor2.Color(stringColor)}
+	palette := &jsoncolor2.Palette{Time: colors.Raw(timeColor, colors.Reset), String: colors.Raw(stringColor, colors.Reset)}
 	const quoted = `"1970-01-01T00:00:00Z"`
 	colored := paint(stringColor, quoted)
 	text := stamp.Format(time.RFC3339Nano)
@@ -253,7 +270,7 @@ func TestWithColorsIgnoresOmittedFormat(t *testing.T) {
 	})
 }
 
-func TestWithColorsPlain(t *testing.T) {
+func TestWithPalettePlain(t *testing.T) {
 	value := newTyped()
 	want, err := stdjson2.Marshal(value, jsontext.WithIndent("  "))
 	if err != nil {
@@ -262,9 +279,9 @@ func TestWithColorsPlain(t *testing.T) {
 	for name, colors := range map[string][]jsoncolor2.Options{
 		"omitted palette": nil,
 		"nil option":      {nil},
-		"nil palette":     {jsoncolor2.WithColors(nil)},
-		"empty palette":   {jsoncolor2.WithColors(&jsoncolor2.Colors{})},
-		"cleared palette": {jsoncolor2.WithColors(jsoncolor2.DefaultColors()), jsoncolor2.WithColors(nil)},
+		"nil palette":     {jsoncolor2.WithPalette(nil)},
+		"empty palette":   {jsoncolor2.WithPalette(&jsoncolor2.Palette{})},
+		"cleared palette": {jsoncolor2.WithPalette(jsoncolor2.DefaultPalette()), jsoncolor2.WithPalette(nil)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			opts := append([]jsoncolor2.Options{jsontext.WithIndent("  ")}, colors...)
@@ -286,10 +303,10 @@ func TestWithColorsPlain(t *testing.T) {
 	}
 }
 
-func TestWithColorsRetainsPalette(t *testing.T) {
-	palette := &jsoncolor2.Colors{String: jsoncolor2.Color(stringColor)}
-	opt := jsoncolor2.WithColors(palette)
-	palette.String = jsoncolor2.Color(timeColor)
+func TestWithPaletteRetainsPalette(t *testing.T) {
+	palette := &jsoncolor2.Palette{String: colors.Raw(stringColor, colors.Reset)}
+	opt := jsoncolor2.WithPalette(palette)
+	palette.String = colors.Raw(timeColor, colors.Reset)
 	got, err := jsoncolor2.Marshal("x", opt)
 	if err != nil {
 		t.Fatal(err)
@@ -303,9 +320,9 @@ type failing struct{}
 
 func (failing) MarshalJSON() ([]byte, error) { return nil, errors.New("boom") }
 
-func TestWithColorsReturnsEncodingError(t *testing.T) {
+func TestWithPaletteReturnsEncodingError(t *testing.T) {
 	var buf bytes.Buffer
-	err := jsoncolor2.MarshalWrite(&buf, []any{"a", 1, failing{}}, jsoncolor2.WithColors(jsoncolor2.DefaultColors()))
+	err := jsoncolor2.MarshalWrite(&buf, []any{"a", 1, failing{}}, jsoncolor2.WithPalette(jsoncolor2.DefaultPalette()))
 	if err == nil {
 		t.Fatal("MarshalWrite succeeded, want an error")
 	}
@@ -315,14 +332,14 @@ func TestWithColorsReturnsEncodingError(t *testing.T) {
 // text, gives a time the String color, and otherwise agrees with the
 // marshaler.
 func TestColorWriterColorsByToken(t *testing.T) {
-	palette := &jsoncolor2.Colors{Time: jsoncolor2.Color(timeColor), String: jsoncolor2.Color(stringColor), Key: jsoncolor2.Color(keyColor)}
+	palette := &jsoncolor2.Palette{Time: colors.Raw(timeColor, colors.Reset), String: colors.Raw(stringColor, colors.Reset), Key: colors.Raw(keyColor, colors.Reset)}
 	stamp := time.Unix(0, 0).UTC()
 	value := map[string]any{"at": stamp, "n": "x"}
 	opts := jsoncolor2.JoinOptions(jsontext.WithIndent("  "), jsoncolor2.Deterministic(true))
 
 	var viaWriter bytes.Buffer
-	if err := stdjson2.MarshalWrite(colorwriter.New(&viaWriter, &jsoncolor.Colors{
-		String: jsoncolor.Color(stringColor), Key: jsoncolor.Color(keyColor),
+	if err := stdjson2.MarshalWrite(colorwriter.New(&viaWriter, &jsoncolor.Palette{
+		String: colors.Raw(stringColor, colors.Reset), Key: colors.Raw(keyColor, colors.Reset),
 	}), value, opts); err != nil {
 		t.Fatal(err)
 	}
@@ -330,7 +347,7 @@ func TestColorWriterColorsByToken(t *testing.T) {
 	if !strings.Contains(viaWriter.String(), paint(stringColor, quoted)) {
 		t.Errorf("writer output %q lacks a String-colored time", viaWriter.String())
 	}
-	viaMarshaler, err := jsoncolor2.Marshal(value, opts, jsoncolor2.WithColors(palette))
+	viaMarshaler, err := jsoncolor2.Marshal(value, opts, jsoncolor2.WithPalette(palette))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -341,9 +358,9 @@ func TestColorWriterColorsByToken(t *testing.T) {
 
 // checkColors checks Marshal, and MarshalWrite to a direct and a wrapped
 // destination, against want, and that the text is stdlib's.
-func checkColors(t *testing.T, value any, palette *jsoncolor2.Colors, want string, opts ...jsoncolor2.Options) {
+func checkColors(t *testing.T, value any, palette *jsoncolor2.Palette, want string, opts ...jsoncolor2.Options) {
 	t.Helper()
-	colorOpts := append([]jsoncolor2.Options{jsoncolor2.WithColors(palette)}, opts...)
+	colorOpts := append([]jsoncolor2.Options{jsoncolor2.WithPalette(palette)}, opts...)
 	got, err := jsoncolor2.Marshal(value, colorOpts...)
 	if err != nil {
 		t.Fatal(err)
@@ -386,8 +403,8 @@ type ptrText string
 
 func (p *ptrText) MarshalText() ([]byte, error) { return []byte("T:" + string(*p)), nil }
 
-func TestWithColorsTextFollowsAddressability(t *testing.T) {
-	palette := &jsoncolor2.Colors{String: jsoncolor2.Color(stringColor), TextMarshaler: jsoncolor2.Color(textColor)}
+func TestWithPaletteTextFollowsAddressability(t *testing.T) {
+	palette := &jsoncolor2.Palette{String: colors.Raw(stringColor, colors.Reset), TextMarshaler: colors.Raw(textColor, colors.Reset)}
 	type holder struct {
 		Field ptrText            `json:"field"`
 		Map   map[string]ptrText `json:"map"`
@@ -415,10 +432,10 @@ func TestWithColorsTextFollowsAddressability(t *testing.T) {
 	}
 }
 
-// TestWithColorsByteArray covers a byte array, which json/v2 encodes as
+// TestWithPaletteByteArray covers a byte array, which json/v2 encodes as
 // base64 like a byte slice, where v1 writes an array of numbers.
-func TestWithColorsByteArray(t *testing.T) {
-	palette := &jsoncolor2.Colors{String: jsoncolor2.Color(stringColor), Bytes: jsoncolor2.Color(bytesColor)}
+func TestWithPaletteByteArray(t *testing.T) {
+	palette := &jsoncolor2.Palette{String: colors.Raw(stringColor, colors.Reset), Bytes: colors.Raw(bytesColor, colors.Reset)}
 	value := struct {
 		Array [3]byte `json:"array"`
 		Text  string  `json:"text"`

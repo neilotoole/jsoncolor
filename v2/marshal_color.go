@@ -1,5 +1,3 @@
-//go:build goexperiment.jsonv2
-
 package json
 
 import (
@@ -12,7 +10,7 @@ import (
 
 // marshalColored uses the preview's buffered color pass while the shared
 // encoder gains v2 semantics. The verified marks supply type-aware colors.
-func marshalColored(in any, palette *Colors, opts []Options) ([]byte, error) {
+func marshalColored(in any, palette *Palette, opts []Options) ([]byte, error) {
 	var plain bytes.Buffer
 	enc := jsontext.NewEncoder(&plain, opts...)
 	obs := newObserver(enc, palette)
@@ -23,7 +21,7 @@ func marshalColored(in any, palette *Colors, opts []Options) ([]byte, error) {
 	b := bytes.TrimSuffix(plain.Bytes(), []byte("\n"))
 	var out bytes.Buffer
 	out.Grow(len(b) + len(b)/2)
-	if err := colorwriter.WriteMarked(colorwriter.New(&out, palette.writerPalette()), b, obs.verify(b)); err != nil {
+	if err := colorwriter.WriteMarked(colorwriter.New(&out, palette), b, obs.verify(b)); err != nil {
 		return nil, err
 	}
 	return out.Bytes(), nil

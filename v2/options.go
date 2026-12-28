@@ -1,5 +1,3 @@
-//go:build goexperiment.jsonv2
-
 package json
 
 import (
@@ -19,41 +17,41 @@ func GetOption[T any](opts Options, setter func(T) Options) (T, bool) {
 	return stdjson2.GetOption(opts, setter)
 }
 
-// WithColors selects the palette for Marshal and MarshalWrite. The last
-// WithColors wins, including WithColors(nil), which disables coloring.
-// The option retains the palette pointer. A palette can be joined with
+// WithPalette selects the palette for Marshal and MarshalWrite. The last
+// WithPalette wins, including WithPalette(nil), which disables coloring.
+// The option is the palette pointer itself. A palette can be joined with
 // other options on Go toolchains that support third-party options.
-func WithColors(palette *Colors) Options { return palette }
+func WithPalette(palette *Palette) Options { return palette }
 
 // Probe the actual toolchain once, since stock Go panics on third-party
 // options. The public JoinOptions and GetOption call stdlib directly.
-var joinedColorsLookup = sync.OnceValue(func() func(Options) (*Colors, bool) {
+var joinedPaletteLookup = sync.OnceValue(func() func(Options) (*Palette, bool) {
 	defer func() { _ = recover() }()
-	palette := new(Colors)
-	joined := stdjson2.JoinOptions(WithColors(palette))
-	if got, ok := stdjson2.GetOption(joined, WithColors); !ok || got != palette {
+	palette := new(Palette)
+	joined := stdjson2.JoinOptions(WithPalette(palette))
+	if got, ok := stdjson2.GetOption(joined, WithPalette); !ok || got != palette {
 		return nil
 	}
-	return func(opts Options) (*Colors, bool) {
-		return stdjson2.GetOption(opts, WithColors)
+	return func(opts Options) (*Palette, bool) {
+		return stdjson2.GetOption(opts, WithPalette)
 	}
 })
 
-func splitOptions(opts []Options) ([]Options, *Colors) {
+func splitOptions(opts []Options) ([]Options, *Palette) {
 	if len(opts) == 0 {
 		return opts, nil
 	}
-	return selectColors(opts, joinedColorsLookup())
+	return selectPalette(opts, joinedPaletteLookup())
 }
 
-// selectColors reads direct and joined settings in argument order and
+// selectPalette reads direct and joined settings in argument order and
 // prepares options that can be given to stdlib and user hooks.
-func selectColors(opts []Options, lookup func(Options) (*Colors, bool)) ([]Options, *Colors) {
+func selectPalette(opts []Options, lookup func(Options) (*Palette, bool)) ([]Options, *Palette) {
 	var forwarded []Options
-	var palette *Colors
-	var joinedPalette *Colors
+	var palette *Palette
+	var joinedPalette *Palette
 	for i, opt := range opts {
-		if direct, ok := opt.(*Colors); ok {
+		if direct, ok := opt.(*Palette); ok {
 			if forwarded == nil {
 				forwarded = make([]Options, 0, len(opts)-1)
 				forwarded = append(forwarded, opts[:i]...)
@@ -77,7 +75,7 @@ func selectColors(opts []Options, lookup func(Options) (*Colors, bool)) ([]Optio
 	if joinedPalette != nil {
 		// Mask the joined palette for hooks. Clip keeps append from writing
 		// into the caller's backing array if forwarded still aliases opts.
-		forwarded = append(slices.Clip(forwarded), WithColors(nil))
+		forwarded = append(slices.Clip(forwarded), WithPalette(nil))
 	}
 	return forwarded, palette
 }

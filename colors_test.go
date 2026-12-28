@@ -108,6 +108,9 @@ func markedPalette() *jsoncolor.Palette {
 	palette := new(jsoncolor.Palette)
 	v := reflect.ValueOf(palette).Elem()
 	for i := range v.NumField() {
+		if !v.Type().Field(i).IsExported() {
+			continue // the embedded json/v2 Options
+		}
 		name := v.Type().Field(i).Name
 		v.Field(i).Set(reflect.ValueOf(colors.Raw("\x01"+name+"\x02", "\x03"+name+"\x04")))
 	}
@@ -232,6 +235,9 @@ func TestEncode_ColorWraps_AllFields(t *testing.T) {
 	}
 	fields := reflect.TypeFor[jsoncolor.Palette]()
 	for i := range fields.NumField() {
+		if !fields.Field(i).IsExported() {
+			continue // the embedded json/v2 Options
+		}
 		name := fields.Field(i).Name
 		require.Equal(t, name != "Punc", seen[name], name)
 	}

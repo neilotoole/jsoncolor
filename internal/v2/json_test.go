@@ -1,5 +1,3 @@
-//go:build goexperiment.jsonv2
-
 package json_test
 
 import (
@@ -11,14 +9,15 @@ import (
 	"testing"
 
 	"github.com/neilotoole/jsoncolor"
+	"github.com/neilotoole/jsoncolor/colors"
 	json "github.com/neilotoole/jsoncolor/internal/v2"
 )
 
-func ExampleWithColors() {
-	palette := &jsoncolor.Colors{Number: jsoncolor.Color("\x1b[36m")}
+func ExampleWithPalette() {
+	palette := &jsoncolor.Palette{Number: colors.Raw("\x1b[36m", colors.Reset)}
 	var output bytes.Buffer
 	err := json.MarshalWrite(&output, map[string]int{"count": 2},
-		jsontext.WithIndent("  "), json.WithColors(palette))
+		jsontext.WithIndent("  "), json.WithPalette(palette))
 	if err != nil {
 		panic(err)
 	}
@@ -27,12 +26,12 @@ func ExampleWithColors() {
 	// "{\n  \"count\": \x1b[36m2\x1b[0m\n}"
 }
 
-func TestMarshalWithColors(t *testing.T) {
-	palette := &jsoncolor.Colors{
-		Key: jsoncolor.Color("\x1b[34m"), String: jsoncolor.Color("\x1b[32m"),
-		Number: jsoncolor.Color("\x1b[36m"), Bool: jsoncolor.Color("\x1b[1m"),
-		Null: jsoncolor.Color("\x1b[2m"), Punc: jsoncolor.Color("\x1b[31m"),
-		Colon: jsoncolor.Color("\x1b[33m"),
+func TestMarshalWithPalette(t *testing.T) {
+	palette := &jsoncolor.Palette{
+		Key: colors.Raw("\x1b[34m", colors.Reset), String: colors.Raw("\x1b[32m", colors.Reset),
+		Number: colors.Raw("\x1b[36m", colors.Reset), Bool: colors.Raw("\x1b[1m", colors.Reset),
+		Null: colors.Raw("\x1b[2m", colors.Reset), Punc: colors.Raw("\x1b[31m", colors.Reset),
+		Colon: colors.Raw("\x1b[33m", colors.Reset),
 	}
 	v := map[string]any{"z": []any{true, nil, 5, `a"<b>`}, "a": map[string]int{"inner": 2}}
 	plainOpts := stdjson.JoinOptions(stdjson.Deterministic(true),
@@ -41,7 +40,7 @@ func TestMarshalWithColors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	opts := json.JoinOptions(plainOpts, json.WithColors(palette))
+	opts := json.JoinOptions(plainOpts, json.WithPalette(palette))
 	got, err := json.Marshal(v, opts)
 	if err != nil {
 		t.Fatal(err)
@@ -68,24 +67,24 @@ func TestMarshalWithColors(t *testing.T) {
 	}
 }
 
-func TestJoinOptionsWithColors(t *testing.T) {
-	first := &jsoncolor.Colors{Number: jsoncolor.Color("\x1b[34m")}
-	last := &jsoncolor.Colors{Number: jsoncolor.Color("\x1b[36m")}
-	base := json.JoinOptions(json.WithColors(first), json.Deterministic(false))
-	opts := json.JoinOptions(base, nil, stdjson.Deterministic(true), json.WithColors(last))
-	if got, ok := json.GetOption(opts, json.WithColors); !ok || got != last {
-		t.Errorf("GetOption(WithColors) = %p, %t, want %p, true", got, ok, last)
+func TestJoinOptionsWithPalette(t *testing.T) {
+	first := &jsoncolor.Palette{Number: colors.Raw("\x1b[34m", colors.Reset)}
+	last := &jsoncolor.Palette{Number: colors.Raw("\x1b[36m", colors.Reset)}
+	base := json.JoinOptions(json.WithPalette(first), json.Deterministic(false))
+	opts := json.JoinOptions(base, nil, stdjson.Deterministic(true), json.WithPalette(last))
+	if got, ok := json.GetOption(opts, json.WithPalette); !ok || got != last {
+		t.Errorf("GetOption(WithPalette) = %p, %t, want %p, true", got, ok, last)
 	}
 	if got, ok := json.GetOption(opts, stdjson.Deterministic); !ok || !got {
 		t.Errorf("GetOption(Deterministic) = %t, %t, want true, true", got, ok)
 	}
-	if got, ok := json.GetOption(stdjson.Deterministic(true), json.WithColors); ok || got != nil {
-		t.Errorf("GetOption(WithColors) = %p, %t for plain options, want nil, false", got, ok)
+	if got, ok := json.GetOption(stdjson.Deterministic(true), json.WithPalette); ok || got != nil {
+		t.Errorf("GetOption(WithPalette) = %p, %t for plain options, want nil, false", got, ok)
 	}
 
-	plain := json.JoinOptions(opts, json.WithColors(nil))
-	if got, ok := json.GetOption(plain, json.WithColors); !ok || got != nil {
-		t.Errorf("GetOption(WithColors) = %p, %t for explicit nil, want nil, true", got, ok)
+	plain := json.JoinOptions(opts, json.WithPalette(nil))
+	if got, ok := json.GetOption(plain, json.WithPalette); !ok || got != nil {
+		t.Errorf("GetOption(WithPalette) = %p, %t for explicit nil, want nil, true", got, ok)
 	}
 	if got, err := json.Marshal(3, plain); err != nil || string(got) != "3" {
 		t.Errorf("Marshal with colors disabled = %q, %v, want 3", got, err)
@@ -97,10 +96,10 @@ func TestColorOptionsBoundary(t *testing.T) {
 	if got, err := stdjson.Marshal(3, plain); err != nil || string(got) != "3" {
 		t.Fatalf("stdlib Marshal with plain joined options = %q, %v", got, err)
 	}
-	colors := json.WithColors(jsoncolor.DefaultColors())
+	paletteOpt := json.WithPalette(jsoncolor.DefaultPalette())
 	for name, opts := range map[string]json.Options{
-		"direct": colors,
-		"joined": json.JoinOptions(plain, colors),
+		"direct": paletteOpt,
+		"joined": json.JoinOptions(plain, paletteOpt),
 	} {
 		t.Run(name, func(t *testing.T) {
 			defer func() {
@@ -114,13 +113,13 @@ func TestColorOptionsBoundary(t *testing.T) {
 }
 
 func TestColorOptionsWithPlainEncodersAndDecoders(t *testing.T) {
-	opts := json.JoinOptions(json.WithColors(jsoncolor.DefaultColors()), stdjson.StringifyNumbers(true))
+	opts := json.JoinOptions(json.WithPalette(jsoncolor.DefaultPalette()), stdjson.StringifyNumbers(true))
 	var output bytes.Buffer
 	enc := jsontext.NewEncoder(&output)
 	if err := json.MarshalEncode(enc, 3, opts); err == nil || output.Len() != 0 {
 		t.Fatalf("MarshalEncode = %q, %v with a palette, want error and empty output", &output, err)
 	}
-	if err := json.MarshalEncode(enc, 3, opts, json.WithColors(nil)); err != nil || output.String() != "\"3\"\n" {
+	if err := json.MarshalEncode(enc, 3, opts, json.WithPalette(nil)); err != nil || output.String() != "\"3\"\n" {
 		t.Fatalf("MarshalEncode = %q, %v with colors disabled, want quoted 3", &output, err)
 	}
 	var n int

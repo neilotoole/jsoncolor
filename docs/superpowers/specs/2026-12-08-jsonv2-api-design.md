@@ -2,9 +2,8 @@
 
 - **Status:** draft for review
 - **Decided:** colors are an option (Option D), on 2026-12-12
-- **Built so far:** the Option D entry points and a buffered color pass;
-  the streaming engine is next. The code predates the shared `colors`
-  package on `master` and must be ported to it
+- **Built so far:** the Option D entry points, on the shared `colors`
+  palette, and a buffered color pass; the streaming engine is next
 - **Tracking issue:** [#82](https://github.com/neilotoole/jsoncolor/issues/82)
 - **Companion:** [evidence and notes for the builder][evidence]
 
@@ -126,9 +125,9 @@ package colors
 type options = stdjson2.Options
 
 type Palette struct {
-	options
 	Null, Bool, Number, String, Key, Bytes, Time       Color
 	Punc, Brackets, Braces, Comma, Colon, TextMarshaler Color
+	options // always nil
 }
 ```
 

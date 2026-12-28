@@ -1,5 +1,3 @@
-//go:build goexperiment.jsonv2
-
 package colorwriter_test
 
 import (
@@ -18,8 +16,8 @@ import (
 
 func BenchmarkColorWrite(b *testing.B) {
 	benchmarkColorCases(b, func(b *testing.B, value any, opts stdjson.Options, plainSize int) {
-		palette := jsoncolor.DefaultColors()
-		withColors := json.JoinOptions(opts, json.WithColors(palette))
+		palette := jsoncolor.DefaultPalette()
+		withColors := json.JoinOptions(opts, json.WithPalette(palette))
 		writeA := func(w io.Writer) func() error {
 			out := colorwriter.New(w, palette)
 			return func() error { return stdjson.MarshalWrite(out, value, opts) }
@@ -76,8 +74,8 @@ func BenchmarkColorWrite(b *testing.B) {
 
 func BenchmarkColorBytes(b *testing.B) {
 	benchmarkColorCases(b, func(b *testing.B, value any, opts stdjson.Options, plainSize int) {
-		palette := jsoncolor.DefaultColors()
-		withColors := json.JoinOptions(opts, json.WithColors(palette))
+		palette := jsoncolor.DefaultPalette()
+		withColors := json.JoinOptions(opts, json.WithPalette(palette))
 		for _, impl := range []struct {
 			name    string
 			marshal func() ([]byte, error)

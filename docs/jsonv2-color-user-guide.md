@@ -1,7 +1,7 @@
 # Using colors with jsoncolor/v2
 
 This guide describes the Option C preview on the retrospective branch.
-The current package uses `WithColors`. [Option D user guide](jsonv2-user-guide.md)
+The current package uses `WithPalette`, with the shared `colors.Palette`. [Option D user guide](jsonv2-user-guide.md)
 
 `github.com/neilotoole/jsoncolor/v2` has the API of Go's `encoding/json/v2`
 and adds two ways to color JSON for a terminal:

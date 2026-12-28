@@ -1,5 +1,3 @@
-//go:build goexperiment.jsonv2
-
 package json
 
 import (
@@ -15,20 +13,20 @@ type Options = stdjson.Options
 // palette. Only that embedded value can be passed to stdlib.
 type colorOptions struct {
 	Options
-	palette *jsoncolor.Colors
+	palette *jsoncolor.Palette
 }
 
-// WithColors selects the palette for Marshal and MarshalWrite. A nil palette
+// WithPalette selects the palette for Marshal and MarshalWrite. A nil palette
 // disables coloring. Stdlib functions panic if passed this option or an option
 // set joined with it.
-func WithColors(palette *jsoncolor.Colors) Options {
+func WithPalette(palette *jsoncolor.Palette) Options {
 	return &colorOptions{palette: palette}
 }
 
 func Deterministic(v bool) Options { return stdjson.Deterministic(v) }
 
 // JoinOptions combines options in order. A later setting overrides an earlier
-// one, including a nil palette overriding an earlier WithColors.
+// one, including a nil palette overriding an earlier WithPalette.
 func JoinOptions(opts ...Options) Options {
 	plain, colors := splitOptions(opts)
 	joined := stdjson.JoinOptions(plain...)
@@ -38,7 +36,7 @@ func JoinOptions(opts ...Options) Options {
 	return &colorOptions{Options: joined, palette: colors.palette}
 }
 
-// GetOption looks up a setting, including one set with WithColors.
+// GetOption looks up a setting, including one set with WithPalette.
 func GetOption[T any](opts Options, setter func(T) Options) (T, bool) {
 	var zero T
 	setting := setter(zero)
@@ -47,7 +45,8 @@ func GetOption[T any](opts Options, setter func(T) Options) (T, bool) {
 		if !hasColors {
 			return zero, false
 		}
-		return any(colors.palette).(T), true
+		palette, _ := any(colors.palette).(T)
+		return palette, true
 	}
 	if hasColors {
 		opts = colors.Options

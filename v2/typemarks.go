@@ -1,5 +1,3 @@
-//go:build goexperiment.jsonv2
-
 package json
 
 import (
@@ -12,8 +10,6 @@ import (
 	"reflect"
 	"strconv"
 	"time"
-
-	"github.com/neilotoole/jsoncolor"
 )
 
 // A typeMark records that the value encoded at an output offset has a Go
@@ -31,11 +27,11 @@ type typeMark struct {
 // value exactly as it would without the observer.
 type observer struct {
 	enc     *jsontext.Encoder
-	palette *Colors
+	palette *Palette
 	marks   map[int64]typeMark
 }
 
-func newObserver(enc *jsontext.Encoder, palette *Colors) *observer {
+func newObserver(enc *jsontext.Encoder, palette *Palette) *observer {
 	return &observer{enc: enc, palette: palette, marks: make(map[int64]typeMark)}
 }
 
@@ -76,7 +72,7 @@ func (o *observer) observeText(active *jsontext.Encoder, v any) error {
 		return errors.ErrUnsupported
 	}
 	color := o.palette.TextMarshaler
-	if len(color) == 0 {
+	if color.IsZero() {
 		color = o.palette.String
 	}
 	// The text comes from user code, so only the token's kind and path are
@@ -140,13 +136,13 @@ func (o *observer) mark(active *jsontext.Encoder, token []byte, color Color) {
 // describe. A mark is dropped unless a string token at its path starts at
 // its offset, after punctuation and whitespace only, with the expected text
 // where that is known.
-func (o *observer) verify(plain []byte) map[int]jsoncolor.Color {
+func (o *observer) verify(plain []byte) map[int]Color {
 	if len(o.marks) == 0 {
 		return nil
 	}
 	dec := jsontext.NewDecoder(bytes.NewReader(plain),
 		jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(true))
-	starts := make(map[int]jsoncolor.Color, len(o.marks))
+	starts := make(map[int]Color, len(o.marks))
 	for dec.InputOffset() < int64(len(plain)) {
 		offset := dec.InputOffset()
 		token, err := dec.ReadToken()
@@ -160,7 +156,7 @@ func (o *observer) verify(plain []byte) map[int]jsoncolor.Color {
 		end := int(dec.InputOffset())
 		raw := bytes.TrimLeft(plain[offset:end], ",: \t\r\n")
 		if mark.token == nil || bytes.Equal(raw, mark.token) {
-			starts[end-len(raw)] = jsoncolor.Color(mark.color)
+			starts[end-len(raw)] = mark.color
 		}
 	}
 	return starts

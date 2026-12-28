@@ -1,5 +1,3 @@
-//go:build goexperiment.jsonv2
-
 package colorwriter_test
 
 import (
@@ -18,13 +16,14 @@ import (
 	"unicode/utf8"
 
 	"github.com/neilotoole/jsoncolor"
+	"github.com/neilotoole/jsoncolor/colors"
 	"github.com/neilotoole/jsoncolor/internal/colorwriter"
 	json "github.com/neilotoole/jsoncolor/internal/v2"
 )
 
 func ExampleNew() {
 	var out bytes.Buffer
-	palette := &jsoncolor.Colors{Number: jsoncolor.Color("\x1b[36m")}
+	palette := &jsoncolor.Palette{Number: colors.Raw("\x1b[36m", colors.Reset)}
 	cw := colorwriter.New(&out, palette)
 	if err := stdjson.MarshalWrite(cw, map[string]int{"count": 2}, jsontext.WithIndent("  ")); err != nil {
 		panic(err)
@@ -36,12 +35,12 @@ func ExampleNew() {
 
 func TestWriterAndOption(t *testing.T) {
 	value := map[string]any{"time": time.Unix(0, 0).UTC(), "bytes": []byte{1, 2}, "count": 2}
-	palette := &jsoncolor.Colors{
-		Number: jsoncolor.Color("\x1b[36m"), String: jsoncolor.Color("\x1b[32m"),
-		Time: jsoncolor.Color("\x1b[35m"), Bytes: jsoncolor.Color("\x1b[33m"),
+	palette := &jsoncolor.Palette{
+		Number: colors.Raw("\x1b[36m", colors.Reset), String: colors.Raw("\x1b[32m", colors.Reset),
+		Time: colors.Raw("\x1b[35m", colors.Reset), Bytes: colors.Raw("\x1b[33m", colors.Reset),
 	}
 	opts := stdjson.JoinOptions(jsontext.WithIndent("  "), stdjson.Deterministic(true))
-	option, err := json.Marshal(value, opts, json.WithColors(palette))
+	option, err := json.Marshal(value, opts, json.WithPalette(palette))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +80,7 @@ func TestWriterAndOption(t *testing.T) {
 
 func TestWriterWithTokenEncoder(t *testing.T) {
 	var out bytes.Buffer
-	enc := jsontext.NewEncoder(colorwriter.New(&out, jsoncolor.DefaultColors()))
+	enc := jsontext.NewEncoder(colorwriter.New(&out, jsoncolor.DefaultPalette()))
 	if err := enc.WriteToken(jsontext.BeginArray); err != nil {
 		t.Fatal(err)
 	}
@@ -114,9 +113,9 @@ func TestWriterWithTokenEncoder(t *testing.T) {
 
 func TestChunkBoundaries(t *testing.T) {
 	plain := []byte(`{"clé":[1.25e-2,true,false,null,"é😀\"\\\u0123",{"k":"v"}]}` + "\n42\n")
-	palette := jsoncolor.DefaultColors()
-	palette.Punc = jsoncolor.Color("\x1b[31m")
-	palette.Colon = jsoncolor.Color("\x1b[35m")
+	palette := jsoncolor.DefaultPalette()
+	palette.Punc = colors.Raw("\x1b[31m", colors.Reset)
+	palette.Colon = colors.Raw("\x1b[35m", colors.Reset)
 	var full bytes.Buffer
 	if _, err := colorwriter.New(&full, palette).Write(plain); err != nil {
 		t.Fatal(err)
@@ -143,14 +142,14 @@ func TestChunkBoundaries(t *testing.T) {
 
 func TestResetAfterFailedValue(t *testing.T) {
 	var out bytes.Buffer
-	palette := jsoncolor.DefaultColors()
+	palette := jsoncolor.DefaultPalette()
 	cw := colorwriter.New(&out, palette)
 	bad := []any{strings.Repeat("a", 4096), make(chan int)}
 	if err := stdjson.MarshalWrite(cw, bad); err == nil || out.Len() == 0 {
 		t.Fatalf("want an error after emitting a partial value, got %v, %d bytes", err, out.Len())
 	}
 	var optionOut bytes.Buffer
-	if err := json.MarshalWrite(&optionOut, bad, json.WithColors(palette)); err == nil || optionOut.Len() != 0 {
+	if err := json.MarshalWrite(&optionOut, bad, json.WithPalette(palette)); err == nil || optionOut.Len() != 0 {
 		t.Fatalf("want the color option to fail before writing, got %v, %d bytes", err, optionOut.Len())
 	}
 
@@ -165,8 +164,8 @@ func TestResetAfterFailedValue(t *testing.T) {
 }
 
 func TestWriterCountsPlainBytesOnShortWrite(t *testing.T) {
-	palette := jsoncolor.DefaultColors()
-	dst := &shortWriter{remaining: len(palette.Number) + 1}
+	palette := jsoncolor.DefaultPalette()
+	dst := &shortWriter{remaining: len(palette.Number.Prefix()) + 1}
 	cw := colorwriter.New(dst, palette)
 	if n, err := cw.Write([]byte("23")); n != 1 || !errors.Is(err, io.ErrShortWrite) {
 		t.Fatalf("Write = %d, %v, want 1, %v", n, err, io.ErrShortWrite)

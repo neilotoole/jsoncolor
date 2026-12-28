@@ -1,5 +1,3 @@
-//go:build goexperiment.jsonv2
-
 // Package json prototypes a color option for the encoding/json/v2 API.
 package json
 
@@ -41,12 +39,12 @@ func MarshalWrite(w io.Writer, v any, opts ...Options) error {
 }
 
 // MarshalEncode encodes to a caller-owned stdlib encoder. It returns an error
-// if WithColors enables a palette on the call. The encoder's writer can add
+// if WithPalette enables a palette on the call. The encoder's writer can add
 // color to the output.
 func MarshalEncode(enc *jsontext.Encoder, v any, opts ...Options) error {
 	plain, colors := splitOptions(opts)
 	if colors != nil && colors.palette != nil {
-		return errors.New("json: WithColors cannot be used with MarshalEncode")
+		return errors.New("json: WithPalette cannot be used with MarshalEncode")
 	}
 	return stdjson.MarshalEncode(enc, v, plain...)
 }
