@@ -4,7 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json/jsontext"
-	stdjson "encoding/json/v2"
+	stdjson2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -18,14 +18,14 @@ import (
 	"github.com/neilotoole/jsoncolor"
 	"github.com/neilotoole/jsoncolor/colors"
 	"github.com/neilotoole/jsoncolor/internal/colorwriter"
-	json "github.com/neilotoole/jsoncolor/internal/v2"
+	jsoncolor2 "github.com/neilotoole/jsoncolor/v2"
 )
 
 func ExampleNew() {
 	var out bytes.Buffer
 	palette := &jsoncolor.Palette{Number: colors.Raw("\x1b[36m", colors.Reset)}
 	cw := colorwriter.New(&out, palette)
-	if err := stdjson.MarshalWrite(cw, map[string]int{"count": 2}, jsontext.WithIndent("  ")); err != nil {
+	if err := stdjson2.MarshalWrite(cw, map[string]int{"count": 2}, jsontext.WithIndent("  ")); err != nil {
 		panic(err)
 	}
 	fmt.Printf("%q\n", out.String())
@@ -39,35 +39,43 @@ func TestWriterAndOption(t *testing.T) {
 		Number: colors.Raw("\x1b[36m", colors.Reset), String: colors.Raw("\x1b[32m", colors.Reset),
 		Time: colors.Raw("\x1b[35m", colors.Reset), Bytes: colors.Raw("\x1b[33m", colors.Reset),
 	}
-	opts := stdjson.JoinOptions(jsontext.WithIndent("  "), stdjson.Deterministic(true))
-	option, err := json.Marshal(value, opts, json.WithPalette(palette))
-	if err != nil {
-		t.Fatal(err)
-	}
-	plain, err := stdjson.Marshal(value, opts)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if bytes.Equal(plain, option) {
-		t.Fatal("option output should be colored")
-	}
+	opts := stdjson2.JoinOptions(jsontext.WithIndent("  "), stdjson2.Deterministic(true))
 
+	// The writer sees only tokens, so time and bytes take the string color.
 	var dst bytes.Buffer
 	cw := colorwriter.New(&dst, palette)
-	if err := stdjson.MarshalWrite(cw, value, opts); err != nil {
+	if err := stdjson2.MarshalWrite(cw, value, opts); err != nil {
 		t.Fatal(err)
-	}
-	if !bytes.Equal(dst.Bytes(), option) {
-		t.Fatalf("writer output %q, color option %q", &dst, option)
 	}
 	if !bytes.Contains(dst.Bytes(), []byte("\x1b[32m\"AQI=\"\x1b[0m")) ||
 		!bytes.Contains(dst.Bytes(), []byte("\x1b[32m\"1970-01-01T00:00:00Z\"\x1b[0m")) {
 		t.Fatalf("time and bytes should use string color: %q", &dst)
 	}
 
+	// The option sees the Go values, so it colors time and bytes by type.
+	typed, err := jsoncolor2.Marshal(value, opts, jsoncolor2.WithPalette(palette))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(typed, []byte("\x1b[33m\"AQI=\"\x1b[0m")) ||
+		!bytes.Contains(typed, []byte("\x1b[35m\"1970-01-01T00:00:00Z\"\x1b[0m")) {
+		t.Fatalf("time and bytes should use their type colors: %q", typed)
+	}
+
+	// With the type colors set to the string color, the two agree.
+	tokens := *palette
+	tokens.Time, tokens.Bytes = tokens.String, tokens.String
+	option, err := jsoncolor2.Marshal(value, opts, jsoncolor2.WithPalette(&tokens))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(dst.Bytes(), option) {
+		t.Fatalf("writer output %q, color option %q", &dst, option)
+	}
+
 	dst.Reset()
 	buffered := bufio.NewWriterSize(cw, 16)
-	if err := json.MarshalWrite(buffered, value, opts); err != nil {
+	if err := jsoncolor2.MarshalWrite(buffered, value, opts); err != nil {
 		t.Fatal(err)
 	}
 	if err := buffered.Flush(); err != nil {
@@ -86,7 +94,7 @@ func TestWriterWithTokenEncoder(t *testing.T) {
 	}
 	const count = 1024
 	for i := range count {
-		if err := json.MarshalEncode(enc, i); err != nil {
+		if err := jsoncolor2.MarshalEncode(enc, i); err != nil {
 			t.Fatalf("element %d: %v", i, err)
 		}
 	}
@@ -98,7 +106,7 @@ func TestWriterWithTokenEncoder(t *testing.T) {
 	}
 	plain := ansi.ReplaceAll(out.Bytes(), nil)
 	var decoded []int
-	if err := stdjson.Unmarshal(plain, &decoded); err != nil {
+	if err := stdjson2.Unmarshal(plain, &decoded); err != nil {
 		t.Fatal(err)
 	}
 	if len(decoded) != count {
@@ -145,17 +153,17 @@ func TestResetAfterFailedValue(t *testing.T) {
 	palette := jsoncolor.DefaultPalette()
 	cw := colorwriter.New(&out, palette)
 	bad := []any{strings.Repeat("a", 4096), make(chan int)}
-	if err := stdjson.MarshalWrite(cw, bad); err == nil || out.Len() == 0 {
+	if err := stdjson2.MarshalWrite(cw, bad); err == nil || out.Len() == 0 {
 		t.Fatalf("want an error after emitting a partial value, got %v, %d bytes", err, out.Len())
 	}
 	var optionOut bytes.Buffer
-	if err := json.MarshalWrite(&optionOut, bad, json.WithPalette(palette)); err == nil || optionOut.Len() != 0 {
+	if err := jsoncolor2.MarshalWrite(&optionOut, bad, jsoncolor2.WithPalette(palette)); err == nil || optionOut.Len() != 0 {
 		t.Fatalf("want the color option to fail before writing, got %v, %d bytes", err, optionOut.Len())
 	}
 
 	out.Reset()
 	cw.Reset()
-	if err := stdjson.MarshalWrite(cw, map[string]int{"count": 2}); err != nil {
+	if err := stdjson2.MarshalWrite(cw, map[string]int{"count": 2}); err != nil {
 		t.Fatal(err)
 	}
 	if got := ansi.ReplaceAll(out.Bytes(), nil); string(got) != `{"count":2}` {

@@ -1,5 +1,7 @@
-// Command v2-colormarshaler shows plain and colored output using the same
-// layout with stdlib's stdjson2.Marshal and jsoncolor's Marshal.
+// Command v2-marshal shows jsoncolor/v2, the encoding/json/v2 API: it prints
+// a value plain with stdlib's Marshal, then colored with jsoncolor2.Marshal.
+// See examples/v1-encoder for the same value and palette with jsoncolor's
+// Encoder: the two print the same output.
 package main
 
 import (
@@ -40,13 +42,13 @@ func main() {
 		log.Fatal(err)
 	}
 
-	// jsoncolor's Marshal sees the Go values, so it colors by type, as
-	// jsoncolor v1 does: time, text, digest, and addr each differ.
+	// jsoncolor2.Marshal sees the Go values, so it colors by type, as
+	// jsoncolor's Encoder does: time, text, digest, and addr each differ.
 	typed, err := jsoncolor2.Marshal(value, opts, jsoncolor2.WithPalette(palette))
 	if err != nil {
 		log.Fatal(err)
 	}
-	if _, err := fmt.Fprintln(os.Stdout, string(typed)); err != nil {
+	if _, err = fmt.Fprintln(os.Stdout, string(typed)); err != nil {
 		log.Fatal(err)
 	}
 }

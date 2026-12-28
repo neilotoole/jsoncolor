@@ -4,23 +4,24 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json/jsontext"
-	stdjson "encoding/json/v2"
+	stdjson2 "encoding/json/v2"
 	"io"
 	"os"
 	"testing"
 
 	"github.com/neilotoole/jsoncolor"
 	"github.com/neilotoole/jsoncolor/internal/colorwriter"
-	json "github.com/neilotoole/jsoncolor/internal/v2"
+	jsoncolor2 "github.com/neilotoole/jsoncolor/v2"
 )
 
 func BenchmarkColorWrite(b *testing.B) {
-	benchmarkColorCases(b, func(b *testing.B, value any, opts stdjson.Options, plainSize int) {
+	benchmarkColorCases(b, func(b *testing.B, value any, opts stdjson2.Options, plainSize int) {
 		palette := jsoncolor.DefaultPalette()
-		withColors := json.JoinOptions(opts, json.WithPalette(palette))
+		// Pass the palette apart: stdlib's JoinOptions panics on it.
+		withColors := []jsoncolor2.Options{opts, jsoncolor2.WithPalette(palette)}
 		writeA := func(w io.Writer) func() error {
 			out := colorwriter.New(w, palette)
-			return func() error { return stdjson.MarshalWrite(out, value, opts) }
+			return func() error { return stdjson2.MarshalWrite(out, value, opts) }
 		}
 		for _, impl := range []struct {
 			name  string
@@ -38,7 +39,7 @@ func BenchmarkColorWrite(b *testing.B) {
 				}
 			}},
 			{"D", func(w io.Writer) func() error {
-				return func() error { return json.MarshalWrite(w, value, withColors) }
+				return func() error { return jsoncolor2.MarshalWrite(w, value, withColors...) }
 			}},
 		} {
 			for _, sink := range []string{"discard", "devnull"} {
@@ -73,19 +74,20 @@ func BenchmarkColorWrite(b *testing.B) {
 }
 
 func BenchmarkColorBytes(b *testing.B) {
-	benchmarkColorCases(b, func(b *testing.B, value any, opts stdjson.Options, plainSize int) {
+	benchmarkColorCases(b, func(b *testing.B, value any, opts stdjson2.Options, plainSize int) {
 		palette := jsoncolor.DefaultPalette()
-		withColors := json.JoinOptions(opts, json.WithPalette(palette))
+		// Pass the palette apart: stdlib's JoinOptions panics on it.
+		withColors := []jsoncolor2.Options{opts, jsoncolor2.WithPalette(palette)}
 		for _, impl := range []struct {
 			name    string
 			marshal func() ([]byte, error)
 		}{
 			{"A", func() ([]byte, error) {
 				var out bytes.Buffer
-				err := stdjson.MarshalWrite(colorwriter.New(&out, palette), value, opts)
+				err := stdjson2.MarshalWrite(colorwriter.New(&out, palette), value, opts)
 				return out.Bytes(), err
 			}},
-			{"D", func() ([]byte, error) { return json.Marshal(value, withColors) }},
+			{"D", func() ([]byte, error) { return jsoncolor2.Marshal(value, withColors...) }},
 		} {
 			b.Run("impl="+impl.name, func(b *testing.B) {
 				out, err := impl.marshal()
@@ -104,7 +106,7 @@ func BenchmarkColorBytes(b *testing.B) {
 	})
 }
 
-func benchmarkColorCases(b *testing.B, run func(*testing.B, any, stdjson.Options, int)) {
+func benchmarkColorCases(b *testing.B, run func(*testing.B, any, stdjson2.Options, int)) {
 	type row struct {
 		ID      int      `json:"id"`
 		Service string   `json:"service"`
@@ -126,11 +128,11 @@ func benchmarkColorCases(b *testing.B, run func(*testing.B, any, stdjson.Options
 	}{{"report", report}, {"rows-1024", rows}} {
 		for _, format := range []struct {
 			name   string
-			indent stdjson.Options
+			indent stdjson2.Options
 		}{{"compact", nil}, {"indented", jsontext.WithIndent("  ")}} {
 			b.Run("payload="+payload.name+"/format="+format.name, func(b *testing.B) {
-				opts := stdjson.JoinOptions(stdjson.Deterministic(true), format.indent)
-				plain, err := stdjson.Marshal(payload.value, opts)
+				opts := stdjson2.JoinOptions(stdjson2.Deterministic(true), format.indent)
+				plain, err := stdjson2.Marshal(payload.value, opts)
 				if err != nil {
 					b.Fatal(err)
 				}

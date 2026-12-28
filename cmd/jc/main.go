@@ -4,6 +4,8 @@
 // If -c (colorized) is true, output to stdout will be colorized if possible
 // (but never colorized for file output).
 //
+// It uses the encoding/json API. See cmd/jc2 for the encoding/json/v2 API.
+//
 // Examples:
 //
 //	$ cat example.json | jc
@@ -19,7 +21,7 @@ import (
 	"path/filepath"
 
 	"github.com/mattn/go-colorable"
-	json "github.com/neilotoole/jsoncolor"
+	"github.com/neilotoole/jsoncolor"
 )
 
 var (
@@ -91,7 +93,7 @@ func doMain() error {
 	}
 
 	jsn := new(interface{}) // generic interface{} that will hold the parsed JSON
-	if err = json.Unmarshal(input, jsn); err != nil {
+	if err = jsoncolor.Unmarshal(input, jsn); err != nil {
 		return fmt.Errorf("invalid input JSON: %w", err)
 	}
 
@@ -119,19 +121,19 @@ func doMain() error {
 		out = os.Stdout
 	}
 
-	var enc *json.Encoder
+	var enc *jsoncolor.Encoder
 
-	if flagColorize != nil && *flagColorize && json.IsColorTerminal(out) {
+	if flagColorize != nil && *flagColorize && jsoncolor.IsColorTerminal(out) {
 		outFile, _ := out.(*os.File)
 		out = colorable.NewColorable(outFile) // colorable is needed for Windows
-		enc = json.NewEncoder(out)
-		clrs := json.DefaultPalette()
+		enc = jsoncolor.NewEncoder(out)
+		clrs := jsoncolor.DefaultPalette()
 		enc.SetPalette(clrs)
 	} else {
 		// We are NOT doing color output: either flag not set, or we
 		// could be outputting to a file etc.
 		// Therefore DO NOT call enc.SetPalette.
-		enc = json.NewEncoder(out)
+		enc = jsoncolor.NewEncoder(out)
 	}
 
 	if flagPretty != nil && *flagPretty {

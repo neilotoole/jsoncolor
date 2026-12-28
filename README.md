@@ -16,6 +16,10 @@ the value, which makes indented output faster than indenting with `encoding/json
 `FORCE_COLOR`, and works on Windows via
 [`mattn/go-colorable`](https://github.com/mattn/go-colorable).
 
+Package `neilotoole/jsoncolor/v2` does the same for
+[`encoding/json/v2`](https://pkg.go.dev/encoding/json/v2). It is a development preview. The two
+packages share one palette type, so one palette colors output from both.
+
 From the example [`jc`](./cmd/jc/main.go) app:
 
 ![jsoncolor-output](./splash.png)
@@ -28,40 +32,51 @@ Get the package per the normal mechanism (requires Go `1.27`+):
 go get -u github.com/neilotoole/jsoncolor
 ```
 
-Then:
+There are two packages, one for each of Go's JSON APIs. Both color values by type as well as
+by token: a `time.Time` and a string with the same text can get different colors. Given the
+same palette, they color each value the same way; the output's layout follows each API's
+defaults.
+
+| Package                                                    | API                                                       | Turn on color with                                                                            |
+|------------------------------------------------------------|-----------------------------------------------------------|-----------------------------------------------------------------------------------------------|
+| `github.com/neilotoole/jsoncolor`                          | [`encoding/json`](https://pkg.go.dev/encoding/json)       | [`Encoder.SetPalette`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#Encoder.SetPalette) |
+| `github.com/neilotoole/jsoncolor/v2` (development preview) | [`encoding/json/v2`](https://pkg.go.dev/encoding/json/v2) | The `WithPalette` option                                                                      |
+
+### `jsoncolor`: the `encoding/json` API
 
 ```go
 package main
 
 import (
   "fmt"
-  "github.com/mattn/go-colorable"
-  json "github.com/neilotoole/jsoncolor"
-  "github.com/neilotoole/jsoncolor/colors"
   "os"
+
+  "github.com/mattn/go-colorable"
+  "github.com/neilotoole/jsoncolor"
+  "github.com/neilotoole/jsoncolor/colors"
 )
 
 func main() {
-  var enc *json.Encoder
+  var enc *jsoncolor.Encoder
 
   // IsColorTerminal reports false when stdout is not a terminal,
   // e.g. when piped or redirected, or in an IDE run console.
-  if json.IsColorTerminal(os.Stdout) {
+  if jsoncolor.IsColorTerminal(os.Stdout) {
     // Safe to use color
     out := colorable.NewColorable(os.Stdout) // needed for Windows
-    enc = json.NewEncoder(out)
+    enc = jsoncolor.NewEncoder(out)
 
     // These colors are similar to jq
-    clrs := json.DefaultPalette()
+    palette := jsoncolor.DefaultPalette()
 
     // Change some values, just for fun
-    clrs.Bool = colors.SGR(36)   // Change the bool color to cyan
-    clrs.String = colors.Color{} // Disable the string color
+    palette.Bool = colors.SGR(36)   // Change the bool color to cyan
+    palette.String = colors.Color{} // Disable the string color
 
-    enc.SetPalette(clrs)
+    enc.SetPalette(palette)
   } else {
     // Can't use color; but the encoder will still work
-    enc = json.NewEncoder(os.Stdout)
+    enc = jsoncolor.NewEncoder(os.Stdout)
   }
 
   m := map[string]any{
@@ -77,9 +92,65 @@ func main() {
 }
 ```
 
+### `jsoncolor/v2`: the `encoding/json/v2` API
+
+Its functions take the same arguments and options as `encoding/json/v2`'s, and without a
+palette they return the same results. To color the output, pass a palette as an option with
+`WithPalette`:
+
+```go
+package main
+
+import (
+  "encoding/json/jsontext"
+  "fmt"
+  "io"
+  "os"
+
+  "github.com/mattn/go-colorable"
+  "github.com/neilotoole/jsoncolor"
+  "github.com/neilotoole/jsoncolor/colors"
+  jsoncolor2 "github.com/neilotoole/jsoncolor/v2"
+)
+
+func main() {
+  var out io.Writer = os.Stdout
+  opts := []jsoncolor2.Options{jsontext.WithIndent("  ")}
+
+  // jsoncolor/v2 uses the root package's IsColorTerminal.
+  if jsoncolor.IsColorTerminal(os.Stdout) {
+    out = colorable.NewColorable(os.Stdout) // needed for Windows
+
+    // The same palette type and colors as the jsoncolor package
+    palette := jsoncolor2.DefaultPalette()
+    palette.Bool = colors.SGR(36) // Change the bool color to cyan
+
+    opts = append(opts, jsoncolor2.WithPalette(palette))
+  }
+
+  m := map[string]any{
+    "a": 1,
+    "b": true,
+    "c": "hello",
+  }
+
+  if err := jsoncolor2.MarshalWrite(out, m, opts...); err != nil {
+    fmt.Fprintln(os.Stderr, err)
+    os.Exit(1)
+  }
+  fmt.Fprintln(out) // MarshalWrite doesn't end the line
+}
+```
+
+Pass the palette only to `jsoncolor2`'s functions. On Go `1.27`, `encoding/json/v2` panics on an
+option it doesn't know, so its functions, `JoinOptions` (`jsoncolor2.JoinOptions` too) and
+`jsontext.NewEncoder` panic when given a palette. See the
+[`jsoncolor/v2` guide](docs/jsonv2-user-guide.md) for more.
+
 ## Configuration
 
-To enable colorization, invoke [`enc.SetPalette`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#Encoder.SetPalette).
+To enable colorization, invoke [`enc.SetPalette`](https://pkg.go.dev/github.com/neilotoole/jsoncolor#Encoder.SetPalette),
+or with `jsoncolor/v2`, pass the palette to `WithPalette`.
 
 It takes a [`*colors.Palette`](https://pkg.go.dev/github.com/neilotoole/jsoncolor/colors#Palette),
 with a color for each kind of token. A `nil` or zero palette gives plain output.
@@ -89,7 +160,7 @@ palette with colors similar to `jq`'s, which you can change:
 ```go
 // import "github.com/neilotoole/jsoncolor/colors"
 
-palette := json.DefaultPalette()
+palette := jsoncolor.DefaultPalette()
 palette.Number = colors.SGR(35)                  // magenta
 palette.Key = colors.SGR(1, 38, 5, 208)          // bold, in color 208 of 256
 palette.Bool = colors.Raw("\x1b[33m", "\x1b[0m") // what to write before and after
@@ -99,7 +170,8 @@ enc.SetPalette(palette)
 
 [`SGR`](https://pkg.go.dev/github.com/neilotoole/jsoncolor/colors#SGR) takes
 [ANSI SGR codes](https://en.wikipedia.org/wiki/ANSI_escape_code#Select_Graphic_Rendition_parameters).
-The types `Palette` and `Color` are also in the `jsoncolor` package, as aliases.
+The types `Palette` and `Color` are also in the `jsoncolor` and `jsoncolor/v2` packages, as
+aliases.
 
 ### Punctuation
 
@@ -143,7 +215,7 @@ They end as those made with `SGR` do.
   // import "github.com/mattn/go-colorable"
   
   out := colorable.NewColorable(os.Stdout) // needed for Windows
-  enc = json.NewEncoder(out)
+  enc = jsoncolor.NewEncoder(out)
   
   fclrs := fatihcolor.DefaultColors()
   // Change some values, just for fun
@@ -182,16 +254,26 @@ so it doesn't build with `GOEXPERIMENT=nojsonv2`. The differences worth knowing:
 - A `Decoder` drops long runs of whitespace while it looks for the next value or token, rather
   than buffering them ([#144](https://github.com/neilotoole/jsoncolor/issues/144)).
 
-## Example app: `jc`
+## Example apps
 
-See [`cmd/jc`](cmd/jc/main.go) for a trivial CLI implementation that can accept JSON input,
-and output that JSON in color.
+Each app has a version for each package:
+
+| `jsoncolor` (`encoding/json`)                        | `jsoncolor/v2` (`encoding/json/v2`)                  | What it does                                                    |
+|------------------------------------------------------|------------------------------------------------------|-----------------------------------------------------------------|
+| [`cmd/jc`](cmd/jc/main.go)                           | [`cmd/jc2`](cmd/jc2/main.go)                         | A trivial CLI that accepts JSON input, and outputs it in color. |
+| [`examples/v1-encoder`](examples/v1-encoder/main.go) | [`examples/v2-marshal`](examples/v2-marshal/main.go) | Prints a value plain, then colored by type, with one palette.   |
 
 ```shell
 # From project root
-$ go install ./cmd/jc
+$ go install ./cmd/jc ./cmd/jc2
 $ cat ./testdata/sakila_actor.json | jc
+$ cat ./testdata/sakila_actor.json | jc2
 ```
+
+`jc` decodes its input into Go values, so it sorts object keys, and rounds numbers to a
+`float64`. `jc2` decodes into a
+[`jsontext.Value`](https://pkg.go.dev/encoding/json/jsontext#Value), so it keeps keys in their
+order, and numbers as they are.
 
 ## Benchmarks
 
@@ -210,8 +292,8 @@ better.
 
 `jsoncolor` indents inline, in one pass, where `encoding/json` indents in a second pass. Go
 `1.27`'s [`encoding/json/v2`](https://pkg.go.dev/encoding/json/v2) performs much better than
-`encoding/json` and isn't in this comparison; a future `jsoncolor/v2` package will compete with
-it, but isn't available yet.
+`encoding/json` and isn't in this comparison, nor is the `jsoncolor/v2` preview, which builds on
+it.
 
 Measured on an Apple M1 Max with Go `1.27.4` and `jsoncolor` `v0.11.0`, as the mean of ten 1s
 runs. This is one synthetic document; benchmark your own workload. `BenchmarkCmp` compares
