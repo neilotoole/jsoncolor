@@ -22,8 +22,48 @@ change in review.
 | 13 | `colors.Colors` doesn't embed json/v2's `Options` yet | | Only `jsoncolor/v2` needs it, and adding it later is compatible for keyed literals |
 | 14 | The fallback rules stay unexported, with the encoder | | `jsoncolor/v2` is to share the encoder, so there is one copy |
 | 15 | The `goexperiment.jsonv2` build tags are removed too | | If Go retires the experiment, files that need its tag would silently leave the build |
+| 16 | An error's offset leaves out the palette's own prefixes and suffixes, found by their text | | They can now be anything, not only `ESC [ ... m`. A color whose text is itself JSON, such as `Raw("[", "]")`, still gives a wrong offset, as it did before |
+| 17 | Stop optimizing after one round | Maintainer | Colored punctuation is still slower than the 5% target; see below |
+| 18 | The README advises `Raw` with `\x1b[0m` on Windows consoles without virtual terminal processing | | go-colorable, which translates codes there, handles only some of the codes that `SGR` ends with |
+
+## Reviews
+
+Each commit was reviewed by Claude and Codex, separately.
+
+| Commit | Rounds | Outcome |
+|---|---|---|
+| Design | 2 | Gaps filled: `SGR()` with no codes, where fallbacks live, how v2 embeds `Options`, a wrong migration row |
+| Require json/v2 | 2 | A dead error-wrapping path removed; stale comments fixed |
+| Shared package | 2 | `appendPunc` had stopped being inlined; default output wasn't pinned by a test |
+| Color endings | 2 | README example that didn't compile; error offsets counted `Raw` text; a test accepted wrong colors for quoted values |
+| Faster endings | 1 | No findings to fix, so no second round |
+
+Not done: Codex asked for error offsets to be right even for colors whose
+text is itself JSON (decision 16).
+
+## Performance
+
+Instructions executed per `Encode` against v0.11.1, on an Apple M-series
+machine. The machine was too busy for timings to mean anything; instruction
+counts hardly depend on load, but aren't time. `scripts/benchcmp.sh -b v0.11.1`
+should be run on a quiet machine before the release.
+
+| Output | Change |
+|---|---|
+| Plain | -0.1% to +2.2% |
+| `DefaultColors` | +1.3% to +4.3% |
+| `DefaultColors` with `Punc` set | +4.9% to +21.1% |
+
+Before the last commit, colored output was at +5% to +30%. What remains for
+colored punctuation is a function call for each character, which v0.11.1
+inlined. One way to win it back is to build each punctuation character with
+its color once per `Encode`, and append that.
 
 ## Follow-ups
 
 - The `jsoncolor/v2` design's decision 13, separate palette types for v2, is
   superseded by this one.
+- sq needs a change to one function, `JSONPalette`, and two tests, to build
+  against this. With `colors.Raw(prefix, colors.Reset)` there, the tests of its
+  `cli/output/jsonw` packages pass with the golden files as they are. It could
+  then pass on its own suffixes, which it now throws away.
