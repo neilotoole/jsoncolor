@@ -130,7 +130,7 @@ const (
 // reachesUnmarshalerFrom checks whether t can reach an UnmarshalJSONFrom
 // method by its concrete types or only through a pointer in an interface.
 func reachesUnmarshalerFrom(t reflect.Type, seen map[reflect.Type]bool) unmarshalerFromReach {
-	if jsonUnmarshalerFromType == nil || seen[t] {
+	if seen[t] {
 		return noUnmarshalerFrom
 	}
 	seen[t] = true
@@ -1342,7 +1342,7 @@ func constructMethodEncodeFunc(t reflect.Type, canAddr, stringTag bool) encodeFu
 		// nil pointer: it calls that interface's method on the nil pointer,
 		// which may handle a nil receiver.
 		for _, m := range methods {
-			if !stringTag && m.iface != nil && t == m.iface {
+			if !stringTag && t == m.iface {
 				return constructNilPointerMethodEncodeFunc(t, m.construct(t, false))
 			}
 		}
@@ -1351,7 +1351,7 @@ func constructMethodEncodeFunc(t reflect.Type, canAddr, stringTag bool) encodeFu
 
 	p := reflect.PointerTo(t)
 	for _, m := range methods {
-		if m.iface == nil || stringTag && m.iface != jsonMarshalerToType {
+		if stringTag && m.iface != jsonMarshalerToType {
 			continue
 		}
 		switch {
@@ -1441,18 +1441,16 @@ func hasUnmarshalingMethods(t reflect.Type) bool {
 	return implementsAny(t, jsonUnmarshalerFromType, jsonUnmarshalerType, textUnmarshalerType)
 }
 
-// implementsPointer reports whether *t implements iface, which is false
-// for a nil iface, an interface absent from this build.
+// implementsPointer reports whether *t implements iface.
 func implementsPointer(t, iface reflect.Type) bool {
-	return iface != nil && reflect.PointerTo(t).Implements(iface)
+	return reflect.PointerTo(t).Implements(iface)
 }
 
-// implementsAny reports whether t or *t implements any of ifaces. A nil
-// entry, an interface absent from this build, is skipped.
+// implementsAny reports whether t or *t implements any of ifaces.
 func implementsAny(t reflect.Type, ifaces ...reflect.Type) bool {
 	p := reflect.PointerTo(t)
 	for _, iface := range ifaces {
-		if iface != nil && (t.Implements(iface) || p.Implements(iface)) {
+		if t.Implements(iface) || p.Implements(iface) {
 			return true
 		}
 	}
@@ -2139,8 +2137,6 @@ func syntaxError(b []byte, msg string, args ...interface{}) error {
 // the struct type typ. Go 1.27's encoding/json supports the option only
 // through json/v2's API, and through the old API fails to encode or decode
 // a struct that has such a field, or inlines one, with the errors below.
-// (With GOEXPERIMENT=nojsonv2 it ignores the option; jsoncolor follows the
-// default, #98.)
 type unsupportedFormat struct {
 	typ   reflect.Type
 	field string
@@ -2156,9 +2152,9 @@ func (u *unsupportedFormat) marshalError() error {
 }
 
 // unmarshalError returns the error for decoding a JSON object into the
-// struct: an *UnmarshalTypeError giving the reason (see jsonv2.go and
-// nojsonv2.go). It is a new error each time, since decodeStruct adds to it
-// the name of the member being decoded.
+// struct: an *UnmarshalTypeError giving the reason (see jsonv2.go). It
+// is a new error each time, since decodeStruct adds to it the name of the
+// member being decoded.
 func (u *unsupportedFormat) unmarshalError() error {
 	return unmarshalTypeErrorWithReason(&UnmarshalTypeError{Value: valueObject, Type: u.typ}, u.msg())
 }
@@ -2436,6 +2432,8 @@ func (e encoder) appendRawFallbackMembers(b, r []byte, n int, ind bool) ([]byte,
 	if len(r) == 0 {
 		return b, n, nil
 	}
+	// fail returns jsoncolor's own error, should rawFallbackError, which gives
+	// encoding/json's, find none.
 	fail := func(msg string) ([]byte, int, error) {
 		// encoding/json leaves Value unset.
 		return b, n, &UnsupportedValueError{Str: msg}

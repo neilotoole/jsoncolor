@@ -8,6 +8,12 @@ encoding package, which itself was a fork of the
 original `sq` JSON encoder was forked from Segment's codebase at `v0.1.14`, so
 the codebases have diverged significantly by now.
 
+## [Unreleased](https://github.com/neilotoole/jsoncolor/compare/v0.11.1...HEAD)
+
+### Changed
+
+- ☢️ The [`encoding/json/v2`](https://pkg.go.dev/encoding/json/v2) package is required, so `jsoncolor` no longer builds with `GOEXPERIMENT=nojsonv2`. If you build with that setting, stay on v0.11.x.
+
 ## [v0.11.1](https://github.com/neilotoole/jsoncolor/releases/tag/v0.11.1)
 
 ### Fixed

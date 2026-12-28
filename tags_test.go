@@ -16,9 +16,7 @@ import (
 )
 
 // These omitzero tests check jsoncolor on its own, not against
-// encoding/json, so they also run with GOEXPERIMENT=nojsonv2, where
-// jsoncolor keeps Go 1.27's default behavior (#98). The comparison tests
-// are in tags_jsonv2_test.go.
+// encoding/json. The comparison tests are in tags_jsonv2_test.go.
 
 // zPtr reports zero through a pointer-receiver IsZero.
 type zPtr struct{ N int }
@@ -364,10 +362,9 @@ func TestMarshal_EmbedFallbackMapAllocs(t *testing.T) {
 	require.LessOrEqual(t, allocs(r), allocs(r.M)+5)
 }
 
-// TestFormatOptionFails checks, whatever the jsonv2 experiment setting,
-// that a struct with a field tagged with json/v2's format option fails to
-// encode and to decode from an object, as in Go 1.27's encoding/json by
-// default (#104), and that null still decodes.
+// TestFormatOptionFails checks that a struct with a field tagged with
+// json/v2's format option fails to encode and to decode from an object, as
+// in Go 1.27's encoding/json (#104), and that null still decodes.
 func TestFormatOptionFails(t *testing.T) {
 	type inner struct {
 		Y int `json:"y,omitempty,format:RFC3339"`
@@ -451,9 +448,9 @@ func TestDecoder_DontMatchCaseInsensitiveOverridesCaseIgnore(t *testing.T) {
 }
 
 // TestUnmarshal_StringOption pins how a struct field with the string
-// option decodes, as Go 1.27's encoding/json does (#90), in both
-// experiment modes. TestUnmarshal_StringOptionMatchesStdlib compares many
-// more inputs with encoding/json directly, under the jsonv2 experiment.
+// option decodes, as Go 1.27's encoding/json does (#90).
+// TestUnmarshal_StringOptionMatchesStdlib compares many
+// more inputs with encoding/json directly.
 func TestUnmarshal_StringOption(t *testing.T) {
 	type T struct {
 		I int     `json:",string"`
@@ -552,8 +549,8 @@ func TestUnmarshal_StringOptionStringAllocs(t *testing.T) {
 }
 
 // TestUnmarshal_NullPointerToPointer checks that null sets a pointer to
-// nil, even a non-nil one to another pointer, as encoding/json does in
-// both experiment modes. jsoncolor once set the innermost pointer to nil
+// nil, even a non-nil one to another pointer, as encoding/json does.
+// jsoncolor once set the innermost pointer to nil
 // instead.
 func TestUnmarshal_NullPointerToPointer(t *testing.T) {
 	newPP := func() **int {

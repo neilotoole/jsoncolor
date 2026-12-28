@@ -1,8 +1,5 @@
-//go:build goexperiment.jsonv2
-
 // These tests compare jsoncolor with encoding/json as of Go 1.27, whose
-// behavior they pin; under GOEXPERIMENT=nojsonv2, encoding/json is the older
-// implementation, and they are not built.
+// behavior they pin.
 
 package jsoncolor_test
 

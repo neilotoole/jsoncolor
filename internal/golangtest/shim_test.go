@@ -2,8 +2,6 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE-GO file.
 
-//go:build goexperiment.jsonv2
-
 // This file adapts the v2_*_test.go files, Go 1.27's encoding/json tests
 // for its json/v2 backend, to jsoncolor: it gives the names they use from
 // package json, and from Go's internal jsontest package, jsoncolor's

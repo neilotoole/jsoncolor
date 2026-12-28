@@ -1204,7 +1204,7 @@ func TestEncode_NilBytes_SingleColor(t *testing.T) {
 
 // TestEncode_RawMessageLineTerminators checks that U+2028 and U+2029 in a
 // RawMessage's strings and keys are escaped also without HTML escaping, as
-// Go 1.27's encoding/json does, in both experiment modes, with colors, and
+// Go 1.27's encoding/json does, with colors, and
 // for a trusted RawMessage that isn't valid JSON.
 func TestEncode_RawMessageLineTerminators(t *testing.T) {
 	raw := jsoncolor.RawMessage("{\"k\u2029\": [\"a\u2028b\", 1]}")
@@ -1391,7 +1391,7 @@ type (
 
 // TestMarshal_UnsupportedFloatValue checks that the *UnsupportedValueError
 // for NaN or an infinity holds the value in its own type, as encoding/json
-// does (Go issue 81176), in both experiment modes. jsoncolor gave every
+// does (Go issue 81176). jsoncolor gave every
 // float as a float64.
 func TestMarshal_UnsupportedFloatValue(t *testing.T) {
 	for _, v := range []any{
@@ -1462,9 +1462,9 @@ func BenchmarkEncodeString(b *testing.B) {
 }
 
 // TestUnmarshal_MapKey pins how map keys decode, as in Go 1.27's
-// encoding/json (#107), in both experiment modes.
+// encoding/json (#107).
 // TestUnmarshal_MapKeyMatchesStdlib compares many more keys with
-// encoding/json directly, under the jsonv2 experiment.
+// encoding/json directly.
 func TestUnmarshal_MapKey(t *testing.T) {
 	testCases := []struct {
 		name string
@@ -1553,10 +1553,10 @@ func TestMarshal_MapNaNKey(t *testing.T) {
 }
 
 // TestMarshal_MapBytesKey pins that a byte slice reached through a pointer
-// or interface key is named in base64, as in Go 1.27's encoding/json, in
-// both experiment modes, and that the result decodes back to the same map.
+// or interface key is named in base64, as in Go 1.27's encoding/json,
+// and that the result decodes back to the same map.
 // TestMarshal_MapKeysMatchStdlib compares more such keys with
-// encoding/json directly, under the jsonv2 experiment.
+// encoding/json directly.
 func TestMarshal_MapBytesKey(t *testing.T) {
 	hi, other := []byte("hi"), []byte("\xfb\xff?>")
 	in := map[*[]byte]int{&hi: 1, &other: 2}
@@ -1766,9 +1766,8 @@ func BenchmarkEncodeMap(b *testing.B) {
 	}
 }
 
-// These tests pin errors whose messages jsoncolor keeps the same with
-// GOEXPERIMENT=nojsonv2, where encoding/json's differ (#98). They do not
-// compare against encoding/json, so they run in both modes.
+// These tests pin the messages of errors, without comparing against
+// encoding/json.
 
 // xMarshaled's MarshalJSON returns the string as its output.
 type xMarshaled string
@@ -1786,10 +1785,10 @@ func (xUnsupJSON) MarshalJSON() ([]byte, error)       { return nil, errors.ErrUn
 func (xUnsupText) MarshalText() ([]byte, error)       { return nil, errors.ErrUnsupported }
 func (xUnsupApp) AppendText(b []byte) ([]byte, error) { return b, errors.ErrUnsupported }
 
-// TestMarshal_ExperimentIndependentErrors verifies that an invalid Number
-// and errors.ErrUnsupported from a marshaling method fail with Go 1.27's
-// default encoding/json errors, whatever the jsonv2 experiment setting.
-func TestMarshal_ExperimentIndependentErrors(t *testing.T) {
+// TestMarshal_UnsupportedErrors verifies that an invalid Number and
+// errors.ErrUnsupported from a marshaling method fail with Go 1.27's
+// encoding/json errors.
+func TestMarshal_UnsupportedErrors(t *testing.T) {
 	testCases := []struct {
 		name string
 		v    any
@@ -1833,12 +1832,10 @@ func TestMarshal_ExperimentIndependentErrors(t *testing.T) {
 	}
 }
 
-// TestMarshal_ExperimentIndependentSyntaxErrors verifies that invalid
-// MarshalJSON output and RawMessage values fail with Go 1.27's default
-// encoding/json *SyntaxError message and offset, whatever the jsonv2
-// experiment setting. (The *MarshalerError around it names the type, which
-// for RawMessage is *jsontext.Value only with the experiment.)
-func TestMarshal_ExperimentIndependentSyntaxErrors(t *testing.T) {
+// TestMarshal_InvalidOutputSyntaxErrors verifies that invalid MarshalJSON
+// output and RawMessage values fail with Go 1.27's encoding/json
+// *SyntaxError message and offset.
+func TestMarshal_InvalidOutputSyntaxErrors(t *testing.T) {
 	testCases := []struct {
 		v       any
 		wantMsg string

@@ -1,5 +1,3 @@
-//go:build goexperiment.jsonv2
-
 package jsoncolor_test
 
 import (
@@ -865,8 +863,7 @@ func requireSameMapKeyError(t *testing.T, want, got error) {
 
 // TestMarshal_UnsupportedFloatKey checks that the *UnsupportedValueError
 // for a NaN or infinite map key holds the key in its own type, as
-// encoding/json does (see TestMarshal_UnsupportedFloatValue). Without the
-// jsonv2 experiment, encoding/json doesn't accept float keys at all.
+// encoding/json does (see TestMarshal_UnsupportedFloatValue).
 func TestMarshal_UnsupportedFloatKey(t *testing.T) {
 	for _, v := range []any{
 		map[float32]int{float32(math.NaN()): 1},
@@ -887,9 +884,7 @@ func TestMarshal_UnsupportedFloatKey(t *testing.T) {
 }
 
 // These tests compare jsoncolor with encoding/json as of Go 1.27, whose
-// escaping they pin; under GOEXPERIMENT=nojsonv2, encoding/json is the older
-// implementation, which spells some escapes differently, and they are not
-// built.
+// escaping they pin.
 
 // stringEscapeInputs returns strings that place every single byte value, and
 // a selection of multibyte runes, at every position of an ASCII base string,
