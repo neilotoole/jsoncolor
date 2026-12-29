@@ -151,8 +151,8 @@ const (
 // construct an [Indenter] via [NewIndenter] to indent the output. The clrs
 // argument may be nil to disable colorization.
 func Append(b []byte, x interface{}, flags AppendFlags, clrs *Palette, indentr *Indenter) ([]byte, error) {
-	if clrs == nil {
-		return appendTop(b, x, flags, nil, nil, indentr)
+	if !colorsPunc(clrs) {
+		return appendTop(b, x, flags, clrs, nil, indentr)
 	}
 	buf := encoderBufferPool.Get().(*encoderBuffer) //nolint:errcheck
 	b, err := appendTop(b, x, flags, clrs, buf.punc.use(clrs), indentr)
@@ -161,7 +161,7 @@ func Append(b []byte, x interface{}, flags AppendFlags, clrs *Palette, indentr *
 }
 
 // appendTop is Append, given also the punctuation marks as clrs colors them,
-// or nil if it doesn't (see puncMarks.use).
+// or nil if it doesn't (see colorsPunc).
 func appendTop(b []byte, x interface{}, flags AppendFlags, clrs *Palette, punc *puncMarks, indentr *Indenter) ([]byte, error) {
 	if x == nil {
 		return appendNull(b, clrs), nil
@@ -1181,7 +1181,11 @@ func (enc *Encoder) Encode(v interface{}) error {
 
 	// Note: unlike the original segmentio encoder, indentation is
 	// performed via the Append function, whose body is appendTop.
-	buf.data, err = appendTop(buf.data[:0], v, enc.flags, enc.clrs, buf.punc.use(enc.clrs), enc.indentr)
+	var punc *puncMarks
+	if colorsPunc(enc.clrs) {
+		punc = buf.punc.use(enc.clrs)
+	}
+	buf.data, err = appendTop(buf.data[:0], v, enc.flags, enc.clrs, punc, enc.indentr)
 	if err != nil {
 		encoderBufferPool.Put(buf)
 		return err
@@ -1245,7 +1249,8 @@ var encoderBufferPool = sync.Pool{
 // encoderBuffer is the reusable output buffer that Marshal and Encoder.Encode
 // borrow from encoderBufferPool for the duration of one encode. Pooling a
 // wrapper rather than the slice itself avoids an allocation on Put. It also
-// keeps the colored punctuation marks of the encode before.
+// keeps the colored punctuation marks of the encode before, for which Append
+// borrows one too, if its palette colors punctuation.
 type encoderBuffer struct {
 	data []byte
 	punc puncMarks

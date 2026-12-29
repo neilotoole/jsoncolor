@@ -1355,12 +1355,12 @@ func TestColorMarks(t *testing.T) {
 // earlier one.
 func TestPuncMarks(t *testing.T) {
 	marks := new(puncMarks)
-	require.Nil(t, marks.use(nil))
-	require.Nil(t, marks.use(new(Palette)))
-	require.Nil(t, marks.use(DefaultPalette()))
+	require.False(t, colorsPunc(nil))
+	require.False(t, colorsPunc(new(Palette)))
+	require.False(t, colorsPunc(DefaultPalette()))
 
 	c, long := colors.Raw("<", ">"), colors.Raw("<<<<", "")
-	require.Nil(t, marks.use(&Palette{
+	require.False(t, colorsPunc(&Palette{
 		Null: c, Bool: c, Number: c, String: c, Key: c, Bytes: c, Time: c, TextMarshaler: c,
 	}))
 
@@ -1376,13 +1376,27 @@ func TestPuncMarks(t *testing.T) {
 		{&Palette{Colon: c}, "[]{},<:>"},
 		{&Palette{Punc: c, Comma: long}, "<[><]><{><}><<<<,<:>"},
 	} {
+		require.True(t, colorsPunc(test.clrs))
 		m := marks.use(test.clrs)
-		require.NotNil(t, m)
 		var got []byte
 		for _, v := range []byte("[]{},:") {
 			got = appendPunc(got, m, v)
 		}
 		require.Equal(t, test.want, string(got))
 	}
-	require.Nil(t, marks.use(DefaultPalette()))
+
+	// Each field's change counts, though the rest stay as they were.
+	clrs := &Palette{Punc: c, Brackets: c, Braces: c, Comma: c, Colon: c}
+	for i, field := range []*Color{&clrs.Punc, &clrs.Brackets, &clrs.Braces, &clrs.Comma, &clrs.Colon} {
+		// The first three share their strings' memory, but not their lengths.
+		text := "<<<<"
+		for _, clr := range []Color{
+			colors.Raw(text, text), colors.Raw(text[:1], text), colors.Raw(text[:1], text[:1]),
+			colors.Raw(text[:1], ">"), {}, c,
+		} {
+			*field = clr
+			fresh := new(puncMarks)
+			require.Equal(t, fresh.use(clrs).marks, marks.use(clrs).marks, "field %d, %q", i, clr)
+		}
+	}
 }

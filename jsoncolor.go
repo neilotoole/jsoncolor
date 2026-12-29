@@ -106,50 +106,43 @@ func appendUint64(b []byte, c *Palette, v uint64) []byte {
 // zero value is ready for use. It is reused from one call to the next, since
 // making the marks takes longer than encoding a small value.
 type puncMarks struct {
-	clrs  puncColors // What marks was made from.
-	set   bool       // Whether clrs colors any mark.
-	marks [8][]byte  // By puncIndex.
+	clrs  [5]Color  // What marks was made from: see use.
+	marks [8][]byte // By puncIndex.
 }
 
-// puncColors is the part of a Palette that colors punctuation: Punc,
-// Brackets, Braces, Comma and Colon, which are next to each other in it.
-type puncColors [5]Color
+// colorsPunc reports whether c colors any punctuation mark.
+func colorsPunc(c *Palette) bool {
+	return c != nil && (!c.Punc.IsZero() || !c.Brackets.IsZero() || !c.Braces.IsZero() ||
+		!c.Comma.IsZero() || !c.Colon.IsZero())
+}
 
-// These fail to compile if the fields of puncColors move in Palette.
-const (
-	_ = -(unsafe.Offsetof(Palette{}.Brackets) - unsafe.Offsetof(Palette{}.Punc) - 1*unsafe.Sizeof(Color{}))
-	_ = -(unsafe.Offsetof(Palette{}.Braces) - unsafe.Offsetof(Palette{}.Punc) - 2*unsafe.Sizeof(Color{}))
-	_ = -(unsafe.Offsetof(Palette{}.Comma) - unsafe.Offsetof(Palette{}.Punc) - 3*unsafe.Sizeof(Color{}))
-	_ = -(unsafe.Offsetof(Palette{}.Colon) - unsafe.Offsetof(Palette{}.Punc) - 4*unsafe.Sizeof(Color{}))
-)
-
-// words is the memory of a puncColors: the pointers and lengths of its
-// strings. If two have the same words, they have the same colors. The
-// converse isn't so, but then the marks are only made again.
-type words [unsafe.Sizeof(puncColors{}) / unsafe.Sizeof(uintptr(0))]uintptr
-
-// use returns m with the marks colored as c colors them, or nil if c is nil
-// or doesn't color any. The palette may have changed since the last call.
+// use returns m with the marks colored as c colors them. The palette may have
+// changed since the last call. Callers check colorsPunc first, and pass on a
+// nil *puncMarks if it's false: the check is inlined, which matters to small
+// values.
 func (m *puncMarks) use(c *Palette) *puncMarks {
-	if c == nil {
-		return nil
-	}
-	if *(*words)(unsafe.Pointer(&c.Punc)) != *(*words)(unsafe.Pointer(&m.clrs)) {
+	if !sameColor(&m.clrs[0], &c.Punc) || !sameColor(&m.clrs[1], &c.Brackets) ||
+		!sameColor(&m.clrs[2], &c.Braces) || !sameColor(&m.clrs[3], &c.Comma) ||
+		!sameColor(&m.clrs[4], &c.Colon) {
 		m.make(c)
-	}
-	if !m.set {
-		return nil
 	}
 	return m
 }
 
+// sameColor reports whether a and b have the same strings in memory, which
+// is faster than comparing the text. If not, they may still be equal, but
+// then the marks are only made again.
+func sameColor(a, b *Color) bool {
+	return sameString(a.Prefix(), b.Prefix()) && sameString(a.Suffix(), b.Suffix())
+}
+
+func sameString(a, b string) bool {
+	return len(a) == len(b) && unsafe.StringData(a) == unsafe.StringData(b)
+}
+
 // make makes the marks with the colors of c.
 func (m *puncMarks) make(c *Palette) {
-	m.clrs = puncColors{c.Punc, c.Brackets, c.Braces, c.Comma, c.Colon}
-	m.set = m.clrs != puncColors{}
-	if !m.set {
-		return
-	}
+	m.clrs = [5]Color{c.Punc, c.Brackets, c.Braces, c.Comma, c.Colon}
 	for _, v := range []byte("[]{},:") {
 		clr, mark := puncColor(c, v), &m.marks[puncIndex(v)]
 		*mark = append((*mark)[:0], clr.Prefix()...)

@@ -68,17 +68,24 @@ inlined.
 
 Each punctuation character is now made with its color once, kept with the
 pooled output buffer, and written with one append. It is made again only when
-the palette's punctuation colors change. Against v0.11.1, with `Punc` set, in
-CPU cycles and instructions, as the machine was still too busy for timings:
+the palette's punctuation colors change. Against v0.11.1, per `Encode`, in CPU
+cycles and instructions, as the machine was still too busy for timings:
 
-| Output | Cycles before | Cycles after | Instructions before | Instructions after |
-|---|---|---|---|---|
-| 20 records | +17% to +24% | -4% to +5% | +14% | -2% |
-| 200 numbers, mostly punctuation | +25% to +30% | +5% to +9% | +27% | -3% |
-| One number | +14% to +21% | 0% to +20% | +16% | +11% |
+| Palette | Output | Cycles before | Cycles after | Instructions before | Instructions after |
+|---|---|---|---|---|---|
+| `Punc` set | 20 records | +17% to +18% | +1% to +2% | +14% | -2% |
+| `Punc` set | 200 numbers, mostly punctuation | +30% | +3% | +28% | -3% |
+| `Punc` set | One number | +19% to +20% | +10% | +16% | +10% |
+| Default | 20 records | +2% to +3% | +4% | +2% | +2% |
+| Default | One number | +4% | +5% to +7% | +4% | +4% |
+| None | One number | +1% | +3% to +4% | +2% | +2% |
 
-Ranges are over separate runs, as cycles vary with the load too. Output
-without colored punctuation is unchanged. `BenchmarkEncodePunc` covers this.
+Ranges are over separate runs, as cycles vary with the load too.
+`BenchmarkEncodePunc` covers colored punctuation.
+
+Encoding small values with two palettes that color punctuation in turn, or
+with a palette whose colors are made anew each time, is slower than before, as
+the characters are made again on each call.
 
 ## Follow-ups
 
