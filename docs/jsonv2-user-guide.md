@@ -77,12 +77,20 @@ As in jsoncolor v1, some follow the value's Go type:
 
 In the preview, these get `String` instead:
 
-- a value in a field with a `format` option that changes its text, or
-  whose text comes from a text method;
-- a value in an `omitempty` field of a struct with an embedded
-  `jsontext.Value`;
+- a number or bool of a named type, such as `type ID int64`, quoted by a
+  field's `string` option or by `StringifyNumbers`;
+- a byte array, or a byte slice of a named type;
+- a time or byte slice with a `format` option that changes its text;
 - a value that a `MarshalJSON` method or a marshal function from
   `WithMarshalers` writes, which gets the colors of its tokens.
+
+Rarely, a string takes a type color that isn't its own: a member of an
+embedded fallback map or `jsontext.Value`, written in place of an empty
+`omitempty` field with the same name, can take that field's color.
+
+An empty `[]byte` field with `omitempty` and the `string` option, or a
+`format` that a byte slice doesn't take, is an error in a colored call,
+as it is when it holds bytes. `encoding/json/v2` omits it.
 
 [Known limits](superpowers/specs/2026-12-08-jsonv2-api-design.md#44-type-aware-colors-on-stdlib-routes)
 

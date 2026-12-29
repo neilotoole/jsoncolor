@@ -220,8 +220,10 @@ the same results. Source line references are to 1.27.4.
       the `string` or `format` option, which stdlib then marshals: it
       fails ("invalid use of `string` tag option"), or under
       `StringifyWithLegacySemantics` writes `"\"\""` and keeps the field.
-      jsoncolor/v2 works around that one
+      So jsoncolor/v2 joins functions for specific types instead
       ([4.4](2026-12-08-jsonv2-api-design.md#44-type-aware-colors-on-stdlib-routes)).
+      A function for a type that has no method of its own and can be
+      empty, as `[]byte`, does the same for that type's fields.
     - It turns off three of stdlib's fast paths, and it is visible to a
       user's method through `enc.Options()`.
 14. <a id="constraint-14"></a>**A fresh encoder needs the surrounding field or container state.**
