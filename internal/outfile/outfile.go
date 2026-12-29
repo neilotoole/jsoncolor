@@ -1,6 +1,6 @@
 // Package outfile writes an output file so that a failed write leaves an
-// existing file as it was. The example CLIs use it, since their output file
-// may also be their input.
+// existing file as it was, where it can. The example CLIs use it, since
+// their output file may also be their input.
 package outfile
 
 import (
@@ -14,49 +14,77 @@ import (
 // written, or Abort to drop it.
 type File struct {
 	f      *os.File
-	target string // The file that Commit replaces, or "" if f is the file itself.
+	target string      // The file that Commit replaces, or "" if f is the file itself.
+	mode   fs.FileMode // The target's mode, which Commit gives f.
 }
 
 // Create opens path for writing. If path names an existing regular file,
-// through any symlinks, File writes to a new file beside it, and Commit
-// renames that over it, with its permissions. Otherwise, as for a new file
-// or a device, File writes to path itself, as os.Create does.
+// through any symlinks, and a new file can take its place with the same
+// owner, group and mode, and without breaking a hard link, File writes to a
+// new file beside it, which Commit renames over it. Other metadata, such as
+// extended attributes, isn't kept. Otherwise, as for a new file, a device,
+// or a file in a directory that can't be written, File writes to path
+// itself, as os.Create does, so a failed write can leave the file cut short.
+//
+// As with os.Create, a file that can't be opened for writing is an error.
 func Create(path string) (*File, error) {
 	fi, err := os.Stat(path)
 	switch {
-	case err == nil && fi.Mode().IsRegular():
-		return replace(path, fi.Mode().Perm())
-	case err != nil && !errors.Is(err, fs.ErrNotExist):
+	case errors.Is(err, fs.ErrNotExist) || err == nil && !fi.Mode().IsRegular():
+		return inPlace(os.Create(path))
+	case err != nil:
 		return nil, err
 	}
-	f, err := os.Create(path)
+	// Open the file as os.Create does, but without truncating it yet.
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		return nil, err
+	}
+	if replacement := replace(path, fi); replacement != nil {
+		_ = f.Close()
+		return replacement, nil
+	}
+	if err = f.Truncate(0); err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	return &File{f: f}, nil
+}
+
+func inPlace(f *os.File, err error) (*File, error) {
 	if err != nil {
 		return nil, err
 	}
 	return &File{f: f}, nil
 }
 
-// replace opens a new file beside the regular file at path, with perm.
-func replace(path string, perm fs.FileMode) (*File, error) {
+// replace returns a new file beside the regular file at path, or nil if one
+// can't take its place.
+func replace(path string, fi fs.FileInfo) *File {
+	gid, ok := replaceable(fi)
+	if !ok {
+		return nil
+	}
 	// Replace the file that the last symlink points to, not the link.
 	target, err := filepath.EvalSymlinks(path)
 	if err != nil {
-		return nil, err
+		return nil
 	}
-	dir, base := filepath.Split(target)
-	if dir == "" {
-		dir = "."
-	}
-	tmp, err := os.CreateTemp(dir, "."+base+".*.tmp")
+	// A short name, so that it is valid wherever the target's name is. It
+	// is private until Commit gives it the target's mode.
+	tmp, err := os.CreateTemp(filepath.Dir(target), ".jc-*.tmp")
 	if err != nil {
-		return nil, err
+		return nil
 	}
-	if err = tmp.Chmod(perm); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmp.Name())
-		return nil, err
+	if gid >= 0 {
+		if err = tmp.Chown(-1, gid); err != nil {
+			_ = tmp.Close()
+			_ = os.Remove(tmp.Name())
+			return nil
+		}
 	}
-	return &File{f: tmp, target: target}, nil
+	mode := fi.Mode() & (fs.ModePerm | fs.ModeSetuid | fs.ModeSetgid | fs.ModeSticky)
+	return &File{f: tmp, target: target, mode: mode}
 }
 
 // Write writes p to the file.
@@ -64,28 +92,26 @@ func (f *File) Write(p []byte) (int, error) { return f.f.Write(p) }
 
 // Commit closes the file, and puts it in place of the file it replaces.
 func (f *File) Commit() error {
-	if err := f.f.Close(); err != nil {
-		f.remove()
-		return err
-	}
 	if f.target == "" {
-		return nil
+		return f.f.Close()
 	}
-	if err := os.Rename(f.f.Name(), f.target); err != nil {
-		f.remove()
-		return err
+	err := f.f.Chmod(f.mode)
+	if closeErr := f.f.Close(); err == nil {
+		err = closeErr
 	}
-	return nil
+	if err == nil {
+		err = os.Rename(f.f.Name(), f.target)
+	}
+	if err != nil {
+		_ = os.Remove(f.f.Name())
+	}
+	return err
 }
 
 // Abort closes the file and drops it, leaving the file it would replace as
 // it was. A file written in place keeps what was written to it.
 func (f *File) Abort() {
 	_ = f.f.Close()
-	f.remove()
-}
-
-func (f *File) remove() {
 	if f.target != "" {
 		_ = os.Remove(f.f.Name())
 	}
