@@ -69,14 +69,9 @@ func doMain() (err error) {
 	var input []byte
 
 	if flagInputFile != nil && *flagInputFile != "" {
-		// Read from file
-		var f *os.File
-		if f, err = os.Open(*flagInputFile); err != nil {
-			return err
-		}
-		defer f.Close()
-
-		if input, err = io.ReadAll(f); err != nil {
+		// Read from file, and close it before writing, as the output file
+		// may be the same one, which Windows can't replace while it's open.
+		if input, err = os.ReadFile(*flagInputFile); err != nil {
 			return err
 		}
 	} else {

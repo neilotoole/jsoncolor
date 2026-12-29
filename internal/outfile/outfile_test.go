@@ -180,7 +180,8 @@ func TestHardLink(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "out.json")
 	other := filepath.Join(dir, "other.json")
-	if err := os.WriteFile(path, []byte("old"), 0o600); err != nil {
+	// Longer than the new text, so that the file must be cut back.
+	if err := os.WriteFile(path, []byte("old content"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Link(path, other); err != nil {

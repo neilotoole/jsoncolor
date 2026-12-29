@@ -5,6 +5,8 @@ package outfile
 
 import (
 	"errors"
+	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -21,16 +23,20 @@ type File struct {
 // Create opens path for writing. If path names an existing regular file,
 // through any symlinks, and a new file can take its place with the same
 // owner, group and mode, and without breaking a hard link, File writes to a
-// new file beside it, which Commit renames over it. Other metadata, such as
-// extended attributes, isn't kept. Otherwise, as for a new file, a device,
-// or a file in a directory that can't be written, File writes to path
-// itself, as os.Create does, so a failed write can leave the file cut short.
+// new file beside it, which Commit renames over it. The file is then a new
+// one: a handle already open on the old file still reads the old content,
+// and other metadata, such as extended attributes, isn't kept.
+//
+// Otherwise File writes to path itself, as os.Create does, so a failed write
+// can leave the file cut short. That is so for a new file, a device, a file
+// in a directory that can't be written, and the file that this process's
+// standard output or error writes to, which a script may go on writing.
 //
 // As with os.Create, a file that can't be opened for writing is an error.
 func Create(path string) (*File, error) {
 	fi, err := os.Stat(path)
 	switch {
-	case errors.Is(err, fs.ErrNotExist) || err == nil && !fi.Mode().IsRegular():
+	case errors.Is(err, fs.ErrNotExist) || err == nil && (!fi.Mode().IsRegular() || isStdio(fi)):
 		return inPlace(os.Create(path))
 	case err != nil:
 		return nil, err
@@ -49,6 +55,16 @@ func Create(path string) (*File, error) {
 		return nil, err
 	}
 	return &File{f: f}, nil
+}
+
+// isStdio reports whether fi is the file of standard output or error.
+func isStdio(fi fs.FileInfo) bool {
+	for _, f := range []*os.File{os.Stdout, os.Stderr} {
+		if sfi, err := f.Stat(); err == nil && os.SameFile(fi, sfi) {
+			return true
+		}
+	}
+	return false
 }
 
 func inPlace(f *os.File, err error) (*File, error) {
@@ -90,7 +106,13 @@ func replace(path string, fi fs.FileInfo) *File {
 // Write writes p to the file.
 func (f *File) Write(p []byte) (int, error) { return f.f.Write(p) }
 
-// Commit closes the file, and puts it in place of the file it replaces.
+// rename is os.Rename, which a test can replace.
+var rename = os.Rename
+
+// Commit closes the file, and puts it in place of the file it replaces. If
+// the new file can't be renamed over that file, as for a file that is a
+// mount point, Commit copies it over that file in place. If the copy fails,
+// the new file is kept, and the error names it.
 func (f *File) Commit() error {
 	if f.target == "" {
 		return f.f.Close()
@@ -99,12 +121,36 @@ func (f *File) Commit() error {
 	if closeErr := f.f.Close(); err == nil {
 		err = closeErr
 	}
-	if err == nil {
-		err = os.Rename(f.f.Name(), f.target)
-	}
 	if err != nil {
 		_ = os.Remove(f.f.Name())
+		return err
 	}
+	if err = rename(f.f.Name(), f.target); err == nil {
+		return nil
+	}
+	if err = copyFile(f.target, f.f.Name()); err != nil {
+		return fmt.Errorf("%w; the output is in %s", err, f.f.Name())
+	}
+	return os.Remove(f.f.Name())
+}
+
+// copyFile copies the file src over the file dst, in place.
+func copyFile(dst, src string) (err error) {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_TRUNC, 0)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if closeErr := out.Close(); err == nil {
+			err = closeErr
+		}
+	}()
+	_, err = io.Copy(out, in)
 	return err
 }
 

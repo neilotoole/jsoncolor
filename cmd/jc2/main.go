@@ -72,15 +72,13 @@ func doMain() (err error) {
 		return fmt.Errorf("unexpected arguments: %q", flag.Args())
 	}
 
-	var in io.Reader
+	var input []byte
 	if flagInputFile != nil && *flagInputFile != "" {
-		// Read from file
-		var f *os.File
-		if f, err = os.Open(*flagInputFile); err != nil {
+		// Read from file, and close it before writing, as the output file
+		// may be the same one, which Windows can't replace while it's open.
+		if input, err = os.ReadFile(*flagInputFile); err != nil {
 			return err
 		}
-		defer f.Close()
-		in = f
 	} else {
 		// Probably read from stdin...
 		var fi os.FileInfo
@@ -90,12 +88,9 @@ func doMain() (err error) {
 		if (fi.Mode() & os.ModeCharDevice) != 0 {
 			return errors.New("invalid args")
 		}
-		in = os.Stdin
-	}
-
-	input, err := io.ReadAll(in)
-	if err != nil {
-		return err
+		if input, err = io.ReadAll(os.Stdin); err != nil {
+			return err
+		}
 	}
 
 	// A jsontext.Value holds the input as raw JSON, so its key order and
