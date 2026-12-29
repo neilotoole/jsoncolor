@@ -3,6 +3,9 @@
 // Pass [WithPalette] to [Marshal] or [MarshalWrite] to select terminal
 // colors. A palette can distinguish time values, bytes, and values encoded
 // by their text method, as in jsoncolor v1.
+//
+// This package is a development preview: colored output is buffered, and
+// its API may change.
 package json
 
 import (

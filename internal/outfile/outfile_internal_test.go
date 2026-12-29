@@ -75,9 +75,14 @@ func TestCopyFails(t *testing.T) {
 	}
 }
 
-// TestStdout checks that the file that standard output writes to is
-// written in place.
+// TestStdout checks that the file that standard output or error writes to
+// is written in place.
 func TestStdout(t *testing.T) {
+	t.Run("stdout", func(t *testing.T) { testStdio(t, &os.Stdout) })
+	t.Run("stderr", func(t *testing.T) { testStdio(t, &os.Stderr) })
+}
+
+func testStdio(t *testing.T, stdio **os.File) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "out.json")
 	if err := os.WriteFile(path, []byte("old content"), 0o600); err != nil {
@@ -88,9 +93,9 @@ func TestStdout(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer stdout.Close()
-	saved := os.Stdout
-	os.Stdout = stdout
-	defer func() { os.Stdout = saved }()
+	saved := *stdio
+	*stdio = stdout
+	defer func() { *stdio = saved }()
 
 	before, err := os.Stat(path)
 	if err != nil {

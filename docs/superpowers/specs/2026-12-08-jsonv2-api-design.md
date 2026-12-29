@@ -243,11 +243,11 @@ type, message and exported fields. These are the only differences:
    type colors on a stdlib route
    ([4.4](#44-type-aware-colors-on-stdlib-routes)). It fails, as it does
    when it isn't empty, where stdlib omits it without marshaling it.
-   In such calls, a `float64` or `bool` key in a map with interface keys,
-   as in `map[any]string{1.5: "x"}`, is written as a name, as stdlib
-   writes a key of a map with `float64` keys. Stdlib rejects it there,
-   on a fast path for interface values that the functions for `float64`
-   and `bool` turn off.
+   In such calls, a `float64` key in a map with interface keys, as in
+   `map[any]string{1.5: "x"}`, is written as a name, as stdlib writes a
+   key of a map with `float64` keys. Stdlib rejects it there, on a fast
+   path for interface values that the functions for `float64` and `bool`
+   turn off.
 2. **Inside a `MarshalJSONTo` method** ([4.3](#43-encoding-behavior)):
    - `StackPointer`, `StackDepth` and `OutputOffset` describe a separate
      encoder.
@@ -354,12 +354,15 @@ colors of a number or bool quoted by a field's `string` option or by
   with the `string` option, an interface, or a `MarshalJSONTo` method.
 - **Dropped values.** `omitempty` encodes a value with a method, or a byte
   slice, then drops it if it is empty. Output only grows, so a new mark
-  clears any mark at or past its offset. A mark also records its depth,
-  the length of its container, and, to a depth of 32, its path, so that
-  the member written next at the same offset doesn't take it. Deeper, its
-  name needs a different length. Paths are recorded only while their
-  total size stays within four times the output so far, plus 4 KB, as a
-  path takes time in proportion to its size.
+  clears any mark at or past its offset. A mark also records its depth
+  and the length of its container. A text method's, time's or byte
+  slice's mark on an object member records its path too, so that the
+  member written next at the same offset doesn't take it. Paths are
+  recorded only while their total size stays within eight times the
+  output so far, plus 64 KB, as a path takes time in proportion to its
+  size. Past that, such a value gets no mark, and so its token color: it
+  may lose its type color, but never gives it to another value. A quoted
+  number or bool is never empty, so is never dropped.
 - **Formats.** A time or byte slice is checked against its default text,
   so a format that keeps that text keeps the type color. Stdlib ignores a
   format for a value with a text method.
@@ -380,6 +383,9 @@ colors of a number or bool quoted by a field's `string` option or by
   - a byte array, a named byte slice, and under
     `FormatBytesWithLegacySemantics` a slice of a named byte type;
   - a time or byte slice with a format that changes its text;
+  - a text value, time or byte slice in an object, once the paths
+    recorded are over budget, as in very large output with long names or
+    deep nesting;
   - a JSON method that declines, after which stdlib uses the text method
     or base64;
   - under the legacy semantics, a pointer-receiver JSON method that
@@ -394,8 +400,6 @@ colors of a number or bool quoted by a field's `string` option or by
   - a member that an embedded fallback writes in place of an empty
     `omitempty` field with the same name, which stdlib dropped: the
     fallback writes it with no marshal call to clear the field's mark;
-  - below a depth of 32, or once paths are over their budget, the member
-    written after a dropped value, whose name has the same length;
   - a string written with no marshal call where a marked value failed,
     by a `MarshalJSONTo` method or a caller's marshal function that
     recovers from a failed `MarshalEncode` by writing a token itself.
@@ -541,8 +545,8 @@ Recorded, not gated: v2 defaults, `WithMarshalers`, `MarshalEncode` and
 
 - **Root releases do not wait.** Gate 11 and the v1 performance gate
   hold on every pull request.
-- **A preview until the gates pass.** The package doc says so. The
-  README and changelog do not announce it.
+- **A preview until the gates pass.** The package doc, the README and
+  the user guide say so. The changelog mentions it only as coming.
 - **The first v2 release** is a minor release once the gates pass, made
   as `AGENTS.md` describes.
 - **Gate 10's joined cases do not block it** while no released Go keeps

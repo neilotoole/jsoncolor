@@ -25,7 +25,8 @@ type File struct {
 // owner, group and mode, and without breaking a hard link, File writes to a
 // new file beside it, which Commit renames over it. The file is then a new
 // one: a handle already open on the old file still reads the old content,
-// and other metadata, such as extended attributes, isn't kept.
+// and what is written through it later is lost. Other metadata, such as
+// extended attributes, isn't kept.
 //
 // Otherwise File writes to path itself, as os.Create does, so a failed write
 // can leave the file cut short. That is so for a new file, a device, a file
