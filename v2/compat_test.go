@@ -333,3 +333,15 @@ func TestWithPaletteStringifyNumbers(t *testing.T) {
 	want = `[{"n":` + paint(numberColor, `"5"`) + `},{"n":` + paint(stringColor, `"6"`) + `}]`
 	checkColors(t, []any{inner{N: 5}, inner{M: map[string]string{"n": "6"}}}, palette, want)
 }
+
+// TestWithPaletteQuotedDuration checks that a time.Duration written as a
+// quoted number gets the Number color, and one written as text String.
+func TestWithPaletteQuotedDuration(t *testing.T) {
+	const numberColor = "\x1b[36m"
+	palette := &jsoncolor2.Palette{String: colors.Raw(stringColor, colors.Reset), Number: colors.Raw(numberColor, colors.Reset)}
+	checkColors(t, time.Second, palette, paint(numberColor, `"1000000000"`),
+		stdjson.FormatDurationAsNano(true), jsoncolor2.StringifyNumbers(true))
+	checkColors(t, struct {
+		D time.Duration `json:"d,format:units"`
+	}{time.Second}, palette, `{"d":`+paint(stringColor, `"1s"`)+`}`, enableFormatTags{}, jsoncolor2.StringifyNumbers(true))
+}

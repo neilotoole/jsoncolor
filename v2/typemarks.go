@@ -270,8 +270,9 @@ func (o *observer) observeRest(active *jsontext.Encoder, v any) error {
 		}
 	case rv.Type() == jsonNumberType || reflect.Int <= kind && kind <= reflect.Float64:
 		// The method of json.Number writes the number, quoted under the
-		// string option.
-		if o.numbers && rv.Type() != durationType && (rv.Type() == jsonNumberType || !hasAnyMethod(rv.Type())) {
+		// string option. A time.Duration is a number too, unless a format
+		// writes it as text, which checkNumber rejects.
+		if o.numbers && (rv.Type() == jsonNumberType || !hasAnyMethod(rv.Type())) {
 			if f != nil && f.stringTag {
 				o.mark(active, typeMark{check: checkNumber, color: o.palette.Number})
 			} else if stringify, _ := stdjson2.GetOption(active.Options(), stdjson2.StringifyNumbers); stringify {
@@ -384,7 +385,6 @@ func (o *observer) verify(plain []byte) map[int]Color {
 
 var (
 	timeType          = reflect.TypeFor[time.Time]()
-	durationType      = reflect.TypeFor[time.Duration]()
 	jsonNumberType    = reflect.TypeFor[stdjson.Number]()
 	byteType          = reflect.TypeFor[byte]()
 	marshalerToType   = reflect.TypeFor[stdjson2.MarshalerTo]()

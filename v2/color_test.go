@@ -152,10 +152,12 @@ func TestWithPaletteMatchesV1(t *testing.T) {
 	}{
 		{"typed", typedValue, nil},
 		{"quoted", newQuoted(), nil},
-		// v2 rejects the string option on a bool; v1's options accept it.
-		{"quoted bool", struct {
-			OK bool `json:"ok,string"`
-		}{true}, []jsoncolor2.Options{stdjson.DefaultOptionsV1()}},
+		// v2 rejects the string option on a bool and has no default
+		// encoding for a time.Duration; v1's options accept both.
+		{"quoted bool and duration", struct {
+			OK   bool          `json:"ok,string"`
+			Wait time.Duration `json:"wait,string"`
+		}{true, time.Second}, []jsoncolor2.Options{stdjson.DefaultOptionsV1()}},
 		{"after an empty object", stdjson.RawMessage(`[{},"a",1,true,null,{"k":{}},"b"]`), nil},
 	}
 	for _, v := range values {
