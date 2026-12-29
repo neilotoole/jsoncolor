@@ -197,6 +197,7 @@ skipLoop:
 		case '[':
 			t.push(inArray)
 		case '}':
+			t.isKey = false // Still true if the object is empty.
 			err = t.pop(inObject)
 			t.Depth--
 			t.Index = t.index()
