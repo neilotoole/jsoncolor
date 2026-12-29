@@ -90,7 +90,10 @@ embedded fallback map or `jsontext.Value`, written in place of an empty
 
 An empty `[]byte` field with `omitempty` and the `string` option, or a
 `format` that a byte slice doesn't take, is an error in a colored call,
-as it is when it holds bytes. `encoding/json/v2` omits it.
+as it is when it holds bytes. `encoding/json/v2` omits it. And a
+`float64` or `bool` key in a map with interface keys, as in
+`map[any]string{1.5: "x"}`, is written as a name in a colored call, where
+`encoding/json/v2` reports an error.
 
 [Known limits](superpowers/specs/2026-12-08-jsonv2-api-design.md#44-type-aware-colors-on-stdlib-routes)
 

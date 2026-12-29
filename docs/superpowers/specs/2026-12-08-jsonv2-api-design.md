@@ -243,11 +243,17 @@ type, message and exported fields. These are the only differences:
    type colors on a stdlib route
    ([4.4](#44-type-aware-colors-on-stdlib-routes)). It fails, as it does
    when it isn't empty, where stdlib omits it without marshaling it.
+   In such calls, a `float64` or `bool` key in a map with interface keys,
+   as in `map[any]string{1.5: "x"}`, is written as a name, as stdlib
+   writes a key of a map with `float64` keys. Stdlib rejects it there,
+   on a fast path for interface values that the functions for `float64`
+   and `bool` turn off.
 2. **Inside a `MarshalJSONTo` method** ([4.3](#43-encoding-behavior)):
    - `StackPointer`, `StackDepth` and `OutputOffset` describe a separate
      encoder.
-   - `enc.Options()` shows an indent prefix, and in a colored call a
-     hidden marshal function.
+   - `enc.Options()` shows an indent prefix, and in a colored call the
+     hidden marshal functions. A caller's marshal function sees those
+     too.
    - The method's output is buffered, not streamed.
 3. **After a failure,** the output written is a prefix of stdlib's, but
    may differ in length. The preview's color pass buffers the value, so
@@ -351,7 +357,9 @@ colors of a number or bool quoted by a field's `string` option or by
   clears any mark at or past its offset. A mark also records its depth,
   the length of its container, and, to a depth of 32, its path, so that
   the member written next at the same offset doesn't take it. Deeper, its
-  name needs a different length.
+  name needs a different length. Paths are recorded only while their
+  total size stays within four times the output so far, plus 4 KB, as a
+  path takes time in proportion to its size.
 - **Formats.** A time or byte slice is checked against its default text,
   so a format that keeps that text keeps the type color. Stdlib ignores a
   format for a value with a text method.
@@ -364,7 +372,8 @@ colors of a number or bool quoted by a field's `string` option or by
 - **Only when verified.** A mark colors a string token only after its
   [checks][marks] pass. Otherwise the token keeps its plain color.
 - **Costs.** Stdlib marshals an empty `omitempty` byte slice rather than
-  skip it, and the marks cost time in proportion to the values they mark.
+  skip it, and loses its fast path for interface values. The marks cost
+  time in proportion to the values they mark and the output.
 - **Known limits.** These lose a type color, so the token gets `String`:
   - a number or bool of a named type, such as `type ID int64`, quoted by
     a field's `string` option or by `StringifyNumbers`;
@@ -385,8 +394,8 @@ colors of a number or bool quoted by a field's `string` option or by
   - a member that an embedded fallback writes in place of an empty
     `omitempty` field with the same name, which stdlib dropped: the
     fallback writes it with no marshal call to clear the field's mark;
-  - below a depth of 32, the member written after a dropped value, whose
-    name has the same length;
+  - below a depth of 32, or once paths are over their budget, the member
+    written after a dropped value, whose name has the same length;
   - a string written with no marshal call where a marked value failed,
     by a `MarshalJSONTo` method or a caller's marshal function that
     recovers from a failed `MarshalEncode` by writing a token itself.
