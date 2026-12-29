@@ -1041,6 +1041,24 @@ func TestTokenizer_IsKey(t *testing.T) {
 	}
 }
 
+// TestTokenizer_Unbalanced checks that a comma outside a container, and a
+// closing bracket that doesn't match the open one, are errors.
+func TestTokenizer_Unbalanced(t *testing.T) {
+	for _, in := range []string{`,`, `{},1`, `1,2`, `}`, `]`, `{}}`, `[1}`, `{"a":1]`} {
+		t.Run(in, func(t *testing.T) {
+			tok := NewTokenizer([]byte(in))
+			for tok.Next() {
+			}
+			require.Error(t, tok.Err)
+			require.False(t, tok.Next())
+
+			tok.Reset([]byte(`[1]`))
+			require.True(t, tok.Next())
+			require.NoError(t, tok.Err)
+		})
+	}
+}
+
 func BenchmarkTokenizer(b *testing.B) {
 	values := []struct {
 		scenario string
