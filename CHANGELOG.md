@@ -27,6 +27,7 @@ the codebases have diverged significantly by now.
 ### Fixed
 
 - In the JSON of a `RawMessage`, or from a marshaling method such as `MarshalJSON`, a string, number, bool or null that follows an empty object in an array, as in `[{},"a",1]`, gets its own color. Previously it got the color of a key. `Tokenizer.IsKey` is likewise no longer true for such a value.
+- The example CLI [`jc`](https://github.com/neilotoole/jsoncolor/tree/master/cmd/jc) writes `-o` output to a new file and renames it over an existing one once all of it is written, keeping a symlink and the file's permissions. Previously a failed write, as on a full disk, left the file cut short, and the file may also have been the input ([#185](https://github.com/neilotoole/jsoncolor/pull/185)).
 
 ## [v0.11.1](https://github.com/neilotoole/jsoncolor/releases/tag/v0.11.1)
 

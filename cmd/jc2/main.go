@@ -27,6 +27,7 @@ import (
 
 	"github.com/mattn/go-colorable"
 	"github.com/neilotoole/jsoncolor/colors"
+	"github.com/neilotoole/jsoncolor/internal/outfile"
 	jsoncolor2 "github.com/neilotoole/jsoncolor/v2"
 )
 
@@ -125,15 +126,20 @@ func doMain() (err error) {
 			}
 		}
 
-		var f *os.File
-		if f, err = os.Create(fpath); err != nil {
+		// The output file may also be the input file. An existing file is
+		// replaced only once all the output is written, so a failure, such
+		// as a full disk, leaves it as it was.
+		var f *outfile.File
+		if f, err = outfile.Create(fpath); err != nil {
 			return fmt.Errorf("failed to open output file specified by -o %q: %w", *flagOutputFile, err)
 		}
 		defer func() {
-			// Report a failure to close the file, which may lose output.
-			if closeErr := f.Close(); err == nil {
-				err = closeErr
+			if err != nil {
+				f.Abort()
+				return
 			}
+			// Report a failure to close the file, which may lose output.
+			err = f.Commit()
 		}()
 		out = f
 	} else {
