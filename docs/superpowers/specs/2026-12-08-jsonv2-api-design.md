@@ -238,14 +238,19 @@ stdjson2.MarshalWrite(file, report, terminal)        // plain, from stdlib
 With colors stripped, output bytes are stdlib's. Errors have stdlib's
 type, message and exported fields. These are the only differences:
 
-1. **Maps, in colored calls on stdlib routes with type colors.** A
-   sorted map with invalid UTF-8 in its keys may differ in key order or
-   error offset. A caller's marshal function that changes a map while it
-   is encoded may see its values read earlier than stdlib reads them. One
-   that writes a member's value after a nested `MarshalEncode` of it
-   failed may succeed where stdlib reports an invalid object namespace.
-   Stdlib behaves this way whenever a catch-all marshal function is
-   joined ([4.4](#44-type-aware-colors-on-stdlib-routes)).
+1. **Maps and empty fields, in colored calls on stdlib routes with type
+   colors.** Stdlib behaves this way whenever a catch-all marshal function
+   is joined ([4.4](#44-type-aware-colors-on-stdlib-routes)):
+   - A sorted map with invalid UTF-8 in its keys may differ in key order
+     or error offset.
+   - A caller's marshal function that changes a map while it is encoded
+     may see its values read earlier than stdlib reads them. One that
+     writes a member's value after a nested `MarshalEncode` of it failed
+     may succeed where stdlib reports an invalid object namespace.
+   - An empty `omitempty` field with the `string` or `format` option is
+     omitted, as stdlib omits it without marshaling it, even when a
+     caller's marshal function for its type declines it. Stdlib then
+     marshals the field, which fails or keeps it.
 2. **Inside a `MarshalJSONTo` method** ([4.3](#43-encoding-behavior)):
    - `StackPointer`, `StackDepth` and `OutputOffset` describe a separate
      encoder.
@@ -253,7 +258,11 @@ type, message and exported fields. These are the only differences:
      hidden marshal function.
    - The method's output is buffered, not streamed.
 3. **After a failure,** the output written is a prefix of stdlib's, but
-   may differ in length.
+   may differ in length. The preview's color pass buffers the value, so
+   until the engine streams, a colored `MarshalWrite` writes nothing on
+   failure. Where stdlib would have written part of the value to a writer
+   that fails, the preview returns the encoding error, not the write
+   error. Gate 8 checks that the engine fixes this.
 4. **Newer options** than the tracked Go release are ignored by the
    engine until `jsoncolor` is updated ([5.3](#53-delivery-and-go-releases)).
 
@@ -318,7 +327,9 @@ stdlib.
 ### 4.4. Type-aware colors on stdlib routes
 
 Where stdlib encodes, `jsoncolor` sees only JSON text. It recovers the
-`Time`, `Bytes` and `TextMarshaler` colors like this:
+`Time`, `Bytes` and `TextMarshaler` colors, and the `Number` and `Bool`
+colors of a number or bool quoted by a field's `string` option or by
+`StringifyNumbers`, like this:
 
 - **How.** Hidden catch-all marshal functions record where each such
   value starts, then decline, so stdlib encodes the value as usual
@@ -326,12 +337,32 @@ Where stdlib encodes, `jsoncolor` sees only JSON text. It recovers the
   caller's take precedence.
 - **Only when needed.** The functions are joined only when a type color
   differs from `String`, which the token gets anyway. An unset `Time` or
-  `Bytes` means plain, so it differs whenever `String` is set.
+  `Bytes` means plain, so it differs whenever `String` is set. For quoted
+  numbers and bools, they are joined only when `Number` or `Bool`
+  differs from `String` and a number may be quoted: under
+  `StringifyNumbers`, or where the value's type can reach a field with
+  the `string` option, an interface, or a `MarshalJSONTo` method.
+- **Struct fields.** To know the field a value is for, the functions note
+  each struct that stdlib is about to write, with its fields' options,
+  and match a value to a field by its name and the encoder's stack.
+  Stdlib writes the fields in order, so a member with an earlier name is
+  from an embedded fallback.
+- **Empty fields.** A catch-all function makes stdlib marshal an empty
+  `omitempty` field, then remove it, where it would otherwise skip it
+  unseen. With the `string` or `format` option, marshaling it fails or
+  keeps it. For such a field, the last function writes `null` for stdlib
+  to remove, so the field is omitted as before.
 - **Dropped values.** `omitempty` encodes a value, then drops it if it is
   empty. An embedded fallback may then write a member with the same name
   at the same offset. Output only grows, so one more function, ahead of
   even the caller's, clears every mark at or past the offset where a
-  value starts. It only declines.
+  value starts. It only declines. An embedded `jsontext.Value` writes its
+  members with no marshal call, so the `omitempty` fields of a struct
+  with one get no mark.
+- **Formats.** A mark for text from a text method is not made for a
+  field with a `format` option. A time or byte slice is marked, as its
+  text is checked: a format that keeps the default text keeps the type
+  color.
 - **Legacy method rules.** Under `CallMethodsWithLegacySemantics`, stdlib
   skips a pointer-receiver text method on an unaddressable value. Telling
   which would mean calling user code that stdlib may not, so a value with
@@ -345,6 +376,13 @@ Where stdlib encodes, `jsoncolor` sees only JSON text. It recovers the
 - **Costs.** Stdlib loses three fast paths on these routes, and known
   difference 1 remains.
 - **Known limits.** These lose a type color, so the token gets `String`:
+  - a value in a field with a `format` option, written by a text method,
+    or by a time or byte slice format that changes the text;
+  - a value in an `omitempty` field of a struct with an embedded
+    `jsontext.Value`;
+  - a number that a caller's marshal function or a method quotes, where
+    the value's type reaches no `string` option, interface or
+    `MarshalJSONTo` method, and the call has no `StringifyNumbers`;
   - a JSON method that declines, after which stdlib uses the text method
     or base64;
   - under the legacy semantics, a pointer-receiver JSON method that
@@ -356,10 +394,10 @@ Where stdlib encodes, `jsoncolor` sees only JSON text. It recovers the
     the mark of the value it is producing.
 
   These can give a string a type color it shouldn't have: a string
-  written with no marshal call where a marked value was dropped or
-  failed. That happens for an embedded `jsontext.Value` fallback, and for
-  a `MarshalJSONTo` method or a caller's marshal function that recovers
-  from a failed `MarshalEncode` by writing a token itself.
+  written with no marshal call where a marked value failed. That happens
+  for a `MarshalJSONTo` method or a caller's marshal function that
+  recovers from a failed `MarshalEncode` by writing a token itself. A
+  quoted number's mark is applied only to a quoted number.
 
 ### 4.5. Errors
 
@@ -396,6 +434,8 @@ Benchstat decides wherever speed is at stake. [Notes for the builder][notes]
    set, with colors on and off, compact and indented.
    - Stripped output equals stdlib's. For maps with several keys,
      compare with `Deterministic` on, or after decoding.
+   - Random struct types, with fields empty or not, and random
+     `omitempty`, `omitzero`, `string` and `format` options.
    - Errors are equal, compared in one process.
    - After a failure, the output is a prefix of the full output.
 2. **Stdlib's v2 tests, ported** as `internal/golangtest` ports v1's.
@@ -427,17 +467,24 @@ Benchstat decides wherever speed is at stake. [Notes for the builder][notes]
    sorted map included.
    - `jsoncolor/v2` makes many bounded writes. A late failure leaves a
      prefix.
+   - When a value fails after stdlib would have written part of it to a
+     writer that fails, the write error is returned, as stdlib returns
+     it.
    - The v1 package makes one write, and none on failure.
 9. **Type-aware color parity with v1.**
    - The pairs: a `time.Time` and its RFC 3339 string; a byte slice and
-     its base64 string; a text-marshaled value and its string.
+     its base64 string; a text-marshaled value and its string; a number
+     or bool quoted by the `string` option and the same text as a Go
+     string.
    - Every route, with distinct palette entries, with entries unset, and
      with each `format` value.
    - On recovery routes, these never show a wrong color: an empty
      `omitempty` field before another field; an empty object before
      strings in an array; time and text keys, sorted and not; a method
      that builds its own encoder from its options; a pointer-receiver
-     text method under the legacy options.
+     text method under the legacy options; an empty `omitempty` field
+     with the `string` or `format` option, before an embedded fallback
+     with the same name.
 10. **The colors option.**
     - A direct palette works on every entry point and route, and keeps
       the layout.
@@ -521,6 +568,7 @@ Recorded, not gated: v2 defaults, `WithMarshalers`, `MarshalEncode` and
 | 12 | `JoinOptions` and `GetOption` are stdlib's. No workaround for stdlib's panic. The maintainer will ask the Go team to change it. |
 | 13 | `jsoncolor/v2` uses the shared `colors.Palette` and `colors.Color`, and `*Palette` is the option. (On 2026-12-28 this replaced separate v2 types: the two packages will be used side by side.) [Shared colors decisions][shared-decisions] |
 | 14 | Joined palettes are part of the initial work. |
+| 15 | A number or bool quoted by a field's `string` option gets the `Number` or `Bool` color, as in v1. (Decided 2026-12-29.) |
 
 ### 6.2. For review
 
@@ -528,7 +576,8 @@ Decisions this document makes that the maintainer has not:
 
 | Decision | Why | See |
 |---|---|---|
-| Join the recovery function only when a type color differs from `String` | Calls with token colors only match stdlib exactly | [4.4](#44-type-aware-colors-on-stdlib-routes) |
+| Join the recovery function only when a type color differs from `String`, or a number may be quoted and `Number` or `Bool` differs | Calls with token colors only match stdlib exactly | [4.4](#44-type-aware-colors-on-stdlib-routes) |
+| A number quoted by `StringifyNumbers` gets `Number` color, as one quoted by the `string` option does (decision 15) | It is a Go number | [4.4](#44-type-aware-colors-on-stdlib-routes) |
 | `v2/` is a preview until the gates pass | Root releases can be tagged meanwhile | [5.3](#53-delivery-and-go-releases) |
 | `MarshalEncode` is plain, and no color writer is exported | The caller's encoder accepts only JSON | [2.3](#23-palette-rules) |
 | The palette pointer is kept, not copied | As v1's `SetPalette` | [2.3](#23-palette-rules) |

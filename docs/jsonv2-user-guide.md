@@ -64,6 +64,28 @@ func coloredJSON(report any) ([]byte, error) {
 }
 ```
 
+## Colors that follow the Go type
+
+Most tokens get the color of their kind, such as `String` for a string.
+As in jsoncolor v1, some follow the value's Go type:
+
+- A `time.Time` gets `Time`, a byte slice `Bytes`, and a value written by
+  its `MarshalText` or `AppendText` method `TextMarshaler`.
+- A number or bool that a field's `string` option quotes, or a number that
+  `StringifyNumbers` quotes, gets `Number` or `Bool`.
+- An object member name gets `Key`, whatever its Go type.
+
+In the preview, these get `String` instead:
+
+- a value in a field with a `format` option that changes its text, or
+  whose text comes from a text method;
+- a value in an `omitempty` field of a struct with an embedded
+  `jsontext.Value`;
+- a value that a `MarshalJSON` method or a marshal function from
+  `WithMarshalers` writes, which gets the colors of its tokens.
+
+[Known limits](superpowers/specs/2026-12-08-jsonv2-api-design.md#44-type-aware-colors-on-stdlib-routes)
+
 ## Use plain JSON for files and pipes
 
 Reuse a base bundle of settings and add a palette for terminal output.
@@ -95,3 +117,11 @@ panics too, even if `opts` has no palette.
 
 `Unmarshal` reads plain JSON. `MarshalEncode` writes plain JSON to the
 caller-owned `*jsontext.Encoder`.
+
+## When encoding fails
+
+A colored call returns stdlib's error. The preview buffers a colored
+value, so a colored `MarshalWrite` that fails writes nothing, where stdlib
+may have written part of the value. If the writer fails too, you get the
+encoding error rather than stdlib's write error. Don't rely on either: the
+release is planned to stream, as stdlib does.

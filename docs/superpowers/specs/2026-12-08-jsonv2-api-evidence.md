@@ -212,11 +212,16 @@ the same results. Source line references are to 1.27.4.
       other encoder.
     - A pointer is reported twice, once for the pointer and once for what
       it points to.
-    - In one case it changes stdlib's output: a sorted map whose string
+    - It changes stdlib's output in two cases. A sorted map whose string
       keys contain invalid UTF-8 comes out in a different key order, and
       where invalid UTF-8 is an error, the error reports a different
       offset. Across about 45 shapes and 9 option sets this was the only
-      output difference.
+      output difference. Those shapes had no empty `omitempty` field with
+      the `string` or `format` option, which stdlib then marshals: it
+      fails ("invalid use of `string` tag option"), or under
+      `StringifyWithLegacySemantics` writes `"\"\""` and keeps the field.
+      jsoncolor/v2 works around that one
+      ([4.4](2026-12-08-jsonv2-api-design.md#44-type-aware-colors-on-stdlib-routes)).
     - It turns off three of stdlib's fast paths, and it is visible to a
       user's method through `enc.Options()`.
 14. <a id="constraint-14"></a>**A fresh encoder needs the surrounding field or container state.**
@@ -326,7 +331,8 @@ v0.11.0 and Go 1.27.4.
 - **A failure leaves part of the value in its buffer.** Today a failed
   `Encode` writes nothing, and the caller then writes the value with
   `fmt` instead. json/v2's `MarshalWrite` writes what it encoded before
-  the failure, and `jsoncolor/v2` does the same ([Known differences from stdlib](2026-12-08-jsonv2-api-design.md#3-compatibility-with-stdlib)). This
+  the failure, and `jsoncolor/v2` will do the same once it streams (the
+  preview writes nothing; [Known differences from stdlib](2026-12-08-jsonv2-api-design.md#3-compatibility-with-stdlib)). This
   caller owns its buffer, so it can cut it back on an error.
 
 ## 6. Package naming and layout rationale
