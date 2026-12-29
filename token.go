@@ -208,11 +208,16 @@ skipLoop:
 		case ':':
 			t.isKey = false
 		case ',':
+			if len(t.stack) == 0 {
+				err = syntaxError(t.json, "found unexpected character while tokenizing json input")
+				break
+			}
 			if t.is(inObject) {
 				t.isKey = true
 			}
 			t.stack[len(t.stack)-1].len++
 		}
+		t.Err = err
 	}
 
 	return (d != 0 || len(v) != 0) && err == nil

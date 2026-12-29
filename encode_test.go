@@ -1184,6 +1184,29 @@ func TestEncode_TrustedMalformedRawMessage_NoDepthLeak(t *testing.T) {
 	}
 }
 
+// TestEncode_TrustedMalformedRawMessage_Verbatim checks that trusted JSON with
+// a comma or a closing bracket out of place is written as it is, without a
+// panic, from a RawMessage and from MarshalJSON.
+func TestEncode_TrustedMalformedRawMessage_Verbatim(t *testing.T) {
+	for _, in := range []string{`,`, `{},1`, `1,2`, `[1],`, `}`, `]`, `{}}`, `[]]`, `[1}`, `{"a":1]`, `{"a":[1}}`} {
+		for name, v := range map[string]any{"RawMessage": jsoncolor.RawMessage(in), "MarshalJSON": rawMarshaler{raw: in}} {
+			for _, indent := range []string{"", "  "} {
+				for _, clrs := range []*jsoncolor.Palette{nil, jsoncolor.DefaultPalette()} {
+					t.Run(fmt.Sprintf("%s/%s/indent=%q/color=%v", in, name, indent, clrs != nil), func(t *testing.T) {
+						buf := &bytes.Buffer{}
+						enc := jsoncolor.NewEncoder(buf)
+						enc.SetTrustRawMessage(true)
+						enc.SetIndent("", indent)
+						enc.SetPalette(clrs)
+						require.NoError(t, enc.Encode(v))
+						require.Equal(t, in+"\n", buf.String())
+					})
+				}
+			}
+		}
+	}
+}
+
 // TestEncode_NilBytes_SingleColor verifies that a nil []byte is a single null
 // token colored by Palette.Null alone, and a non-nil []byte a single bytes
 // token colored by Palette.Bytes alone, with exactly one reset each.

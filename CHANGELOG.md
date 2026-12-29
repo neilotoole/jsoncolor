@@ -25,6 +25,7 @@ the codebases have diverged significantly by now.
 ### Fixed
 
 - In the JSON of a `RawMessage`, or from a marshaling method such as `MarshalJSON`, a string, number, bool or null that follows an empty object in an array, as in `[{},"a",1]`, gets its own color. Previously it got the color of a key. `Tokenizer.IsKey` is likewise no longer true for such a value.
+- With `SetTrustRawMessage(true)`, malformed JSON with a comma outside an array or object, such as `{},1`, no longer panics, and a closing bracket out of place, as in `{}}`, is no longer dropped. Such JSON is written as it is. For both, `Tokenizer` now sets `Err`.
 
 ## [v0.11.1](https://github.com/neilotoole/jsoncolor/releases/tag/v0.11.1)
 
