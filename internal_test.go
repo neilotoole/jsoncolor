@@ -1349,17 +1349,40 @@ func TestColorMarks(t *testing.T) {
 	require.Empty(t, colorMarks(new(Palette)))
 }
 
-// TestPuncColors checks that puncColors returns the palette if it sets any
-// one of the fields that color punctuation, and nil if it sets only others.
-func TestPuncColors(t *testing.T) {
-	require.Nil(t, puncColors(nil))
-	require.Nil(t, puncColors(DefaultPalette()))
+// TestPuncMarks checks that puncMarks.use returns marks if the palette sets
+// any one of the fields that color punctuation, and nil if it sets only
+// others, and that each mark has the colors of its palette, not those of an
+// earlier one.
+func TestPuncMarks(t *testing.T) {
+	marks := new(puncMarks)
+	require.Nil(t, marks.use(nil))
+	require.Nil(t, marks.use(new(Palette)))
+	require.Nil(t, marks.use(DefaultPalette()))
 
-	c := colors.SGR(1)
-	for _, clrs := range []*Palette{{Punc: c}, {Brackets: c}, {Braces: c}, {Comma: c}, {Colon: c}} {
-		require.Same(t, clrs, puncColors(clrs))
-	}
-	require.Nil(t, puncColors(&Palette{
+	c, long := colors.Raw("<", ">"), colors.Raw("<<<<", "")
+	require.Nil(t, marks.use(&Palette{
 		Null: c, Bool: c, Number: c, String: c, Key: c, Bytes: c, Time: c, TextMarshaler: c,
 	}))
+
+	for _, test := range []struct {
+		clrs *Palette
+		want string
+	}{
+		{&Palette{Punc: c}, "<[><]><{><}><,><:>"},
+		{&Palette{Punc: long}, "<<<<[<<<<]<<<<{<<<<}<<<<,<<<<:"},
+		{&Palette{Brackets: c}, "<[><]>{},:"},
+		{&Palette{Braces: c}, "[]<{><}>,:"},
+		{&Palette{Comma: c}, "[]{}<,>:"},
+		{&Palette{Colon: c}, "[]{},<:>"},
+		{&Palette{Punc: c, Comma: long}, "<[><]><{><}><<<<,<:>"},
+	} {
+		m := marks.use(test.clrs)
+		require.NotNil(t, m)
+		var got []byte
+		for _, v := range []byte("[]{},:") {
+			got = appendPunc(got, m, v)
+		}
+		require.Equal(t, test.want, string(got))
+	}
+	require.Nil(t, marks.use(DefaultPalette()))
 }

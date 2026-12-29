@@ -8,7 +8,9 @@ import (
 	stdjson2 "encoding/json/v2"
 	"fmt"
 	"reflect"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -239,6 +241,72 @@ func TestEncode_Color_AfterEmptyObject(t *testing.T) {
 			})
 		}
 	}
+}
+
+// encodesInside encodes [1] with its palette while it is being encoded.
+type encodesInside struct{ clrs *jsoncolor.Palette }
+
+func (e encodesInside) MarshalText() ([]byte, error) {
+	return jsoncolor.Append(nil, []int{1}, 0, e.clrs, nil)
+}
+
+// TestEncode_Punc_PaletteChanges checks that punctuation gets the colors that
+// the palette has at the time of the call, whatever an earlier call, a call
+// made during this one, or one in another goroutine used.
+func TestEncode_Punc_PaletteChanges(t *testing.T) {
+	palette := func(name string) *jsoncolor.Palette {
+		return &jsoncolor.Palette{Punc: colors.Raw("<"+name, ">")}
+	}
+	want := func(name string) string {
+		return strings.ReplaceAll("<X[>1<X,>2<X]>", "X", name)
+	}
+	v := []int{1, 2}
+
+	t.Run("same_encoder", func(t *testing.T) {
+		buf := &bytes.Buffer{}
+		enc := jsoncolor.NewEncoder(buf)
+		clrs := palette("a")
+		encode := func() string {
+			buf.Reset()
+			enc.SetPalette(clrs)
+			require.NoError(t, enc.Encode(v))
+			return strings.TrimSuffix(buf.String(), "\n")
+		}
+		require.Equal(t, want("a"), encode())
+		clrs.Punc = colors.Raw("<bb", ">")
+		require.Equal(t, want("bb"), encode())
+		clrs.Comma = colors.Raw("(", ")")
+		require.Equal(t, "<bb[>1(,)2<bb]>", encode())
+		*clrs = jsoncolor.Palette{Number: colors.Raw("#", "")}
+		require.Equal(t, "[#1,#2]", encode())
+		clrs = nil
+		require.Equal(t, "[1,2]", encode())
+		clrs = palette("a")
+		require.Equal(t, want("a"), encode())
+	})
+
+	t.Run("nested", func(t *testing.T) {
+		b, err := jsoncolor.Append(nil, []any{1, encodesInside{palette("in")}, 2}, 0, palette("out"), nil)
+		require.NoError(t, err)
+		require.Equal(t, `<out[>1<out,>"<in[>1<in]>"<out,>2<out]>`, string(b))
+	})
+
+	t.Run("goroutines", func(t *testing.T) {
+		var wg sync.WaitGroup
+		for i := range 8 {
+			wg.Go(func() {
+				name := strconv.Itoa(i)
+				for range 500 {
+					b, err := jsoncolor.Append(nil, v, 0, palette(name), nil)
+					if err != nil || string(b) != want(name) {
+						t.Errorf("got %s, %v; want %s", b, err, want(name))
+						return
+					}
+				}
+			})
+		}
+		wg.Wait()
+	})
 }
 
 // linesNoComma returns the lines of s, each without the comma it may end with.

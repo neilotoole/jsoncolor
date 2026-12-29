@@ -3,6 +3,7 @@ package jsoncolor_test
 import (
 	"bytes"
 	stdj "encoding/json"
+	"fmt"
 	"io"
 	"io/ioutil"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/neilotoole/jsoncolor"
+	"github.com/neilotoole/jsoncolor/colors"
 	nwidgerj "github.com/nwidger/jsoncolor"
 	segmentj "github.com/segmentio/encoding/json"
 )
@@ -484,5 +486,46 @@ func BenchmarkCmp(b *testing.B) {
 				}
 			}
 		})
+	}
+}
+
+// BenchmarkEncodePunc encodes with a palette that colors punctuation, which
+// the default one doesn't: a list of numbers, which is mostly punctuation,
+// records, and a value so small that the setup for each call shows.
+func BenchmarkEncodePunc(b *testing.B) {
+	type record struct {
+		ID   int      `json:"id"`
+		Name string   `json:"name"`
+		OK   bool     `json:"ok"`
+		Tags []string `json:"tags"`
+	}
+	records := make([]record, 20)
+	for i := range records {
+		records[i] = record{ID: i, Name: "some name", OK: i%2 == 0, Tags: []string{"a", "b"}}
+	}
+	clrs := jsoncolor.DefaultPalette()
+	clrs.Punc = colors.SGR(1)
+
+	for _, bm := range []struct {
+		name string
+		v    any
+	}{
+		{"numbers", make([]int, 200)},
+		{"records", records},
+		{"small", []int{1}},
+	} {
+		for _, indent := range []string{"", "  "} {
+			b.Run(fmt.Sprintf("%s/indent=%t", bm.name, indent != ""), func(b *testing.B) {
+				enc := jsoncolor.NewEncoder(io.Discard)
+				enc.SetPalette(clrs)
+				enc.SetIndent("", indent)
+				b.ReportAllocs()
+				for b.Loop() {
+					if err := enc.Encode(bm.v); err != nil {
+						b.Fatal(err)
+					}
+				}
+			})
+		}
 	}
 }

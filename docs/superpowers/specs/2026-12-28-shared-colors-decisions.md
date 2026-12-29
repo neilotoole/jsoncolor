@@ -60,10 +60,25 @@ should be run on a quiet machine before the release.
 | Default palette | +1.3% to +4.3% |
 | Default palette with `Punc` set | +4.9% to +21.1% |
 
-Before the last commit, colored output was at +5% to +30%. What remains for
-colored punctuation is a function call for each character, which v0.11.1
-inlined. One way to win it back is to build each punctuation character with
-its color once per `Encode`, and append that.
+Before the last commit, colored output was at +5% to +30%. What remained for
+colored punctuation was a function call for each character, which v0.11.1
+inlined.
+
+### After the merge
+
+Each punctuation character is now made with its color once, kept with the
+pooled output buffer, and written with one append. It is made again only when
+the palette's punctuation colors change. Against v0.11.1, with `Punc` set, in
+CPU cycles and instructions, as the machine was still too busy for timings:
+
+| Output | Cycles before | Cycles after | Instructions before | Instructions after |
+|---|---|---|---|---|
+| 20 records | +17% to +24% | -4% to +5% | +14% | -2% |
+| 200 numbers, mostly punctuation | +25% to +30% | +5% to +9% | +27% | -3% |
+| One number | +14% to +21% | 0% to +20% | +16% | +11% |
+
+Ranges are over separate runs, as cycles vary with the load too. Output
+without colored punctuation is unchanged. `BenchmarkEncodePunc` covers this.
 
 ## Follow-ups
 
