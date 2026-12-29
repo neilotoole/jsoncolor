@@ -22,6 +22,10 @@ the codebases have diverged significantly by now.
 - ☢️ Colors that [`fatihcolor`](https://pkg.go.dev/github.com/neilotoole/jsoncolor/helper/fatihcolor) converts end by turning off only what they turn on, such as with `\x1b[39m` for a foreground color. A style that `SGR` can't turn off still ends with `\x1b[0m`, as all did previously ([#75](https://github.com/neilotoole/jsoncolor/issues/75)).
 - ☢️ The [`encoding/json/v2`](https://pkg.go.dev/encoding/json/v2) package is required, so `jsoncolor` no longer builds with `GOEXPERIMENT=nojsonv2`. If you build with that setting, stay on v0.11.x.
 
+### Fixed
+
+- In the JSON of a `RawMessage`, or from a marshaling method such as `MarshalJSON`, a string, number, bool or null that follows an empty object in an array, as in `[{},"a",1]`, gets its own color. Previously it got the color of a key. `Tokenizer.IsKey` is likewise no longer true for such a value.
+
 ## [v0.11.1](https://github.com/neilotoole/jsoncolor/releases/tag/v0.11.1)
 
 ### Fixed
