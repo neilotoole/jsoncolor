@@ -1,0 +1,106 @@
+--- a/src/encoding/json/internal/jsonopts/options.go
++++ b/src/encoding/json/internal/jsonopts/options.go
+@@ -29,6 +29,11 @@
+ 
+ 	CoderValues
+ 	ArshalValues
++
++	// Unknown holds options declared outside the json packages,
++	// in the order they were joined. They are otherwise ignored.
++	// It is a pointer to keep Struct small when there are none.
++	Unknown *[]Options
+ }
+ 
+ type CoderValues struct {
+@@ -69,7 +74,7 @@
+ 
+ // GetUnknownOption is injected by the "json" package to handle Options
+ // declared in that package so that "jsonopts" can handle them.
+-var GetUnknownOption = func(Struct, Options) (any, bool) { panic("unknown option") }
++var GetUnknownOption = func(Struct, Options) (any, bool) { return nil, false }
+ 
+ func GetOption[T any](opts Options, setter func(T) Options) (T, bool) {
+ 	// Collapse the options to *Struct to simplify lookup.
+@@ -115,14 +120,40 @@
+ 		}
+ 		return any(structOpts.DepthLimit).(T), true
+ 	default:
+-		v, ok := GetUnknownOption(*structOpts, opt)
+-		return v.(T), ok
++		if v, ok := GetUnknownOption(*structOpts, opt); v != nil {
++			return v.(T), ok
++		}
++		// An option declared outside the json packages:
++		// return the most recent one of type T.
++		if structOpts.Unknown != nil {
++			list := *structOpts.Unknown
++			for i := len(list) - 1; i >= 0; i-- {
++				if v, ok := list[i].(T); ok {
++					return v, true
++				}
++			}
++		}
++		return zero, false
+ 	}
+ }
+ 
+ // JoinUnknownOption is injected by the "json" package to handle Options
+ // declared in that package so that "jsonopts" can handle them.
+-var JoinUnknownOption = func(Struct, Options) Struct { panic("unknown option") }
++var JoinUnknownOption = func(dst Struct, src Options) Struct {
++	dst.KeepUnknown(src)
++	return dst
++}
++
++// KeepUnknown keeps options declared outside the json packages.
++// It copies the list, leaving earlier joins unchanged.
++func (dst *Struct) KeepUnknown(srcs ...Options) {
++	var list []Options
++	if dst.Unknown != nil {
++		list = *dst.Unknown
++	}
++	list = append(list[:len(list):len(list)], srcs...)
++	dst.Unknown = &list
++}
+ 
+ func (dst *Struct) Join(srcs ...Options) {
+ 	for _, src := range srcs {
+@@ -151,6 +182,9 @@
+ 			dst.DepthLimit = int(src)
+ 		case *Struct:
+ 			dst.Flags.Join(src.Flags)
++			if src.Unknown != nil {
++				dst.KeepUnknown(*src.Unknown...)
++			}
+ 			if src.Flags.Has(jsonflags.NonBooleanFlags) {
+ 				if src.Flags.Has(jsonflags.Indent) {
+ 					dst.Indent = src.Indent
+--- a/src/encoding/json/v2/options.go
++++ b/src/encoding/json/v2/options.go
+@@ -7,8 +7,6 @@
+ package json
+ 
+ import (
+-	"fmt"
+-
+ 	"encoding/json/internal"
+ 	"encoding/json/internal/jsonflags"
+ 	"encoding/json/internal/jsonopts"
+@@ -285,7 +283,7 @@
+ 			}
+ 			return src.Unmarshalers.(*Unmarshalers), true
+ 		default:
+-			panic(fmt.Sprintf("unknown option %T", zero))
++			return nil, false // Not declared in this package.
+ 		}
+ 	}
+ 	jsonopts.JoinUnknownOption = func(dst jsonopts.Struct, src jsonopts.Options) jsonopts.Struct {
+@@ -297,7 +295,7 @@
+ 			dst.Flags.Set(jsonflags.Unmarshalers | 1)
+ 			dst.Unmarshalers = (*Unmarshalers)(src)
+ 		default:
+-			panic(fmt.Sprintf("unknown option %T", src))
++			dst.KeepUnknown(src) // Not declared in this package.
+ 		}
+ 		return dst
+ 	}

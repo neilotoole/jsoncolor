@@ -12,20 +12,23 @@ the codebases have diverged significantly by now.
 
 ### Added
 
-- The [`colors`](https://pkg.go.dev/github.com/neilotoole/jsoncolor/colors) package has the palette types, `Palette` and `Color`, and `Default`, which returns the default palette. The coming `jsoncolor/v2` package will share them, so one palette will work in both. `jsoncolor.Palette` and `jsoncolor.Color` are aliases of its types.
+- The [`colors`](https://pkg.go.dev/github.com/neilotoole/jsoncolor/colors) package has the palette types, `Palette` and `Color`, and `Default`, which returns the default palette. The coming `jsoncolor/v2` package will share them, so one palette will work in both. `jsoncolor.Palette` and `jsoncolor.Color` are aliases of its types. Its [`IsColorTerminal`](https://pkg.go.dev/github.com/neilotoole/jsoncolor/colors#IsColorTerminal) reports whether a writer is a color terminal; `jsoncolor.IsColorTerminal` now calls it.
 - A color can have its own ending, so that colored JSON can be written inside styled text without clearing that style. [`colors.SGR`](https://pkg.go.dev/github.com/neilotoole/jsoncolor/colors#SGR) makes a color that turns off only what it turns on, and [`colors.Raw`](https://pkg.go.dev/github.com/neilotoole/jsoncolor/colors#Raw) one with the prefix and suffix it is given ([#75](https://github.com/neilotoole/jsoncolor/issues/75)).
 
 ### Changed
 
 - `jsoncolor.Colors` is renamed `jsoncolor.Palette`, `DefaultColors` is renamed `DefaultPalette`, and `Encoder.SetColors` is renamed `Encoder.SetPalette`. The old names still work, but are deprecated. Once your code builds with this version, `go fix ./...` replaces direct calls to `SetColors`; replace the other names by hand.
 - ☢️ `Color` is a struct with a prefix and a suffix (was a `[]byte` prefix). Replace `jsoncolor.Color("\x1b[36m")` with `colors.SGR(36)`, or, for the same output as before, with `colors.Raw("\x1b[36m", colors.Reset)`. Replace `string(c)` with `c.Prefix()`, and `len(c) == 0` with `c.IsZero()`. The output of the default palette is unchanged.
+- ☢️ `Palette` has an unexported field, so that the coming `jsoncolor/v2` can take a palette as an [`encoding/json/v2`](https://pkg.go.dev/encoding/json/v2) option. A `Palette` literal must name its fields, as in `jsoncolor.Palette{Number: colors.SGR(36)}`, and code that sets its fields by reflection must skip unexported ones ([#185](https://github.com/neilotoole/jsoncolor/pull/185)).
 - ☢️ Colors that [`fatihcolor`](https://pkg.go.dev/github.com/neilotoole/jsoncolor/helper/fatihcolor) converts end by turning off only what they turn on, such as with `\x1b[39m` for a foreground color. A style that `SGR` can't turn off still ends with `\x1b[0m`, as all did previously ([#75](https://github.com/neilotoole/jsoncolor/issues/75)).
+- ☢️ `IsColorTerminal` treats `FORCE_COLOR=0` and `FORCE_COLOR=false` as turning color off, as the npm package [`supports-color`](https://github.com/chalk/supports-color) and [`sq`](https://github.com/neilotoole/sq) do. Previously, like any value that isn't empty, they turned color on, as [force-color.org](https://force-color.org/) says.
 - ☢️ The [`encoding/json/v2`](https://pkg.go.dev/encoding/json/v2) package is required, so `jsoncolor` no longer builds with `GOEXPERIMENT=nojsonv2`. If you build with that setting, stay on v0.11.x.
 
 ### Fixed
 
 - In the JSON of a `RawMessage`, or from a marshaling method such as `MarshalJSON`, a string, number, bool or null that follows an empty object in an array, as in `[{},"a",1]`, gets its own color. Previously it got the color of a key. `Tokenizer.IsKey` is likewise no longer true for such a value.
 - With `SetTrustRawMessage(true)`, malformed JSON with a comma outside an array or object, such as `{},1`, no longer panics, and a closing bracket out of place, as in `{}}`, is no longer dropped. Such JSON is written as it is. For both, `Tokenizer` now sets `Err`.
+- The example CLI [`jc`](https://github.com/neilotoole/jsoncolor/tree/master/cmd/jc) writes `-o` output over an existing file only once all of it is written: it writes a new file beside it, then renames that over it, through any symlink, with the file's mode, owner and group. Previously a failed write, as on a full disk, left the file cut short, and the file may also have been the input. The file is then a new file, so a program that already has it open goes on reading the old content, and what it writes to it later is lost. Its extended attributes and ACLs aren't kept. Where a new file can't keep the owner or group, the file has another hard link, the directory can't be written, or the file is where `jc`'s own output or errors go, `jc` writes the file in place, as before ([#185](https://github.com/neilotoole/jsoncolor/pull/185)).
 
 ## [v0.11.1](https://github.com/neilotoole/jsoncolor/releases/tag/v0.11.1)
 

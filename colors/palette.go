@@ -1,16 +1,26 @@
-// Package colors has the palette types for colored JSON output: which color
-// each kind of token gets. They are shared by the packages of the
-// [jsoncolor] module that write JSON, so a palette made for one works in
-// the others.
-//
-// [jsoncolor]: https://pkg.go.dev/github.com/neilotoole/jsoncolor
 package colors
+
+import stdjson2 "encoding/json/v2"
+
+// options is unexported so that Palette's embedded Options isn't an
+// exported field.
+type options = stdjson2.Options
 
 // Palette has the color for each kind of token in JSON output. A nil or zero
 // Palette gives plain output.
 //
 // An encoder only reads the palette it is given, so one can be shared by
 // several, also at the same time, as long as nothing changes it meanwhile.
+//
+// A *Palette is an encoding/json/v2 option, so that jsoncolor/v2 can take
+// it with the other options of a call. encoding/json/v2 itself doesn't
+// know it: jsoncolor/v2 takes it out before calling encoding/json/v2. On Go
+// 1.27, encoding/json/v2 panics if given one: passed to its own functions,
+// or to its JoinOptions or GetOption.
+//
+// A struct that embeds a Palette is an option too, but not one that
+// jsoncolor/v2 takes out, so it panics the same way. For a type such as
+// struct{ colors.Palette }, pass a pointer to the embedded field: &t.Palette.
 type Palette struct {
 	// Null is the color for JSON nil.
 	Null Color
@@ -71,6 +81,11 @@ type Palette struct {
 	// written through those methods are colored by Key, like other keys.
 	// When unset (the zero value), it falls back to String.
 	TextMarshaler Color
+
+	// options makes *Palette satisfy encoding/json/v2's sealed Options.
+	// It is always nil. The tag stops encoding/json/v2 from rejecting the
+	// Palette type over this field when asked to marshal or unmarshal one.
+	options `json:"-"`
 }
 
 // Default returns a new palette, the default one.

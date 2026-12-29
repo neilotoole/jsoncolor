@@ -49,6 +49,9 @@ func (c Color) IsZero() bool
 
 type Palette struct{ Null, Bool, Number /* ... */ Color }
 func Default() *Palette
+
+// Added later, in #185 (decision 24):
+func IsColorTerminal(w io.Writer) bool
 ```
 
 ```go
