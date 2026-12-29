@@ -66,8 +66,9 @@ func marshalColored(in any, palette *Palette, opts []Options) ([]byte, error) {
 var mayQuoteCache sync.Map // reflect.Type to bool.
 
 // mayQuote reports whether a value of type t may hold a number or bool that
-// a struct field's string option quotes. It reports true where it can't
-// tell: an interface, or a type with a MarshalJSONTo method, which can
+// a struct field's string option quotes, or that a format option writes as
+// a string, such as a NaN under format:nonfinite. It reports true where it
+// can't tell: an interface, or a type with a MarshalJSONTo method, which can
 // encode anything.
 func mayQuote(t reflect.Type) bool {
 	if t == nil {
@@ -102,7 +103,7 @@ func mayQuoteWalk(t reflect.Type, seen map[reflect.Type]bool) bool {
 	case reflect.Struct:
 		for i := range t.NumField() {
 			sf := t.Field(i)
-			if hasStringOption(sf) {
+			if hasQuotingOption(sf) {
 				return true
 			}
 			if mayQuoteWalk(sf.Type, seen) {
@@ -113,17 +114,15 @@ func mayQuoteWalk(t reflect.Type, seen map[reflect.Type]bool) bool {
 	return false
 }
 
-// hasStringOption reports whether field sf has the string option. The
-// format option comes last, and its value may hold commas.
-func hasStringOption(sf reflect.StructField) bool {
+// hasQuotingOption reports whether field sf has the string option or a
+// format option. The format option comes last, and its value may hold
+// commas.
+func hasQuotingOption(sf reflect.StructField) bool {
 	tag := sf.Tag.Get("json")
 	_, opts, _ := strings.Cut(tag, ",")
 	for opt := range strings.SplitSeq(opts, ",") {
-		if opt == "string" {
+		if opt == "string" || strings.HasPrefix(opt, "format:") {
 			return true
-		}
-		if strings.HasPrefix(opt, "format:") {
-			break
 		}
 	}
 	return false

@@ -311,3 +311,49 @@ func TestWithPaletteQuotedDuration(t *testing.T) {
 		D time.Duration `json:"d,format:units"`
 	}{time.Second}, palette, `{"d":`+paint(stringColor, `"1s"`)+`}`, enableFormatTags{}, jsoncolor2.StringifyNumbers(true))
 }
+
+// TestWithPaletteCallerSeesValues checks that a caller's marshal function
+// for any sees the values that stdlib gives it, and none of jsoncolor's own.
+func TestWithPaletteCallerSeesValues(t *testing.T) {
+	var seen []string
+	record := jsoncolor2.WithMarshalers(jsoncolor2.MarshalToFunc(func(_ *jsontext.Encoder, v any) error {
+		seen = append(seen, fmt.Sprintf("%T", v))
+		return errors.ErrUnsupported
+	}))
+	value := struct {
+		T time.Time `json:"t"`
+		B []byte    `json:"b"`
+	}{time.Unix(0, 0), []byte("x")}
+	if _, err := stdjson2.Marshal(value, record); err != nil {
+		t.Fatal(err)
+	}
+	want := seen
+	seen = nil
+	if _, err := jsoncolor2.Marshal(value, record, jsoncolor2.DefaultPalette()); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(seen, want) {
+		t.Errorf("caller saw %q, want %q", seen, want)
+	}
+}
+
+// TestWithPaletteBytesOnly checks that a palette whose only type color is
+// Bytes colors a byte slice.
+func TestWithPaletteBytesOnly(t *testing.T) {
+	palette := &jsoncolor2.Palette{String: colors.Raw(stringColor, colors.Reset), Time: colors.Raw(stringColor, colors.Reset), Bytes: colors.Raw(bytesColor, colors.Reset)}
+	checkColors(t, []byte("x"), palette, paint(bytesColor, `"eA=="`))
+}
+
+// TestWithPaletteNestedCaller checks that a number that a field's string
+// option quotes, in a value that a caller's marshal function encodes, gets
+// the Number color, though the value's own type has no such field.
+func TestWithPaletteNestedCaller(t *testing.T) {
+	const numberColor = "\x1b[36m"
+	palette := &jsoncolor2.Palette{String: colors.Raw(stringColor, colors.Reset), Number: colors.Raw(numberColor, colors.Reset)}
+	nested := jsoncolor2.WithMarshalers(jsoncolor2.MarshalToFunc(func(enc *jsontext.Encoder, _ int) error {
+		return jsoncolor2.MarshalEncode(enc, struct {
+			X int32 `json:"x,string"`
+		}{1})
+	}))
+	checkColors(t, 1, palette, `{"x":`+paint(numberColor, `"1"`)+`}`, nested)
+}

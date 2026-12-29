@@ -51,8 +51,9 @@ func TestDifferentialStructs(t *testing.T) {
 			}
 			want, wantErr := stdjson2.Marshal(in, opts...)
 			got, gotErr := jsoncolor2.Marshal(in, append(opts, palette)...)
-			if !reflect.DeepEqual(gotErr, wantErr) && gotErr != nil && hasTaggedEmptyBytes(v) {
-				continue // The known difference of design section 3.
+			if !reflect.DeepEqual(gotErr, wantErr) && (gotErr != nil && hasTaggedEmptyBytes(v) ||
+				wantErr != nil && hasFloatOrBoolAnyKey(v)) {
+				continue // The known differences of design section 3.
 			}
 			if !reflect.DeepEqual(gotErr, wantErr) {
 				t.Fatalf("case %d.%d: %s\nerror = %v\nstdlib error = %v", i, k, v.Type(), gotErr, wantErr)
@@ -123,6 +124,8 @@ var genSamples = []any{
 	map[string]int{}, map[string]string{"x": "x"}, genPtr(1), genPtr(false), genPtr(""), genPtr(genText("y")),
 	jsontext.Value(`{"x":1}`), new(*int), new(*genText), new(any), []any{genText("one"), genQuoted{1}},
 	int8(1), int64(5), uintptr(1), time.Duration(5), namedBytes("nb"),
+	map[any]string{"k": "v"}, map[any]string{1: "v"}, map[any]string{1.5: "v"}, map[any]string{true: "v"},
+	map[any]any{"k": map[any]int{2.5: 1}},
 }
 
 var genNames = []string{"x", "Y", "y", "X", "x", "q", "a~b/c", "", "u\u2028", "x<", "a b", "F0", "a/b", "~", "A"}
@@ -257,6 +260,42 @@ func hasTaggedEmptyBytes(v reflect.Value) bool {
 				return true
 			}
 			if v.Type().Field(i).IsExported() && hasTaggedEmptyBytes(f) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// hasFloatOrBoolAnyKey reports whether v holds a map with interface keys
+// and a float64 or bool key. Stdlib rejects one, but not under jsoncolor/v2,
+// whose functions for float64 and bool turn off stdlib's fast path for
+// interface values, which is stricter than its usual one.
+func hasFloatOrBoolAnyKey(v reflect.Value) bool {
+	switch v.Kind() {
+	case reflect.Pointer, reflect.Interface:
+		return !v.IsNil() && hasFloatOrBoolAnyKey(v.Elem())
+	case reflect.Map:
+		for it := v.MapRange(); it.Next(); {
+			if v.Type().Key().Kind() == reflect.Interface {
+				switch it.Key().Elem().Kind() {
+				case reflect.Float64, reflect.Bool:
+					return true
+				}
+			}
+			if hasFloatOrBoolAnyKey(it.Value()) {
+				return true
+			}
+		}
+	case reflect.Slice, reflect.Array:
+		for i := range v.Len() {
+			if hasFloatOrBoolAnyKey(v.Index(i)) {
+				return true
+			}
+		}
+	case reflect.Struct:
+		for i := range v.NumField() {
+			if hasFloatOrBoolAnyKey(v.Field(i)) {
 				return true
 			}
 		}

@@ -19,9 +19,10 @@ import (
 type typeMark struct {
 	depth  int   // The encoder's stack depth.
 	length int64 // The length of the value's container, before the value.
-	// The value's path, where its depth is at most maxPathDepth. It tells
-	// apart the members that follow an omitted one with a name of the same
-	// length, at the same offset, depth and length.
+	// The value's path, where its depth is at most maxPathDepth, and while
+	// paths stay within budget. It tells apart the members that follow an
+	// omitted one with a name of the same length, at the same offset, depth
+	// and length.
 	path  jsontext.Pointer
 	check textCheck
 	token []byte // The token text, for checkExact.
@@ -76,6 +77,9 @@ type observer struct {
 	caller  *Marshalers
 	numbers bool         // Whether to mark numbers and bools, which may be quoted.
 	marks   []offsetMark // In increasing order of offset.
+	// The total size of the paths recorded, and of the last one, which
+	// estimates the next one's.
+	pathBytes, lastPath int
 }
 
 type offsetMark struct {
@@ -208,9 +212,14 @@ func (o *observer) observeBool(active *jsontext.Encoder, _ bool) error {
 	return errors.ErrUnsupported
 }
 
-// maxPathDepth is the depth to which a mark records its path. Getting a path
-// takes time in proportion to its depth.
-const maxPathDepth = 32
+// A mark records its path only to maxPathDepth, and while the total size of
+// the paths recorded stays within pathBudget of the output offset. Getting
+// a path takes time in proportion to its depth and the size of its names.
+const (
+	maxPathDepth = 32
+	pathBudget   = 4 // Times the output offset, plus pathSlack.
+	pathSlack    = 4096
+)
 
 // mark records m for the value about to be encoded on active. A value in
 // object name position is a key, which takes the Key color.
@@ -224,10 +233,14 @@ func (o *observer) mark(active *jsontext.Encoder, m typeMark) {
 		return
 	}
 	m.length = length
-	if kind == jsontext.KindBeginObject && m.depth <= maxPathDepth {
-		m.path = active.StackPointer() // Array elements don't need one.
-	}
 	offset := active.OutputOffset()
+	// Array elements don't need a path.
+	if kind == jsontext.KindBeginObject && m.depth <= maxPathDepth &&
+		int64(o.pathBytes+o.lastPath) <= pathBudget*offset+pathSlack {
+		m.path = active.StackPointer()
+		o.lastPath = len(m.path)
+		o.pathBytes += o.lastPath
+	}
 	o.clearFrom(offset)
 	o.marks = append(o.marks, offsetMark{offset, m})
 }
