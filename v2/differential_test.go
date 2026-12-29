@@ -52,7 +52,7 @@ func TestDifferentialStructs(t *testing.T) {
 			want, wantErr := stdjson2.Marshal(in, opts...)
 			got, gotErr := jsoncolor2.Marshal(in, append(opts, palette)...)
 			if !reflect.DeepEqual(gotErr, wantErr) && (gotErr != nil && hasTaggedEmptyBytes(v) ||
-				wantErr != nil && hasFloatOrBoolAnyKey(v)) {
+				wantErr != nil && hasFloatAnyKey(v)) {
 				continue // The known differences of design section 3.
 			}
 			if !reflect.DeepEqual(gotErr, wantErr) {
@@ -267,35 +267,32 @@ func hasTaggedEmptyBytes(v reflect.Value) bool {
 	return false
 }
 
-// hasFloatOrBoolAnyKey reports whether v holds a map with interface keys
-// and a float64 or bool key. Stdlib rejects one, but not under jsoncolor/v2,
-// whose functions for float64 and bool turn off stdlib's fast path for
-// interface values, which is stricter than its usual one.
-func hasFloatOrBoolAnyKey(v reflect.Value) bool {
+// hasFloatAnyKey reports whether v holds a map with interface keys and a
+// float64 key. Stdlib rejects one, but not under jsoncolor/v2, whose
+// functions for float64 and bool turn off stdlib's fast path for interface
+// values, which is stricter than its usual one for a float64 key.
+func hasFloatAnyKey(v reflect.Value) bool {
 	switch v.Kind() {
 	case reflect.Pointer, reflect.Interface:
-		return !v.IsNil() && hasFloatOrBoolAnyKey(v.Elem())
+		return !v.IsNil() && hasFloatAnyKey(v.Elem())
 	case reflect.Map:
 		for it := v.MapRange(); it.Next(); {
-			if v.Type().Key().Kind() == reflect.Interface {
-				switch it.Key().Elem().Kind() {
-				case reflect.Float64, reflect.Bool:
-					return true
-				}
+			if v.Type().Key().Kind() == reflect.Interface && it.Key().Elem().Kind() == reflect.Float64 {
+				return true
 			}
-			if hasFloatOrBoolAnyKey(it.Value()) {
+			if hasFloatAnyKey(it.Value()) {
 				return true
 			}
 		}
 	case reflect.Slice, reflect.Array:
 		for i := range v.Len() {
-			if hasFloatOrBoolAnyKey(v.Index(i)) {
+			if hasFloatAnyKey(v.Index(i)) {
 				return true
 			}
 		}
 	case reflect.Struct:
 		for i := range v.NumField() {
-			if hasFloatOrBoolAnyKey(v.Field(i)) {
+			if hasFloatAnyKey(v.Field(i)) {
 				return true
 			}
 		}

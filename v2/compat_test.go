@@ -8,7 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/netip"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -356,4 +358,32 @@ func TestWithPaletteNestedCaller(t *testing.T) {
 		}{1})
 	}))
 	checkColors(t, 1, palette, `{"x":`+paint(numberColor, `"1"`)+`}`, nested)
+}
+
+// TestWithPaletteDroppedTextOverBudget checks that once the paths recorded
+// are over budget, a string after a dropped text value keeps its own color,
+// even with a name of the same length. A value that needs a path and can't
+// have one gets its token color, never another value's.
+func TestWithPaletteDroppedTextOverBudget(t *testing.T) {
+	type iface struct {
+		IPv4 netip.Addr `json:"ipv4,omitempty"`
+		IPv6 netip.Addr `json:"ipv6,omitempty"`
+		Addr netip.Addr `json:"addr,omitempty"`
+		Name string     `json:"name"`
+	}
+	palette := &jsoncolor2.Palette{String: colors.Raw(stringColor, colors.Reset), TextMarshaler: colors.Raw(textColor, colors.Reset)}
+	for _, n := range []int{40, 100, 1000} {
+		in := make([]iface, n)
+		for i := range in {
+			in[i].Name = "eth0"
+		}
+		value := map[string]any{"network": map[string]any{"interfaces": in}}
+		got, err := jsoncolor2.Marshal(value, palette)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if names := strings.Count(string(got), paint(stringColor, `"eth0"`)); names != n {
+			t.Errorf("n=%d: %d names in String color, want %d", n, names, n)
+		}
+	}
 }

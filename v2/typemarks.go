@@ -19,10 +19,11 @@ import (
 type typeMark struct {
 	depth  int   // The encoder's stack depth.
 	length int64 // The length of the value's container, before the value.
-	// The value's path, where its depth is at most maxPathDepth, and while
-	// paths stay within budget. It tells apart the members that follow an
-	// omitted one with a name of the same length, at the same offset, depth
-	// and length.
+	// The path of an object member whose mark omitempty can drop: a text
+	// method's, a time's or a byte slice's. It tells apart the member that
+	// follows a dropped one with a name of the same length, at the same
+	// offset, depth and length. A quoted number or bool is never empty, so
+	// it isn't dropped, and an array element is never dropped.
 	path  jsontext.Pointer
 	check textCheck
 	token []byte // The token text, for checkExact.
@@ -212,13 +213,14 @@ func (o *observer) observeBool(active *jsontext.Encoder, _ bool) error {
 	return errors.ErrUnsupported
 }
 
-// A mark records its path only to maxPathDepth, and while the total size of
-// the paths recorded stays within pathBudget of the output offset. Getting
-// a path takes time in proportion to its depth and the size of its names.
-const (
-	maxPathDepth = 32
-	pathBudget   = 4 // Times the output offset, plus pathSlack.
-	pathSlack    = 4096
+// A mark records a path only while the total size of the paths recorded
+// stays within pathBudget times the output offset, plus pathSlack, as
+// getting a path takes time in proportion to its size. A mark that needs a
+// path and can't have one isn't recorded: its value gets the token color,
+// rather than risk a dropped value's type color going to another value.
+var (
+	pathBudget int64 = 8
+	pathSlack  int64 = 64 << 10
 )
 
 // mark records m for the value about to be encoded on active. A value in
@@ -234,14 +236,16 @@ func (o *observer) mark(active *jsontext.Encoder, m typeMark) {
 	}
 	m.length = length
 	offset := active.OutputOffset()
-	// Array elements don't need a path.
-	if kind == jsontext.KindBeginObject && m.depth <= maxPathDepth &&
-		int64(o.pathBytes+o.lastPath) <= pathBudget*offset+pathSlack {
+	o.clearFrom(offset)
+	if kind == jsontext.KindBeginObject && (m.check == checkNone || m.check == checkExact) {
+		// The size of the last path estimates this one's.
+		if int64(o.pathBytes+o.lastPath) > pathBudget*offset+pathSlack {
+			return
+		}
 		m.path = active.StackPointer()
 		o.lastPath = len(m.path)
 		o.pathBytes += o.lastPath
 	}
-	o.clearFrom(offset)
 	o.marks = append(o.marks, offsetMark{offset, m})
 }
 

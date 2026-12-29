@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/neilotoole/jsoncolor/colors"
 )
 
 type quotedField struct {
@@ -90,31 +92,65 @@ func observe(t *testing.T, in any) *observer {
 	return obs
 }
 
-// TestMarkPaths checks that a mark records its path only to maxPathDepth,
-// and while the paths recorded stay within budget.
+// TestMarkPaths checks that a mark records its path while the paths
+// recorded stay within budget, at any depth.
 func TestMarkPaths(t *testing.T) {
 	stamp := time.Unix(0, 0)
 	var deep any = map[string]time.Time{"t": stamp}
-	for range maxPathDepth {
+	for range 40 {
 		deep = map[string]any{"m": deep}
 	}
 	obs := observe(t, []any{map[string]time.Time{"t": stamp}, deep})
 	if n := len(obs.marks); n != 2 {
 		t.Fatalf("%d marks, want 2", n)
 	}
-	if obs.marks[0].path != "/0/t" || obs.marks[1].path != "" || obs.marks[1].depth <= maxPathDepth {
-		t.Errorf("paths = %q at depth %d and %q at depth %d, want /0/t, and none below %d",
-			obs.marks[0].path, obs.marks[0].depth, obs.marks[1].path, obs.marks[1].depth, maxPathDepth)
+	if obs.marks[0].path != "/0/t" || !strings.HasSuffix(string(obs.marks[1].path), "/m/m/t") {
+		t.Errorf("paths = %q and %q, want /0/t and a deep one", obs.marks[0].path, obs.marks[1].path)
 	}
 
-	// A long name above many marks.
+	// A long name above many marks: once paths are over budget, values
+	// that need one get no mark.
 	items := make([]map[string]time.Time, 2000)
 	for i := range items {
 		items[i] = map[string]time.Time{"t": stamp}
 	}
-	long := strings.Repeat("k", 20000)
-	obs = observe(t, map[string]any{long: items})
-	if limit := pathBudget*int64(obs.marks[len(obs.marks)-1].offset) + pathSlack + int64(len(long)) + 100; int64(obs.pathBytes) > limit {
+	obs = observe(t, map[string]any{strings.Repeat("k", 20000): items})
+	last := obs.marks[len(obs.marks)-1]
+	if limit := pathBudget*last.offset + pathSlack; int64(obs.pathBytes) > limit {
 		t.Errorf("paths take %d bytes, over the budget of %d", obs.pathBytes, limit)
+	}
+	if len(obs.marks) == len(items) || len(obs.marks) == 0 {
+		t.Errorf("%d of %d values marked, want some but not all", len(obs.marks), len(items))
+	}
+	for _, m := range obs.marks {
+		if m.path == "" {
+			t.Fatalf("a mark at %d has no path", m.offset)
+		}
+	}
+}
+
+type emptyText struct{}
+
+func (emptyText) MarshalText() ([]byte, error) { return nil, nil }
+
+// TestUnrecordedMarkClears checks that a value whose mark isn't recorded,
+// as its path is over budget, still clears the mark of a value dropped at
+// its offset, which would otherwise color it.
+func TestUnrecordedMarkClears(t *testing.T) {
+	savedBudget, savedSlack := pathBudget, pathSlack
+	pathBudget, pathSlack = 0, 3 // Room for one path, "/x".
+	defer func() { pathBudget, pathSlack = savedBudget, savedSlack }()
+
+	palette := &Palette{String: colors.SGR(32), TextMarshaler: colors.SGR(33), Time: colors.SGR(35)}
+	value := struct {
+		X     emptyText            `json:"x,omitempty"`
+		Extra map[string]time.Time `json:",embed"`
+	}{Extra: map[string]time.Time{"x": time.Unix(0, 0).UTC()}}
+	got, err := Marshal(value, palette)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `{"x":` + palette.String.Prefix() + `"1970-01-01T00:00:00Z"` + palette.String.Suffix() + `}`; string(got) != want {
+		t.Errorf("Marshal = %q, want %q", got, want)
 	}
 }
