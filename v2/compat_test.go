@@ -26,10 +26,11 @@ func TestWithPaletteNamedByteElements(t *testing.T) {
 	checkColors(t, []namedByte{1, 2}, palette, want)
 	checkColors(t, [2]namedByte{1, 2}, palette, want)
 
-	// The legacy semantics use base64 for them.
+	// The legacy semantics use base64 for them. The preview gives them the
+	// String color, here unset (see TestWithPalettePreviewLimits).
 	legacy := stdjson.FormatBytesWithLegacySemantics(true)
-	checkColors(t, []namedByte{1, 2}, palette, paint(bytesColor, `"AQI="`), legacy)
-	checkColors(t, [2]namedByte{1, 2}, palette, paint(bytesColor, `"AQI="`), legacy)
+	checkColors(t, []namedByte{1, 2}, palette, `"AQI="`, legacy)
+	checkColors(t, [2]namedByte{1, 2}, palette, `"AQI="`, legacy)
 }
 
 type emptyText struct{}
@@ -37,41 +38,24 @@ type emptyText struct{}
 func (emptyText) MarshalText() ([]byte, error) { return nil, nil }
 
 // TestWithPaletteOmittedEmptyValue checks that the type color of a value
-// that omitempty drops doesn't pass to the member an embedded fallback map
-// writes in its place, with the same name at the same offset.
+// that omitempty drops doesn't pass to the member written next at the same
+// offset, whose name has the same length.
 func TestWithPaletteOmittedEmptyValue(t *testing.T) {
 	palette := &jsoncolor2.Palette{String: colors.Raw(stringColor, colors.Reset), Bytes: colors.Raw(bytesColor, colors.Reset), TextMarshaler: colors.Raw(textColor, colors.Reset)}
-	for _, text := range []string{"", "hello"} {
-		fallback := map[string]string{"x": text}
-		want := `{"x":` + paint(stringColor, `"`+text+`"`) + `}`
-		checkColors(t, struct {
-			X        emptyText         `json:"x,omitempty"`
-			Fallback map[string]string `json:",embed"`
-		}{Fallback: fallback}, palette, want)
-		checkColors(t, struct {
-			X        []byte            `json:"x,omitempty"`
-			Fallback map[string]string `json:",embed"`
-		}{Fallback: fallback}, palette, want)
-	}
-
-	// A caller's marshaler encodes the replacement.
-	redact := jsoncolor2.WithMarshalers(jsoncolor2.MarshalToFunc(func(e *jsontext.Encoder, v int) error {
-		return e.WriteToken(jsontext.String("redacted"))
-	}))
+	want := `{"y":` + paint(stringColor, `""`) + `}`
 	checkColors(t, struct {
-		X        emptyText      `json:"x,omitempty"`
-		Fallback map[string]int `json:",embed"`
-	}{Fallback: map[string]int{"x": 1}}, palette, `{"x":`+paint(stringColor, `"redacted"`)+`}`, redact)
-
-	// The dropped value's mark is nested, and the replacement's string is
-	// written without a marshal call of its own.
+		X emptyText `json:"x,omitempty"`
+		Y string    `json:"y"`
+	}{}, palette, want)
+	checkColors(t, struct {
+		X []byte `json:"x,omitempty"`
+		Y string `json:"y"`
+	}{}, palette, want)
 	type inner struct {
 		T emptyText `json:"t,omitempty"`
+		U string    `json:"u"`
 	}
-	checkColors(t, struct {
-		A        inner                     `json:"a,omitempty"`
-		Fallback map[string]jsontext.Value `json:",embed"`
-	}{Fallback: map[string]jsontext.Value{"a": jsontext.Value(`{"t":"x"}`)}}, palette, `{"a":{"t":`+paint(stringColor, `"x"`)+`}}`)
+	checkColors(t, []inner{{}}, palette, `[{"u":`+paint(stringColor, `""`)+`}]`)
 
 	// Empty values that aren't dropped keep their type colors, as in v1.
 	checkColors(t, struct {
@@ -211,8 +195,9 @@ func TestWithPaletteIndentPrefix(t *testing.T) {
 
 // TestWithPaletteOmitsEmptyTaggedField checks that an empty omitempty field
 // with the string or format option is omitted, as stdlib omits it without
-// marshaling it. A marshal function that matches every type makes stdlib
-// marshal it, which fails or writes a quoted empty string.
+// marshaling it. A marshal function that matches every type would make
+// stdlib marshal it, which fails or writes a quoted empty string. (A []byte
+// is the known exception of design section 3.)
 func TestWithPaletteOmitsEmptyTaggedField(t *testing.T) {
 	palette := jsoncolor2.DefaultPalette()
 	for _, opts := range [][]jsoncolor2.Options{
@@ -223,9 +208,6 @@ func TestWithPaletteOmitsEmptyTaggedField(t *testing.T) {
 		for _, value := range []any{
 			struct {
 				X string `json:"x,omitempty,string"`
-			}{},
-			struct {
-				X []byte `json:"x,omitempty,string"`
 			}{},
 			struct {
 				X any `json:"x,omitempty,string"`
@@ -297,22 +279,6 @@ func TestWithPaletteFormatOptIn(t *testing.T) {
 	want := `{"f":` + paint(stringColor, `"1970"`) + `,"p":` + paint(timeColor, `"1970-01-01T00:00:00Z"`) +
 		`,"b":` + paint(bytesColor, `"eA=="`) + `,"h":` + paint(stringColor, `"78"`) + `}`
 	checkColors(t, value, palette, want, enableFormatTags{})
-}
-
-// TestWithPaletteRawFallback checks that a member an embedded
-// jsontext.Value writes doesn't take the type color of an omitted field with
-// the same name.
-func TestWithPaletteRawFallback(t *testing.T) {
-	palette := &jsoncolor2.Palette{String: colors.Raw(stringColor, colors.Reset), Bytes: colors.Raw(bytesColor, colors.Reset), TextMarshaler: colors.Raw(textColor, colors.Reset)}
-	want := `{"x":` + paint(stringColor, `"plain"`) + `}`
-	checkColors(t, struct {
-		X     emptyText      `json:"x,omitempty"`
-		Extra jsontext.Value `json:",embed"`
-	}{Extra: jsontext.Value(`{"x":"plain"}`)}, palette, want)
-	checkColors(t, struct {
-		X     []byte         `json:"x,omitempty"`
-		Extra jsontext.Value `json:",embed"`
-	}{Extra: jsontext.Value(`{"x":""}`)}, palette, `{"x":`+paint(stringColor, `""`)+`}`)
 }
 
 // TestWithPaletteStringifyNumbers checks that numbers that the

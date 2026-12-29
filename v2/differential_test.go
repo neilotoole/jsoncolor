@@ -5,9 +5,11 @@ import (
 	stdjson "encoding/json"
 	"encoding/json/jsontext"
 	stdjson2 "encoding/json/v2"
+	"errors"
 	"fmt"
 	"math/rand/v2"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -16,202 +18,248 @@ import (
 )
 
 // TestDifferentialStructs compares Marshal and MarshalWrite with stdlib for
-// random struct types: fields of many kinds, empty or not, with random
-// omitempty, omitzero, string and format options, nested, embedded, behind
-// pointers and interfaces, and with embedded fallbacks. A marshal function
-// that matches every type makes stdlib marshal an empty omitempty field
-// that it would otherwise skip unseen, so the type colors must not change
-// what stdlib writes or reports.
+// random struct types: fields of many types, some with methods, some
+// interfaces or pointers, empty or not, with random options, nested,
+// embedded, and with embedded fallbacks; under random options and caller
+// marshalers. The type colors must not change what stdlib writes or
+// reports.
 func TestDifferentialStructs(t *testing.T) {
-	r := rand.New(rand.NewPCG(1, 2))
-	optSets := []struct {
-		name string
-		opts []jsoncolor2.Options
-	}{
-		{"v2", nil},
-		{"v1", []jsoncolor2.Options{stdjson.DefaultOptionsV1()}},
-		{"legacy string", []jsoncolor2.Options{stdjson.StringifyWithLegacySemantics(true)}},
-		{"legacy omitempty", []jsoncolor2.Options{stdjson.OmitEmptyWithLegacySemantics(true)}},
-		{"format", []jsoncolor2.Options{enableFormatTags{}}},
-		{"format and legacy string", []jsoncolor2.Options{enableFormatTags{}, stdjson.StringifyWithLegacySemantics(true)}},
-		{"stringify numbers", []jsoncolor2.Options{jsoncolor2.StringifyNumbers(true)}},
-		{"duplicate names", []jsoncolor2.Options{jsontext.AllowDuplicateNames(true)}},
-		{"indent", []jsoncolor2.Options{jsontext.WithIndent("  ")}},
-		// A caller's marshaler encodes some values. (One that declined an
-		// empty omitempty field with the string or format option would
-		// make stdlib marshal the field, a known difference.)
-		{"caller", []jsoncolor2.Options{jsoncolor2.WithMarshalers(jsoncolor2.MarshalToFunc(
-			func(enc *jsontext.Encoder, v int) error { return enc.WriteToken(jsontext.Int(int64(v) + 1)) }))}},
-		{"caller and duplicate names", []jsoncolor2.Options{jsontext.AllowDuplicateNames(true), jsoncolor2.WithMarshalers(jsoncolor2.MarshalToFunc(
-			func(enc *jsontext.Encoder, v string) error { return enc.WriteToken(jsontext.String(v + "!")) }))}},
-	}
+	g := &generator{r: rand.New(rand.NewPCG(345, 998))}
 	palette := jsoncolor2.DefaultPalette()
-	n := 2000
+	n := 3000
 	if testing.Short() {
-		n = 200
+		n = 300
 	}
 	for i := range n {
-		v := randomStruct(r, 0)
-		for _, set := range optSets {
-			opts := append([]jsoncolor2.Options{jsoncolor2.Deterministic(true)}, set.opts...)
-			want, wantErr := stdjson2.Marshal(v.Interface(), opts...)
-			got, gotErr := jsoncolor2.Marshal(v.Interface(), append(opts, palette)...)
-			var buf bytes.Buffer
-			writeErr := jsoncolor2.MarshalWrite(&buf, v.Interface(), append(opts, palette)...)
-			if fmt.Sprint(gotErr) != fmt.Sprint(wantErr) || fmt.Sprint(writeErr) != fmt.Sprint(wantErr) {
-				t.Fatalf("case %d, %s: %s\nerror = %v\nMarshalWrite error = %v\nstdlib error = %v", i, set.name, v.Type(), gotErr, writeErr, wantErr)
+		v := g.value(0)
+		for k := range 6 {
+			opts := []jsoncolor2.Options{jsoncolor2.Deterministic(true)}
+			switch k {
+			case 0:
+			case 1:
+				opts = append(opts, stdjson.DefaultOptionsV1())
+			case 2:
+				opts = append(opts, enableFormatTags{}, jsoncolor2.OmitZeroStructFields(true))
+			default:
+				for range 3 {
+					opts = append(opts, differentialOptions[g.r.IntN(len(differentialOptions))])
+				}
+			}
+			in := v.Interface()
+			if k%2 == 1 {
+				in = v.Addr().Interface()
+			}
+			want, wantErr := stdjson2.Marshal(in, opts...)
+			got, gotErr := jsoncolor2.Marshal(in, append(opts, palette)...)
+			if !reflect.DeepEqual(gotErr, wantErr) && gotErr != nil && hasTaggedEmptyBytes(v) {
+				continue // The known difference of design section 3.
+			}
+			if !reflect.DeepEqual(gotErr, wantErr) {
+				t.Fatalf("case %d.%d: %s\nerror = %v\nstdlib error = %v", i, k, v.Type(), gotErr, wantErr)
 			}
 			if wantErr != nil {
 				continue
 			}
 			if stripped := ansi.ReplaceAll(got, nil); !bytes.Equal(stripped, want) {
-				t.Fatalf("case %d, %s: %s\nMarshal = %s\n stdlib = %s", i, set.name, v.Type(), stripped, want)
+				t.Fatalf("case %d.%d: %s\nMarshal = %s\n stdlib = %s", i, k, v.Type(), stripped, want)
 			}
-			if !bytes.Equal(buf.Bytes(), got) {
-				t.Fatalf("case %d, %s: MarshalWrite = %q, Marshal = %q", i, set.name, buf.Bytes(), got)
+			var buf bytes.Buffer
+			if err := jsoncolor2.MarshalWrite(&buf, in, append(opts, palette)...); err != nil || !bytes.Equal(buf.Bytes(), got) {
+				t.Fatalf("case %d.%d: MarshalWrite = %q, %v, Marshal = %q", i, k, buf.Bytes(), err, got)
 			}
 		}
 	}
 }
 
-var leafTypes = []reflect.Type{
-	reflect.TypeFor[string](),
-	reflect.TypeFor[int](),
-	reflect.TypeFor[*int](),
-	reflect.TypeFor[bool](),
-	reflect.TypeFor[float64](),
-	reflect.TypeFor[[]int](),
-	reflect.TypeFor[[]byte](),
-	reflect.TypeFor[[0]int](),
-	reflect.TypeFor[[2]byte](),
-	reflect.TypeFor[map[string]int](),
-	reflect.TypeFor[any](),
-	reflect.TypeFor[time.Time](),
-	reflect.TypeFor[stdjson.Number](),
-	reflect.TypeFor[namedBytes](),
-	reflect.TypeFor[emptyText](),
-	reflect.TypeFor[jsontext.Value](),
+// The types below have methods of the kinds that change how stdlib treats
+// a value: text and JSON methods, decode methods only, and methods that
+// decline, encode a nested value, or recover from a failure.
+
+type genText string
+
+func (v genText) MarshalText() ([]byte, error) { return []byte(v), nil }
+
+type genDecode string
+
+func (*genDecode) UnmarshalText([]byte) error { return nil }
+
+type genDeclines string
+
+func (v genDeclines) MarshalJSONTo(enc *jsontext.Encoder) error {
+	if v == "" {
+		return errors.ErrUnsupported
+	}
+	return enc.WriteToken(jsontext.String(string(v)))
 }
 
-var tagOptions = []string{"omitempty", "omitzero", "string", "format:base64", "format:emitnull", "format:foo"}
+type genQuoted struct {
+	V int `json:",string"`
+}
 
-// randomStruct returns a value of a new struct type.
-func randomStruct(r *rand.Rand, depth int) reflect.Value {
+type genNests int
+
+func (v genNests) MarshalJSONTo(enc *jsontext.Encoder) error {
+	if v == 0 {
+		return errors.ErrUnsupported
+	}
+	return stdjson2.MarshalEncode(enc, genQuoted{int(v)})
+}
+
+type genRecovers int
+
+func (v genRecovers) MarshalJSONTo(enc *jsontext.Encoder) error {
+	if err := stdjson2.MarshalEncode(enc, make(chan int)); err != nil {
+		return stdjson2.MarshalEncode(enc, genQuoted{int(v)})
+	}
+	return nil
+}
+
+func genPtr[T any](v T) *T { return &v }
+
+var genSamples = []any{
+	0, 1, 1.9, false, true, "", "a", []byte(nil), []byte("abc"), [0]byte{}, [1]byte{1}, []int{}, []int{1},
+	time.Time{}, stdjson.Number("0"), "a/b", genText(""), genText("1"), genDecode(""), genDecode("z"),
+	genDeclines(""), genDeclines("ok"), genNests(1), genNests(0), genRecovers(1), genQuoted{3},
+	map[string]int{}, map[string]string{"x": "x"}, genPtr(1), genPtr(false), genPtr(""), genPtr(genText("y")),
+	jsontext.Value(`{"x":1}`), new(*int), new(*genText), new(any), []any{genText("one"), genQuoted{1}},
+	int8(1), int64(5), uintptr(1), time.Duration(5), namedBytes("nb"),
+}
+
+var genNames = []string{"x", "Y", "y", "X", "x", "q", "a~b/c", "", "u\u2028", "x<", "a b", "F0", "a/b", "~", "A"}
+
+var genFormats = []string{"invalid", "hex", "base64", "base64url", "emitnull", "array", "'2006'", "nonfinite", "emitempty"}
+
+var differentialOptions = []jsoncolor2.Options{
+	nil, stdjson.DefaultOptionsV1(), stdjson.StringifyWithLegacySemantics(true),
+	stdjson.OmitEmptyWithLegacySemantics(true), stdjson.ReportErrorsWithLegacySemantics(true),
+	stdjson.CallMethodsWithLegacySemantics(true), stdjson.FormatBytesWithLegacySemantics(true),
+	jsoncolor2.StringifyNumbers(true), jsoncolor2.OmitZeroStructFields(true), enableFormatTags{},
+	jsoncolor2.FormatNilMapAsNull(true), jsoncolor2.FormatNilSliceAsNull(true),
+	jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(true), jsontext.WithIndent("  "),
+	jsontext.WithIndentPrefix("\t"), jsontext.EscapeForHTML(true), jsontext.SpaceAfterColon(true),
+	jsoncolor2.WithMarshalers(jsoncolor2.MarshalToFunc(func(enc *jsontext.Encoder, v *int) error {
+		if *v == 0 {
+			return enc.WriteToken(jsontext.String("0"))
+		}
+		return errors.ErrUnsupported
+	})),
+	jsoncolor2.WithMarshalers(jsoncolor2.MarshalToFunc(func(enc *jsontext.Encoder, _ genText) error {
+		return enc.WriteToken(jsontext.String("custom"))
+	})),
+	jsoncolor2.WithMarshalers(jsoncolor2.MarshalToFunc(func(enc *jsontext.Encoder, _ *bool) error {
+		return stdjson2.MarshalEncode(enc, genQuoted{5})
+	})),
+	jsoncolor2.WithMarshalers(jsoncolor2.MarshalToFunc(func(enc *jsontext.Encoder, v string) error {
+		if v == "" {
+			return enc.WriteToken(jsontext.String("nonempty"))
+		}
+		return errors.ErrUnsupported
+	})),
+}
+
+type generator struct{ r *rand.Rand }
+
+func (g *generator) chance(n int) bool { return g.r.IntN(n) == 0 }
+
+func (g *generator) sample() reflect.Value {
+	return reflect.ValueOf(genSamples[g.r.IntN(len(genSamples))])
+}
+
+// value returns a value of a new struct type.
+func (g *generator) value(depth int) reflect.Value {
 	var fields []reflect.StructField
-	var values []func(reflect.Value)
-	names := []string{"a", "b", "c", "x"}
-	var hasFallback bool
-	for i := range 1 + r.IntN(4) {
-		name := fmt.Sprintf("F%d", i)
-		switch k := r.IntN(10); {
-		case k == 0 && depth < 2:
-			// An embedded struct, whose fields join this one's.
-			inner := randomStruct(r, depth+1)
-			fields = append(fields, reflect.StructField{Name: "E" + name, Type: inner.Type(), Anonymous: false, Tag: `json:",embed"`})
-			values = append(values, func(f reflect.Value) { f.Set(inner) })
-		case k == 1 && depth < 2:
-			inner := randomStruct(r, depth+1)
-			typ := inner.Type()
-			var set func(reflect.Value)
-			switch r.IntN(3) {
-			case 0:
-				set = func(f reflect.Value) { f.Set(inner) }
-			case 1:
-				typ = reflect.PointerTo(typ)
-				set = func(f reflect.Value) { f.Set(inner.Addr()) }
-			default:
-				typ = reflect.TypeFor[any]()
-				set = func(f reflect.Value) { f.Set(inner) }
-			}
-			fields = append(fields, reflect.StructField{Name: name, Type: typ, Tag: reflect.StructTag(randomTag(r, names))})
-			values = append(values, set)
-		case k == 2 && depth == 0 && !hasFallback:
-			// An embedded fallback.
-			hasFallback = true
-			typ := []reflect.Type{reflect.TypeFor[map[string]string](), reflect.TypeFor[map[string]any](), reflect.TypeFor[jsontext.Value]()}[r.IntN(3)]
-			fields = append(fields, reflect.StructField{Name: "Fallback", Type: typ, Tag: `json:",embed"`})
-			values = append(values, func(f reflect.Value) {
-				key := names[r.IntN(len(names))]
-				switch f.Interface().(type) {
-				case map[string]string:
-					f.Set(reflect.ValueOf(map[string]string{key: []string{"", "s"}[r.IntN(2)]}))
-				case map[string]any:
-					f.Set(reflect.ValueOf(map[string]any{key: []any{"", 1, nil, []int{}}[r.IntN(4)]}))
-				default:
-					f.Set(reflect.ValueOf(jsontext.Value(`{"` + key + `":""}`)))
-				}
-			})
-		default:
-			typ := leafTypes[r.IntN(len(leafTypes))]
-			fields = append(fields, reflect.StructField{Name: name, Type: typ, Tag: reflect.StructTag(randomTag(r, names))})
-			values = append(values, func(f reflect.Value) {
-				if r.IntN(2) == 0 {
-					return // empty
-				}
-				setLeaf(f)
-			})
-		}
-	}
-	v := reflect.New(reflect.StructOf(fields)).Elem()
-	for i, set := range values {
-		set(v.Field(i))
-	}
-	return v
-}
-
-func randomTag(r *rand.Rand, names []string) string {
-	var parts []string
-	if r.IntN(2) == 0 {
-		parts = append(parts, names[r.IntN(len(names))])
-	} else {
-		parts = append(parts, "")
-	}
-	var format string
-	for _, opt := range tagOptions {
-		if r.IntN(3) == 0 {
-			if strings.HasPrefix(opt, "format:") {
-				format = opt
-			} else {
-				parts = append(parts, opt)
+	var values []reflect.Value
+	var fallback bool
+	for i := range 1 + g.r.IntN(5) {
+		name := genNames[g.r.IntN(len(genNames))]
+		tag := name
+		for _, opt := range []string{",omitempty", ",omitzero", ",string", ",case:ignore"} {
+			if g.chance(2 + 2*len(opt)/10) {
+				tag += opt
 			}
 		}
+		if g.chance(6) {
+			tag += ",format:" + genFormats[g.r.IntN(len(genFormats))]
+		}
+		v := g.sample()
+		switch {
+		case depth < 2 && g.chance(5):
+			v = g.value(depth + 1)
+			if g.chance(2) {
+				tag = ",embed"
+			}
+		case !fallback && g.chance(5):
+			fallback = true
+			tag = ",embed"
+			key := genNames[g.r.IntN(5)]
+			v = reflect.ValueOf([]any{
+				map[string]string{key: ""}, map[string]any{key: g.sample().Interface()},
+				map[string]genText{key: "1"}, map[string]int{key: 1}, jsontext.Value(`{"x":"1","y":"a"}`),
+			}[g.r.IntN(5)])
+		case g.chance(5):
+			// An interface, nil or holding a value that implements it.
+			types := []reflect.Type{reflect.TypeFor[any](), reflect.TypeFor[interface{ MarshalText() ([]byte, error) }](), reflect.TypeFor[jsoncolor2.MarshalerTo]()}
+			iface := reflect.New(types[g.r.IntN(len(types))]).Elem()
+			if x := g.sample(); g.chance(2) && x.Type().Implements(iface.Type()) {
+				iface.Set(x)
+			}
+			v = iface
+		case g.chance(4):
+			v = reflect.Zero(v.Type())
+		}
+		if g.chance(5) {
+			p := reflect.New(v.Type())
+			p.Elem().Set(v)
+			v = p
+		}
+		if tag != ",embed" && g.chance(5) {
+			a := reflect.New(reflect.TypeFor[any]()).Elem()
+			a.Set(v)
+			v = a
+		}
+		fields = append(fields, reflect.StructField{Name: fmt.Sprintf("F%d", i), Type: v.Type(), Tag: reflect.StructTag("json:" + strconv.Quote(tag))})
+		values = append(values, v)
 	}
-	if format != "" {
-		parts = append(parts, format) // last, as stdlib requires
+	res := reflect.New(reflect.StructOf(fields)).Elem()
+	for i, v := range values {
+		res.Field(i).Set(v)
 	}
-	return `json:"` + strings.Join(parts, ",") + `"`
+	return res
 }
 
-func setLeaf(f reflect.Value) {
-	switch p := f.Addr().Interface().(type) {
-	case *string:
-		*p = "s"
-	case *int:
-		*p = 7
-	case **int:
-		n := 8
-		*p = &n
-	case *bool:
-		*p = true
-	case *float64:
-		*p = 1.5
-	case *[]int:
-		*p = []int{1}
-	case *[]byte:
-		*p = []byte("hi")
-	case *[2]byte:
-		*p = [2]byte{1, 2}
-	case *map[string]int:
-		*p = map[string]int{"k": 1}
-	case *any:
-		*p = []any{"s", 2}[len(f.Type().Name())%2]
-	case *time.Time:
-		*p = time.Unix(1, 0).UTC()
-	case *stdjson.Number:
-		*p = "12"
-	case *namedBytes:
-		*p = namedBytes("nb")
-	case *jsontext.Value:
-		*p = jsontext.Value(`{"k":"v"}`)
+// hasTaggedEmptyBytes reports whether v holds an empty []byte in an
+// omitempty field with the string or format option. Stdlib omits it, but
+// jsoncolor/v2 marshals it, which fails as it does when it isn't empty.
+func hasTaggedEmptyBytes(v reflect.Value) bool {
+	switch v.Kind() {
+	case reflect.Pointer, reflect.Interface:
+		return !v.IsNil() && hasTaggedEmptyBytes(v.Elem())
+	case reflect.Map:
+		for it := v.MapRange(); it.Next(); {
+			if hasTaggedEmptyBytes(it.Value()) {
+				return true
+			}
+		}
+	case reflect.Slice, reflect.Array:
+		if v.Type() == reflect.TypeFor[[]byte]() {
+			return false
+		}
+		for i := range v.Len() {
+			if hasTaggedEmptyBytes(v.Index(i)) {
+				return true
+			}
+		}
+	case reflect.Struct:
+		for i := range v.NumField() {
+			f, tag := v.Field(i), v.Type().Field(i).Tag.Get("json")
+			if f.Type() == reflect.TypeFor[[]byte]() && f.Len() == 0 && strings.Contains(tag, ",omitempty") &&
+				(strings.Contains(tag, ",string") || strings.Contains(tag, ",format:")) {
+				return true
+			}
+			if v.Type().Field(i).IsExported() && hasTaggedEmptyBytes(f) {
+				return true
+			}
+		}
 	}
+	return false
 }

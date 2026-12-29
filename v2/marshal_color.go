@@ -4,6 +4,7 @@ import (
 	"bytes"
 	stdjson2 "encoding/json/v2"
 	"reflect"
+	"strings"
 	"sync"
 
 	"github.com/neilotoole/jsoncolor/internal/colorwriter"
@@ -18,27 +19,37 @@ func marshalColored(in any, palette *Palette, opts []Options) ([]byte, error) {
 	// encodes exactly as it would for a plain call.
 	typeColors := palette.Time != palette.String || palette.Bytes != palette.String ||
 		!palette.TextMarshaler.IsZero() && palette.TextMarshaler != palette.String
+	var plain bytes.Buffer
 	var obs *observer
 	if typeColors || palette.Number != palette.String || palette.Bool != palette.String {
 		joined := stdjson2.JoinOptions(opts...)
 		caller, _ := stdjson2.GetOption(joined, stdjson2.WithMarshalers)
 		stringify, _ := stdjson2.GetOption(joined, stdjson2.StringifyNumbers)
 		// A number or bool is quoted under the StringifyNumbers option or a
-		// field's string option.
+		// field's string option, which a caller's marshaler can reach too.
 		numbers := (palette.Number != palette.String || palette.Bool != palette.String) &&
-			(stringify || mayQuote(reflect.TypeOf(in)))
+			(stringify || caller != nil || mayQuote(reflect.TypeOf(in)))
 		if typeColors || numbers {
 			obs = &observer{palette: palette, caller: caller, numbers: numbers}
-			opts = append(opts[:len(opts):len(opts)], obs.options())
+		}
+	}
+	if obs == nil {
+		if err := stdjson2.MarshalWrite(&plain, in, opts...); err != nil {
+			return nil, err
+		}
+	} else {
+		// The caller's marshalers apply to in, not to top.
+		top := &topLevel{obs: obs, in: in}
+		err := stdjson2.MarshalWrite(&plain, top, append(opts[:len(opts):len(opts)], stdjson2.WithMarshalers(nil))...)
+		if top.err != nil {
+			return nil, top.err
+		} else if err != nil {
+			return nil, err
 		}
 	}
 
 	// Stdlib's MarshalWrite, unlike an Encoder, doesn't end the value with a
 	// newline, so the offsets in errors are Marshal's.
-	var plain bytes.Buffer
-	if err := stdjson2.MarshalWrite(&plain, in, opts...); err != nil {
-		return nil, err
-	}
 	b := plain.Bytes()
 	var marks map[int]Color
 	if obs != nil {
@@ -91,12 +102,28 @@ func mayQuoteWalk(t reflect.Type, seen map[reflect.Type]bool) bool {
 	case reflect.Struct:
 		for i := range t.NumField() {
 			sf := t.Field(i)
-			if c, ignored, ok := parseField(sf); !ok || !ignored && c.stringTag {
+			if hasStringOption(sf) {
 				return true
 			}
 			if mayQuoteWalk(sf.Type, seen) {
 				return true
 			}
+		}
+	}
+	return false
+}
+
+// hasStringOption reports whether field sf has the string option. The
+// format option comes last, and its value may hold commas.
+func hasStringOption(sf reflect.StructField) bool {
+	tag := sf.Tag.Get("json")
+	_, opts, _ := strings.Cut(tag, ",")
+	for opt := range strings.SplitSeq(opts, ",") {
+		if opt == "string" {
+			return true
+		}
+		if strings.HasPrefix(opt, "format:") {
+			break
 		}
 	}
 	return false

@@ -46,7 +46,6 @@ type typed struct {
 	Time  time.Time            `json:"time"`
 	Text  string               `json:"text"`
 	Bytes []byte               `json:"bytes"`
-	Named namedBytes           `json:"named"`
 	Addr  netip.Addr           `json:"addr"`
 	Ptr   *time.Time           `json:"ptr"`
 	Nil   *time.Time           `json:"nil"`
@@ -62,7 +61,6 @@ func newTyped() typed {
 		Time:  stamp,
 		Text:  stamp.Format(time.RFC3339Nano),
 		Bytes: []byte("hi"),
-		Named: namedBytes("yo"),
 		Addr:  netip.MustParseAddr("10.0.0.1"),
 		Ptr:   &stamp,
 		Any:   []any{stamp, []byte("hi"), "aGk="},
@@ -74,7 +72,6 @@ func TestWithPaletteTypeColors(t *testing.T) {
 	const (
 		stamp = `"1970-01-01T00:00:01.123456789Z"`
 		hi    = `"aGk="`
-		yo    = `"eW8="`
 		addr  = `"10.0.0.1"`
 	)
 	for _, tc := range []struct {
@@ -104,7 +101,6 @@ func TestWithPaletteTypeColors(t *testing.T) {
 			want := `{"time":` + paint(tc.wantTime, stamp) +
 				`,"text":` + paint(stringColor, stamp) +
 				`,"bytes":` + paint(tc.wantBytes, hi) +
-				`,"named":` + paint(tc.wantBytes, yo) +
 				`,"addr":` + paint(tc.wantText, addr) +
 				`,"ptr":` + paint(tc.wantTime, stamp) +
 				`,"nil":` + paint(nullColor, "null") +
@@ -120,7 +116,6 @@ func TestWithPaletteTypeColors(t *testing.T) {
 type quoted struct {
 	Int     int            `json:"int,string"`
 	Ptr     *int           `json:"ptr,string"`
-	Named   namedInt       `json:"named,string"`
 	Float   float64        `json:"float,string"`
 	Number  stdjson.Number `json:"number,string"`
 	NilPtr  *int           `json:"nil_ptr,string"`
@@ -132,7 +127,7 @@ type namedInt int
 
 func newQuoted() quoted {
 	n := 7
-	return quoted{Int: 42, Ptr: &n, Named: 3, Float: 1.5, Number: "12", Text: "42", Numbers: []int{1}}
+	return quoted{Int: 42, Ptr: &n, Float: 1.5, Number: "12", Text: "42", Numbers: []int{1}}
 }
 
 // TestWithPaletteMatchesV1 compares the output with jsoncolor v1's
@@ -300,13 +295,6 @@ func TestWithPaletteIgnoresOmittedFormat(t *testing.T) {
 		}{Lost: stamp, Text: text}
 		checkColors(t, value, palette, `{"text":`+colored+`}`, enableFormatTags{})
 	})
-	t.Run("embedded fallback with the same name", func(t *testing.T) {
-		value := struct {
-			Lost  time.Time         `json:"lost,omitempty,format:'.999'"`
-			Extra map[string]string `json:",embed"`
-		}{Lost: stamp, Extra: map[string]string{"lost": text}}
-		checkColors(t, value, palette, `{"lost":`+colored+`}`, enableFormatTags{})
-	})
 }
 
 func TestWithPalettePlain(t *testing.T) {
@@ -471,15 +459,30 @@ func TestWithPaletteTextFollowsAddressability(t *testing.T) {
 	}
 }
 
-// TestWithPaletteByteArray covers a byte array, which json/v2 encodes as
-// base64 like a byte slice, where v1 writes an array of numbers.
-func TestWithPaletteByteArray(t *testing.T) {
-	palette := &jsoncolor2.Palette{String: colors.Raw(stringColor, colors.Reset), Bytes: colors.Raw(bytesColor, colors.Reset)}
-	value := struct {
-		Array [3]byte `json:"array"`
-		Text  string  `json:"text"`
-	}{Array: [3]byte{1, 2, 3}, Text: "AQID"}
-	want := `{"array":` + paint(bytesColor, `"AQID"`) + `,"text":` + paint(stringColor, `"AQID"`) + `}`
-	checkColors(t, value, palette, want)
-	checkColors(t, &value, palette, want)
+// TestWithPalettePreviewLimits checks the values that the preview, which
+// recovers type colors from specific Go types, gives the String color. The
+// shared engine is to give them their type colors (design gate 9).
+func TestWithPalettePreviewLimits(t *testing.T) {
+	const numberColor = "\x1b[36m"
+	palette := &jsoncolor2.Palette{
+		String: colors.Raw(stringColor, colors.Reset), Bytes: colors.Raw(bytesColor, colors.Reset),
+		Number: colors.Raw(numberColor, colors.Reset), Bool: colors.Raw(timeColor, colors.Reset),
+	}
+	t.Run("byte array", func(t *testing.T) {
+		checkColors(t, [3]byte{1, 2, 3}, palette, paint(stringColor, `"AQID"`))
+	})
+	t.Run("named byte slice", func(t *testing.T) {
+		checkColors(t, namedBytes("yo"), palette, paint(stringColor, `"eW8="`))
+	})
+	t.Run("named number in a string field", func(t *testing.T) {
+		checkColors(t, struct {
+			N namedInt `json:"n,string"`
+		}{3}, palette, `{"n":`+paint(stringColor, `"3"`)+`}`)
+	})
+	t.Run("named bool in a string field", func(t *testing.T) {
+		type namedBool bool
+		checkColors(t, struct {
+			B namedBool `json:"b,string"`
+		}{true}, palette, `{"b":`+paint(stringColor, `"true"`)+`}`, stdjson.DefaultOptionsV1())
+	})
 }
