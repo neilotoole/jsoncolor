@@ -10,17 +10,26 @@ import (
 type Options = stdjson2.Options
 
 // JoinOptions combines options, with later settings overriding earlier ones.
+// It is stdlib's, so on Go 1.27 it panics if given a palette, which stdlib
+// doesn't know. Pass a palette to Marshal or MarshalWrite on its own.
 func JoinOptions(srcs ...Options) Options { return stdjson2.JoinOptions(srcs...) }
 
-// GetOption looks up an option using its setter.
+// GetOption looks up an option using its setter. It is stdlib's, so on Go
+// 1.27 it panics if opts holds a palette, or if setter is [WithPalette],
+// even when opts is nil.
 func GetOption[T any](opts Options, setter func(T) Options) (T, bool) {
 	return stdjson2.GetOption(opts, setter)
 }
 
 // WithPalette selects the palette for Marshal and MarshalWrite. The last
 // WithPalette wins, including WithPalette(nil), which disables coloring.
-// The option is the palette pointer itself. A palette can be joined with
-// other options on Go toolchains that support third-party options.
+// The option is the palette pointer itself.
+//
+// On Go 1.27, stdlib panics on an option it doesn't know. So a palette can't
+// be given to [JoinOptions], or looked up with [GetOption], and can't be
+// passed to the encoding/json/v2 functions themselves. A palette can be
+// joined with other options only on a Go toolchain that keeps third-party
+// options.
 func WithPalette(palette *Palette) Options { return palette }
 
 // Probe the actual toolchain once, since stock Go panics on third-party

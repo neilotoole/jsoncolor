@@ -14,7 +14,13 @@ type options = stdjson2.Options
 //
 // A *Palette is an encoding/json/v2 option, so that jsoncolor/v2 can take
 // it with the other options of a call. encoding/json/v2 itself doesn't
-// know it: jsoncolor/v2 takes it out before calling encoding/json/v2.
+// know it: jsoncolor/v2 takes it out before calling encoding/json/v2. On Go
+// 1.27, encoding/json/v2 panics if given one: passed to its own functions,
+// or to its JoinOptions or GetOption.
+//
+// A struct that embeds a Palette is an option too, but not one that
+// jsoncolor/v2 takes out, so it panics the same way. For a type such as
+// struct{ colors.Palette }, pass a pointer to the embedded field: &t.Palette.
 type Palette struct {
 	// Null is the color for JSON nil.
 	Null Color
