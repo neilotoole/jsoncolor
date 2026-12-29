@@ -6,6 +6,7 @@ import (
 	"encoding/json/jsontext"
 	stdjson2 "encoding/json/v2"
 	"errors"
+	"fmt"
 	"io"
 	"slices"
 	"testing"
@@ -206,4 +207,129 @@ func TestWithPaletteIndentPrefix(t *testing.T) {
 	if !bytes.Equal(written.Bytes(), got) {
 		t.Fatalf("MarshalWrite wrote %q, Marshal returned %q", &written, got)
 	}
+}
+
+// TestWithPaletteOmitsEmptyTaggedField checks that an empty omitempty field
+// with the string or format option is omitted, as stdlib omits it without
+// marshaling it. A marshal function that matches every type makes stdlib
+// marshal it, which fails or writes a quoted empty string.
+func TestWithPaletteOmitsEmptyTaggedField(t *testing.T) {
+	palette := jsoncolor2.DefaultPalette()
+	for _, opts := range [][]jsoncolor2.Options{
+		nil,
+		{stdjson.StringifyWithLegacySemantics(true)},
+		{enableFormatTags{}},
+	} {
+		for _, value := range []any{
+			struct {
+				X string `json:"x,omitempty,string"`
+			}{},
+			struct {
+				X []byte `json:"x,omitempty,string"`
+			}{},
+			struct {
+				X any `json:"x,omitempty,string"`
+			}{},
+			struct {
+				X map[string]int `json:"x,omitempty,format:foo"`
+			}{},
+			[]any{struct {
+				X [0]int `json:"x,omitempty,string"`
+			}{}},
+		} {
+			// Without the format opt-in, stdlib rejects a struct with
+			// a format option.
+			want, wantErr := stdjson2.Marshal(value, opts...)
+			got, err := jsoncolor2.Marshal(value, append(opts, palette)...)
+			if fmt.Sprint(err) != fmt.Sprint(wantErr) || !bytes.Equal(ansi.ReplaceAll(got, nil), want) {
+				t.Errorf("%T: Marshal = %q, %v, want %q, %v", value, got, err, want, wantErr)
+			}
+		}
+	}
+
+	// An embedded fallback can write a member with the omitted field's name.
+	value := struct {
+		X     string            `json:"x,omitempty,string"`
+		Extra map[string]string `json:",embed"`
+	}{Extra: map[string]string{"x": ""}}
+	checkColors(t, value, palette, `{`+palette.Key.Prefix()+`"x"`+palette.Key.Suffix()+`:`+palette.String.Prefix()+`""`+palette.String.Suffix()+`}`)
+}
+
+// errorAfterNull writes null, then fails.
+type errorAfterNull struct{}
+
+func (errorAfterNull) MarshalJSONTo(enc *jsontext.Encoder) error {
+	if err := enc.WriteToken(jsontext.Null); err != nil {
+		return err
+	}
+	return errors.New("boom")
+}
+
+// TestWithPaletteErrorMatchesStdlib checks that an error from a colored
+// call reports the offset that stdlib's Marshal reports.
+func TestWithPaletteErrorMatchesStdlib(t *testing.T) {
+	for _, value := range []any{errorAfterNull{}, []any{1, errorAfterNull{}}} {
+		_, want := stdjson2.Marshal(value)
+		for _, palette := range []*jsoncolor2.Palette{jsoncolor2.DefaultPalette(), {Number: colors.SGR(36)}} {
+			if _, err := jsoncolor2.Marshal(value, palette); err == nil || err.Error() != want.Error() {
+				t.Errorf("Marshal error = %v, want %v", err, want)
+			}
+		}
+	}
+}
+
+// TestWithPaletteFormatOptIn checks that the format opt-in leaves the type
+// colors of values without a format alone.
+func TestWithPaletteFormatOptIn(t *testing.T) {
+	stamp := time.Unix(0, 0).UTC()
+	palette := &jsoncolor2.Palette{
+		String: colors.Raw(stringColor, colors.Reset), Time: colors.Raw(timeColor, colors.Reset),
+		Bytes: colors.Raw(bytesColor, colors.Reset), TextMarshaler: colors.Raw(textColor, colors.Reset),
+	}
+	checkColors(t, []byte("x"), palette, paint(bytesColor, `"eA=="`), enableFormatTags{})
+	checkColors(t, stamp, palette, paint(timeColor, `"1970-01-01T00:00:00Z"`), enableFormatTags{})
+	value := struct {
+		Formatted time.Time `json:"f,format:'2006'"`
+		Plain     time.Time `json:"p"`
+		Bytes     []byte    `json:"b,format:base64"`
+		Hex       []byte    `json:"h,format:hex"`
+	}{stamp, stamp, []byte("x"), []byte("x")}
+	want := `{"f":` + paint(stringColor, `"1970"`) + `,"p":` + paint(timeColor, `"1970-01-01T00:00:00Z"`) +
+		`,"b":` + paint(bytesColor, `"eA=="`) + `,"h":` + paint(stringColor, `"78"`) + `}`
+	checkColors(t, value, palette, want, enableFormatTags{})
+}
+
+// TestWithPaletteRawFallback checks that a member an embedded
+// jsontext.Value writes doesn't take the type color of an omitted field with
+// the same name.
+func TestWithPaletteRawFallback(t *testing.T) {
+	palette := &jsoncolor2.Palette{String: colors.Raw(stringColor, colors.Reset), Bytes: colors.Raw(bytesColor, colors.Reset), TextMarshaler: colors.Raw(textColor, colors.Reset)}
+	want := `{"x":` + paint(stringColor, `"plain"`) + `}`
+	checkColors(t, struct {
+		X     emptyText      `json:"x,omitempty"`
+		Extra jsontext.Value `json:",embed"`
+	}{Extra: jsontext.Value(`{"x":"plain"}`)}, palette, want)
+	checkColors(t, struct {
+		X     []byte         `json:"x,omitempty"`
+		Extra jsontext.Value `json:",embed"`
+	}{Extra: jsontext.Value(`{"x":""}`)}, palette, `{"x":`+paint(stringColor, `""`)+`}`)
+}
+
+// TestWithPaletteStringifyNumbers checks that numbers that the
+// StringifyNumbers option quotes keep the Number color.
+func TestWithPaletteStringifyNumbers(t *testing.T) {
+	const numberColor = "\x1b[36m"
+	palette := &jsoncolor2.Palette{String: colors.Raw(stringColor, colors.Reset), Number: colors.Raw(numberColor, colors.Reset)}
+	value := map[string]any{"a": 1, "b": []any{2.5, "3"}}
+	want := `{"a":` + paint(numberColor, `"1"`) + `,"b":[` + paint(numberColor, `"2.5"`) + `,` + paint(stringColor, `"3"`) + `]}`
+	checkColors(t, value, palette, want, jsoncolor2.StringifyNumbers(true), jsoncolor2.Deterministic(true))
+
+	// A field's string option, in a struct inside an interface, and not for
+	// a member of an embedded fallback with the same name.
+	type inner struct {
+		N int               `json:"n,omitzero,string"`
+		M map[string]string `json:",embed"`
+	}
+	want = `[{"n":` + paint(numberColor, `"5"`) + `},{"n":` + paint(stringColor, `"6"`) + `}]`
+	checkColors(t, []any{inner{N: 5}, inner{M: map[string]string{"n": "6"}}}, palette, want)
 }

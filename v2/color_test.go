@@ -3,6 +3,7 @@ package json_test
 import (
 	"bufio"
 	"bytes"
+	stdjson "encoding/json"
 	"encoding/json/jsontext"
 	stdjson2 "encoding/json/v2"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"net/netip"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -113,6 +115,26 @@ func TestWithPaletteTypeColors(t *testing.T) {
 	}
 }
 
+// quoted has numbers that a field's string option quotes. Their color
+// follows the Go type, as in v1.
+type quoted struct {
+	Int     int            `json:"int,string"`
+	Ptr     *int           `json:"ptr,string"`
+	Named   namedInt       `json:"named,string"`
+	Float   float64        `json:"float,string"`
+	Number  stdjson.Number `json:"number,string"`
+	NilPtr  *int           `json:"nil_ptr,string"`
+	Text    string         `json:"text"`
+	Numbers []int          `json:"numbers"`
+}
+
+type namedInt int
+
+func newQuoted() quoted {
+	n := 7
+	return quoted{Int: 42, Ptr: &n, Named: 3, Float: 1.5, Number: "12", Text: "42", Numbers: []int{1}}
+}
+
 // TestWithPaletteMatchesV1 compares the output with jsoncolor v1's
 // encoder, given the same palette value and the same Go value.
 func TestWithPaletteMatchesV1(t *testing.T) {
@@ -120,36 +142,51 @@ func TestWithPaletteMatchesV1(t *testing.T) {
 	defaults.Time = colors.Raw(timeColor, colors.Reset)
 	defaults.Bytes = colors.Raw(bytesColor, colors.Reset)
 	defaults.TextMarshaler = colors.Raw(textColor, colors.Reset)
-	value := newTyped()
-	value.Nil = nil
+	typedValue := newTyped()
+	typedValue.Nil = nil
 
-	for name, palette := range map[string]*jsoncolor.Palette{
-		"defaults":  defaults,
-		"marked":    markedPalette(),
-		"sgr":       {Key: colors.SGR(34, 1), String: colors.SGR(32), Time: colors.SGR(35), Punc: colors.SGR(2)},
-		"no suffix": {String: colors.Raw("<s", ""), Time: colors.Raw("<t", ""), Comma: colors.Raw("<c", "")},
-	} {
-		for _, indent := range []string{"", "  "} {
-			t.Run(name+"/indent="+strings.Repeat("_", len(indent)), func(t *testing.T) {
-				var v1 bytes.Buffer
-				enc := jsoncolor.NewEncoder(&v1)
-				enc.SetPalette(palette)
-				enc.SetIndent("", indent)
-				if err := enc.Encode(value); err != nil {
-					t.Fatal(err)
-				}
-				var opts []jsoncolor2.Options
-				if indent != "" {
-					opts = append(opts, jsontext.WithIndent(indent))
-				}
-				got, err := jsoncolor2.Marshal(value, append(opts, jsoncolor2.WithPalette(palette))...)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if want := bytes.TrimSuffix(v1.Bytes(), []byte("\n")); !bytes.Equal(got, want) {
-					t.Errorf("v2 = %q\nv1 = %q", got, want)
-				}
-			})
+	values := []struct {
+		name  string
+		value any
+		opts  []jsoncolor2.Options
+	}{
+		{"typed", typedValue, nil},
+		{"quoted", newQuoted(), nil},
+		// v2 rejects the string option on a bool; v1's options accept it.
+		{"quoted bool", struct {
+			OK bool `json:"ok,string"`
+		}{true}, []jsoncolor2.Options{stdjson.DefaultOptionsV1()}},
+		{"after an empty object", stdjson.RawMessage(`[{},"a",1,true,null,{"k":{}},"b"]`), nil},
+	}
+	for _, v := range values {
+		for name, palette := range map[string]*jsoncolor.Palette{
+			"defaults":  defaults,
+			"marked":    markedPalette(),
+			"sgr":       {Key: colors.SGR(34, 1), String: colors.SGR(32), Time: colors.SGR(35), Punc: colors.SGR(2), Number: colors.SGR(36)},
+			"no suffix": {String: colors.Raw("<s", ""), Time: colors.Raw("<t", ""), Comma: colors.Raw("<c", "")},
+		} {
+			for _, indent := range []string{"", "  "} {
+				t.Run(v.name+"/"+name+"/indent="+strings.Repeat("_", len(indent)), func(t *testing.T) {
+					var v1 bytes.Buffer
+					enc := jsoncolor.NewEncoder(&v1)
+					enc.SetPalette(palette)
+					enc.SetIndent("", indent)
+					if err := enc.Encode(v.value); err != nil {
+						t.Fatal(err)
+					}
+					opts := slices.Clone(v.opts)
+					if indent != "" {
+						opts = append(opts, jsontext.WithIndent(indent))
+					}
+					got, err := jsoncolor2.Marshal(v.value, append(opts, jsoncolor2.WithPalette(palette))...)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if want := bytes.TrimSuffix(v1.Bytes(), []byte("\n")); !bytes.Equal(got, want) {
+						t.Errorf("v2 = %q\nv1 = %q", got, want)
+					}
+				})
+			}
 		}
 	}
 }
