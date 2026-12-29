@@ -213,6 +213,37 @@ func TestEncode_ColorWraps_TrustedNil(t *testing.T) {
 	require.Equal(t, "\x01Null\x02null\x03Null\x04\n", out)
 }
 
+// TestEncode_Color_AfterEmptyObject checks that the values after an empty
+// object, in JSON that is already encoded, don't get the color of a key.
+func TestEncode_Color_AfterEmptyObject(t *testing.T) {
+	clrs := &jsoncolor.Palette{
+		Null:   colors.Raw("<null>", "</>"),
+		Bool:   colors.Raw("<bool>", "</>"),
+		Number: colors.Raw("<num>", "</>"),
+		String: colors.Raw("<str>", "</>"),
+		Key:    colors.Raw("<key>", "</>"),
+	}
+
+	testCases := []struct{ in, want string }{
+		{`[{},"a",1,true,null]`, `[{},<str>"a"</>,<num>1</>,<bool>true</>,<null>null</>]`},
+		{`[{"k":{}},"a"]`, `[{<key>"k"</>:{}},<str>"a"</>]`},
+		{`[[{}],"a"]`, `[[{}],<str>"a"</>]`},
+		{`{"k":[{},"a"],"l":{},"m":"b"}`, `{<key>"k"</>:[{},<str>"a"</>],<key>"l"</>:{},<key>"m"</>:<str>"b"</>}`},
+	}
+
+	for _, tc := range testCases {
+		for name, v := range map[string]any{
+			"RawMessage":    jsoncolor.RawMessage(tc.in),
+			"MarshalJSON":   wrapJSON{tc.in},
+			"MarshalJSONTo": wrapJSONTo{tc.in},
+		} {
+			t.Run(name+"/"+tc.in, func(t *testing.T) {
+				require.Equal(t, tc.want+"\n", encodeOpts(t, clrs, encodeSettings{}, v))
+			})
+		}
+	}
+}
+
 // linesNoComma returns the lines of s, each without the comma it may end with.
 func linesNoComma(s string) []string {
 	lines := strings.Split(s, "\n")

@@ -3,6 +3,7 @@ package jsoncolor
 import (
 	"bytes"
 	stdjson "encoding/json"
+	"encoding/json/jsontext"
 	"io"
 	"math"
 	"math/bits"
@@ -1003,6 +1004,40 @@ func TestTokenizer(t *testing.T) {
 				t.Logf("found:    %+v", tokens)
 			}
 		})
+	}
+}
+
+// TestTokenizer_IsKey checks which tokens are object keys against jsontext, on
+// random input, which has empty objects and arrays in every position.
+func TestTokenizer_IsKey(t *testing.T) {
+	rng := rand.New(rand.NewPCG(1, 2))
+	for range 20000 {
+		in := []byte(randJSON(rng, 4))
+
+		var want []bool
+		dec := jsontext.NewDecoder(bytes.NewReader(in), jsontext.AllowDuplicateNames(true))
+		for {
+			tok, err := dec.ReadToken()
+			if err == io.EOF {
+				break
+			}
+			require.NoError(t, err, "%s", in)
+			switch tok.Kind() {
+			case '{', '}', '[', ']':
+				continue
+			}
+			// The count is of names and values, so it's odd after a name.
+			kind, n := dec.StackIndex(dec.StackDepth())
+			want = append(want, kind == '{' && n%2 == 1)
+		}
+
+		var got []bool
+		for _, tok := range tokenize(in) {
+			if tok.delim == 0 {
+				got = append(got, tok.isKey)
+			}
+		}
+		require.Equal(t, want, got, "%s", in)
 	}
 }
 
