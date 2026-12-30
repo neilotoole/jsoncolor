@@ -12,10 +12,11 @@
 // A nil or zero-value [Palette] disables colorization, so jsoncolor remains a
 // faithful drop-in when color is not desired.
 //
-// jsoncolor tracks Go 1.27's encoding/json. It does not yet implement an API
-// compatible with encoding/json/v2; that will come in a later release. It
-// needs the encoding/json/v2 package, so it doesn't build with
-// GOEXPERIMENT=nojsonv2. Compact, HTMLEscape and Indent call encoding/json's.
+// jsoncolor tracks Go 1.27's encoding/json. For the encoding/json/v2 API, use
+// [github.com/neilotoole/jsoncolor/v2], a development preview, which takes the
+// same [Palette]. Both need the encoding/json/v2 package, so they don't build
+// with GOEXPERIMENT=nojsonv2. Compact, HTMLEscape and Indent call
+// encoding/json's.
 //
 // jsoncolor is layered onto a fork of github.com/segmentio/encoding/json; see
 // SEGMENTIO_README.md for the upstream package's documentation.
