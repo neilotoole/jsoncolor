@@ -62,10 +62,44 @@ should be run on a quiet machine before the release.
 | Default palette | +1.3% to +4.3% |
 | Default palette with `Punc` set | +4.9% to +21.1% |
 
-Before the last commit, colored output was at +5% to +30%. What remains for
-colored punctuation is a function call for each character, which v0.11.1
-inlined. One way to win it back is to build each punctuation character with
-its color once per `Encode`, and append that.
+Before the last commit, colored output was at +5% to +30%. What remained for
+colored punctuation was a function call for each character, which v0.11.1
+inlined.
+
+### After the merge
+
+Each punctuation character is now made with its color once, kept from one call
+to the next, and written with one append. It is made again only when the
+palette's punctuation colors change. Against v0.11.1, with `Encoder.Encode`
+unless noted, in CPU cycles and instructions, as the machine was still too busy
+for timings:
+
+| Palette | Output | Cycles before | Cycles after | Instructions before | Instructions after |
+|---|---|---|---|---|---|
+| `Punc` set | 20 records | +16% to +17% | 0% to +1% | +14% | -2% |
+| `Punc` set | 200 numbers, mostly punctuation | +31% to +32% | +4% to +5% | +27% | -3% |
+| `Punc` set | `[1]` | +17% to +22% | +19% | +16% | +17% |
+| `Punc` set | `[1]`, with `Append` | +20% to +21% | +41% to +47% | +11% to +15% | +36% to +39% |
+| Default | 20 records | +4% | +3% to +4% | +2% | +2% |
+| Default | 200 numbers | +3% to +4% | +6% to +10% | +6% | +6% |
+| Default | `[1]` | +1% | +6% to +7% | +4% | +4% |
+| None | 20 records | +1% | -1% | +1% | +1% |
+| None | `[1]` | +1% to +3% | +2% to +6% | +2% | +2% |
+
+Ranges are over two runs, as cycles vary with the load too.
+`BenchmarkEncodePunc` covers colored punctuation.
+
+Each call compares the text of the palette's punctuation colors with a copy.
+Comparing the addresses of the strings is faster, but wrong for a string whose
+memory is used again, such as one decoded with `DontCopyString`. So with
+colored punctuation:
+
+- `Encode` gains nothing on a value as small as `[1]`.
+- `Append` also borrows the characters from a pool. That makes it slower than
+  before for a list of up to two numbers, about the same for three or four, and
+  faster for more.
+- Encoding small values with palettes of different colors in turn is slower
+  than before, as the characters are made again on each call.
 
 ## Follow-ups
 

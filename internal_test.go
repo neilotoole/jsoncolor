@@ -1352,17 +1352,80 @@ func TestColorMarks(t *testing.T) {
 	require.Empty(t, colorMarks(new(Palette)))
 }
 
-// TestPuncColors checks that puncColors returns the palette if it sets any
-// one of the fields that color punctuation, and nil if it sets only others.
-func TestPuncColors(t *testing.T) {
-	require.Nil(t, puncColors(nil))
-	require.Nil(t, puncColors(DefaultPalette()))
+// TestPuncMarks checks that colorsPunc is true if the palette sets any one of
+// the fields that color punctuation, and false if it sets only others, and
+// that each mark from puncMarks.use has the colors of its palette, not those
+// of an earlier one.
+func TestPuncMarks(t *testing.T) {
+	marks := new(puncMarks)
+	require.False(t, colorsPunc(nil))
+	require.False(t, colorsPunc(new(Palette)))
+	require.False(t, colorsPunc(DefaultPalette()))
 
-	c := colors.SGR(1)
-	for _, clrs := range []*Palette{{Punc: c}, {Brackets: c}, {Braces: c}, {Comma: c}, {Colon: c}} {
-		require.Same(t, clrs, puncColors(clrs))
-	}
-	require.Nil(t, puncColors(&Palette{
+	c, long := colors.Raw("<", ">"), colors.Raw("<<<<", "")
+	require.False(t, colorsPunc(&Palette{
 		Null: c, Bool: c, Number: c, String: c, Key: c, Bytes: c, Time: c, TextMarshaler: c,
 	}))
+
+	for _, test := range []struct {
+		clrs *Palette
+		want string
+	}{
+		{&Palette{Punc: c}, "<[><]><{><}><,><:>"},
+		{&Palette{Punc: long}, "<<<<[<<<<]<<<<{<<<<}<<<<,<<<<:"},
+		{&Palette{Brackets: c}, "<[><]>{},:"},
+		{&Palette{Braces: c}, "[]<{><}>,:"},
+		{&Palette{Comma: c}, "[]{}<,>:"},
+		{&Palette{Colon: c}, "[]{},<:>"},
+		{&Palette{Punc: c, Comma: long}, "<[><]><{><}><<<<,<:>"},
+	} {
+		require.True(t, colorsPunc(test.clrs))
+		m := marks.use(test.clrs)
+		var got []byte
+		for _, v := range []byte("[]{},:") {
+			got = appendPunc(got, m, v)
+		}
+		require.Equal(t, test.want, string(got))
+	}
+
+	// Each field's change counts, though the rest stay as they were.
+	clrs := &Palette{Punc: c, Brackets: c, Braces: c, Comma: c, Colon: c}
+	for i, field := range []*Color{&clrs.Punc, &clrs.Brackets, &clrs.Braces, &clrs.Comma, &clrs.Colon} {
+		// The first three share their strings' memory, but not their lengths.
+		text := "<<<<"
+		for _, clr := range []Color{
+			colors.Raw(text, text), colors.Raw(text[:1], text), colors.Raw(text[:1], text[:1]),
+			colors.Raw(text[:1], ">"), {}, c,
+		} {
+			*field = clr
+			fresh := new(puncMarks)
+			require.Equal(t, fresh.use(clrs).marks, marks.use(clrs).marks, "field %d, %q", i, clr)
+		}
+	}
+
+	// A color's text may be in memory that is used again, as that of a string
+	// decoded with DontCopyString is, once its input is no longer needed.
+	src, prefix, suffix := []byte(`"A"`), new(puncMarks), new(puncMarks)
+	for _, v := range []string{"A", "B"} {
+		copy(src[1:], v)
+		var text string
+		_, err := Parse(src, &text, DontCopyString)
+		require.NoError(t, err)
+		m := prefix.use(&Palette{Punc: colors.Raw(text, "")})
+		require.Equal(t, v+",", string(appendPunc(nil, m, ',')))
+		m = suffix.use(&Palette{Punc: colors.Raw("<", text)})
+		require.Equal(t, "<,"+v, string(appendPunc(nil, m, ',')))
+	}
+}
+
+// TestPuncMarks_Reused checks that marks aren't made again for a palette
+// with the same colors, which is what makes them worth keeping.
+func TestPuncMarks_Reused(t *testing.T) {
+	palette := func() *Palette {
+		return &Palette{Punc: colors.Raw(strings.Clone("<"), strings.Clone(">")), Colon: colors.Raw("(", "")}
+	}
+	marks := new(puncMarks)
+	require.Equal(t, "<,>", string(appendPunc(nil, marks.use(palette()), ',')))
+	marks.marks[puncIndex(',')][1] = '!' // Making the marks again would undo this.
+	require.Equal(t, "<!>", string(appendPunc(nil, marks.use(palette()), ',')))
 }

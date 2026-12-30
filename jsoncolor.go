@@ -21,7 +21,9 @@
 // SEGMENTIO_README.md for the upstream package's documentation.
 package jsoncolor
 
-import "github.com/neilotoole/jsoncolor/colors"
+import (
+	"github.com/neilotoole/jsoncolor/colors"
+)
 
 // Palette has the color for each kind of token in JSON output.
 // [Encoder.SetPalette] and [Append] take one. See [colors.Palette].
@@ -97,37 +99,75 @@ func appendUint64(b []byte, c *Palette, v uint64) []byte {
 	return appendSuffix(b, c.Number.Suffix())
 }
 
-// puncColors returns c, or nil if c doesn't color any punctuation.
-func puncColors(c *Palette) *Palette {
-	if c == nil || c.Punc.IsZero() && c.Brackets.IsZero() && c.Braces.IsZero() && c.Comma.IsZero() && c.Colon.IsZero() {
-		return nil
-	}
-	return c
+// puncMarks holds each punctuation mark with its color: the color's prefix,
+// the mark and the color's suffix, ready to be written with one append. The
+// zero value is ready for use. It is reused from one call to the next, since
+// making the marks takes longer than encoding a small value.
+type puncMarks struct {
+	clrs  [5]colorText // What marks was made from: see use.
+	marks [8][]byte    // By puncIndex.
 }
 
-// appendPunc appends the punctuation mark v to b, colorized with c, which is
-// the encoder's puncClrs. It's kept small enough for the compiler to inline.
-func appendPunc(b []byte, c *Palette, v byte) []byte {
-	if c == nil {
-		return append(b, v)
-	}
-	return appendColoredPunc(b, c, v)
+// colorText is a copy of the text of a Color. A Color's own strings can't be
+// kept to compare with: if they were decoded with DontCopyString, they change
+// once their memory is used again.
+type colorText struct{ prefix, suffix []byte }
+
+// is reports whether t has the text of c.
+func (t *colorText) is(c *Color) bool {
+	return equalText(t.prefix, c.Prefix()) && equalText(t.suffix, c.Suffix())
 }
 
-// appendColoredPunc is appendPunc for a non-nil c. The color is chosen by
-// puncColor, which selects the granular field corresponding to v (Brackets,
-// Braces, Comma, Colon), falling back to Punc when that field is unset.
-//
-//go:noinline // inlined, it would make appendPunc too big to be
-func appendColoredPunc(b []byte, c *Palette, v byte) []byte {
-	clr := puncColor(c, v)
-	if clr.IsZero() {
+// equalText reports whether b and s are the same. Most colors of punctuation
+// are unset, and for those it spares a call to compare them.
+func equalText(b []byte, s string) bool {
+	return len(b) == len(s) && (s == "" || string(b) == s)
+}
+
+// colorsPunc reports whether c colors any punctuation mark.
+func colorsPunc(c *Palette) bool {
+	return c != nil && (!c.Punc.IsZero() || !c.Brackets.IsZero() || !c.Braces.IsZero() ||
+		!c.Comma.IsZero() || !c.Colon.IsZero())
+}
+
+// use returns m with the marks colored as c colors them. The palette may have
+// changed since the last call. Callers check colorsPunc first, and pass on a
+// nil *puncMarks if it's false: the check is inlined, which matters to small
+// values.
+func (m *puncMarks) use(c *Palette) *puncMarks {
+	if !m.clrs[0].is(&c.Punc) || !m.clrs[1].is(&c.Brackets) || !m.clrs[2].is(&c.Braces) ||
+		!m.clrs[3].is(&c.Comma) || !m.clrs[4].is(&c.Colon) {
+		m.make(c)
+	}
+	return m
+}
+
+// make makes the marks with the colors of c.
+func (m *puncMarks) make(c *Palette) {
+	for i, clr := range [...]*Color{&c.Punc, &c.Brackets, &c.Braces, &c.Comma, &c.Colon} {
+		t := &m.clrs[i]
+		t.prefix = append(t.prefix[:0], clr.Prefix()...)
+		t.suffix = append(t.suffix[:0], clr.Suffix()...)
+	}
+	for _, v := range []byte("[]{},:") {
+		clr, mark := puncColor(c, v), &m.marks[puncIndex(v)]
+		*mark = append((*mark)[:0], clr.Prefix()...)
+		*mark = append(*mark, v)
+		*mark = append(*mark, clr.Suffix()...)
+	}
+}
+
+// puncIndex returns the index in puncMarks.marks of the punctuation mark v,
+// which is different for each of the six.
+func puncIndex(v byte) byte { return (v>>3 ^ v) & 7 }
+
+// appendPunc appends the punctuation mark v to b, colorized with m, which is
+// the encoder's punc. It's kept small enough for the compiler to inline.
+func appendPunc(b []byte, m *puncMarks, v byte) []byte {
+	if m == nil {
 		return append(b, v)
 	}
-
-	b = append(b, clr.Prefix()...)
-	b = append(b, v)
-	return appendSuffix(b, clr.Suffix())
+	return append(b, m.marks[puncIndex(v)]...)
 }
 
 // puncColor returns the Color to use for punctuation mark v. It selects the
