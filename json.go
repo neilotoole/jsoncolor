@@ -154,9 +154,9 @@ func Append(b []byte, x interface{}, flags AppendFlags, clrs *Palette, indentr *
 	if !colorsPunc(clrs) {
 		return appendTop(b, x, flags, clrs, nil, indentr)
 	}
-	buf := encoderBufferPool.Get().(*encoderBuffer) //nolint:errcheck
-	b, err := appendTop(b, x, flags, clrs, buf.punc.use(clrs), indentr)
-	encoderBufferPool.Put(buf)
+	punc := puncMarksPool.Get().(*puncMarks) //nolint:errcheck
+	b, err := appendTop(b, x, flags, clrs, punc.use(clrs), indentr)
+	puncMarksPool.Put(punc)
 	return b, err
 }
 
@@ -1249,9 +1249,13 @@ var encoderBufferPool = sync.Pool{
 // encoderBuffer is the reusable output buffer that Marshal and Encoder.Encode
 // borrow from encoderBufferPool for the duration of one encode. Pooling a
 // wrapper rather than the slice itself avoids an allocation on Put. It also
-// keeps the colored punctuation marks of the encode before, for which Append
-// borrows one too, if its palette colors punctuation.
+// keeps the colored punctuation marks of the encode before.
 type encoderBuffer struct {
 	data []byte
 	punc puncMarks
+}
+
+// puncMarksPool has the punctuation marks for Append, which needs no buffer.
+var puncMarksPool = sync.Pool{
+	New: func() interface{} { return new(puncMarks) },
 }

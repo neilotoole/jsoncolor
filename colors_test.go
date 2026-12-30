@@ -309,6 +309,20 @@ func TestEncode_Punc_PaletteChanges(t *testing.T) {
 	})
 }
 
+// TestAppend_Punc_Allocs checks that Append returns the marks to their pool.
+func TestAppend_Punc_Allocs(t *testing.T) {
+	if raceEnabled {
+		t.Skip("sync.Pool drops items at random under the race detector")
+	}
+	var v any = []int{1, 2}
+	buf, clrs := make([]byte, 0, 256), &jsoncolor.Palette{Punc: colors.Raw("<", ">")}
+	require.Zero(t, testing.AllocsPerRun(100, func() {
+		if _, err := jsoncolor.Append(buf, v, 0, clrs, nil); err != nil {
+			t.Error(err)
+		}
+	}))
+}
+
 // linesNoComma returns the lines of s, each without the comma it may end with.
 func linesNoComma(s string) []string {
 	lines := strings.Split(s, "\n")

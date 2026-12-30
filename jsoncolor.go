@@ -22,8 +22,6 @@
 package jsoncolor
 
 import (
-	"unsafe"
-
 	"github.com/neilotoole/jsoncolor/colors"
 )
 
@@ -106,8 +104,24 @@ func appendUint64(b []byte, c *Palette, v uint64) []byte {
 // zero value is ready for use. It is reused from one call to the next, since
 // making the marks takes longer than encoding a small value.
 type puncMarks struct {
-	clrs  [5]Color  // What marks was made from: see use.
-	marks [8][]byte // By puncIndex.
+	clrs  [5]colorText // What marks was made from: see use.
+	marks [8][]byte    // By puncIndex.
+}
+
+// colorText is a copy of the text of a Color. A Color's own strings can't be
+// kept to compare with: if they were decoded with DontCopyString, they change
+// once their memory is used again.
+type colorText struct{ prefix, suffix []byte }
+
+// is reports whether t has the text of c.
+func (t *colorText) is(c *Color) bool {
+	return equalText(t.prefix, c.Prefix()) && equalText(t.suffix, c.Suffix())
+}
+
+// equalText reports whether b and s are the same. Most colors of punctuation
+// are unset, and for those it spares a call to compare them.
+func equalText(b []byte, s string) bool {
+	return len(b) == len(s) && (s == "" || string(b) == s)
 }
 
 // colorsPunc reports whether c colors any punctuation mark.
@@ -121,28 +135,20 @@ func colorsPunc(c *Palette) bool {
 // nil *puncMarks if it's false: the check is inlined, which matters to small
 // values.
 func (m *puncMarks) use(c *Palette) *puncMarks {
-	if !sameColor(&m.clrs[0], &c.Punc) || !sameColor(&m.clrs[1], &c.Brackets) ||
-		!sameColor(&m.clrs[2], &c.Braces) || !sameColor(&m.clrs[3], &c.Comma) ||
-		!sameColor(&m.clrs[4], &c.Colon) {
+	if !m.clrs[0].is(&c.Punc) || !m.clrs[1].is(&c.Brackets) || !m.clrs[2].is(&c.Braces) ||
+		!m.clrs[3].is(&c.Comma) || !m.clrs[4].is(&c.Colon) {
 		m.make(c)
 	}
 	return m
 }
 
-// sameColor reports whether a and b have the same strings in memory, which
-// is faster than comparing the text. If not, they may still be equal, but
-// then the marks are only made again.
-func sameColor(a, b *Color) bool {
-	return sameString(a.Prefix(), b.Prefix()) && sameString(a.Suffix(), b.Suffix())
-}
-
-func sameString(a, b string) bool {
-	return len(a) == len(b) && unsafe.StringData(a) == unsafe.StringData(b)
-}
-
 // make makes the marks with the colors of c.
 func (m *puncMarks) make(c *Palette) {
-	m.clrs = [5]Color{c.Punc, c.Brackets, c.Braces, c.Comma, c.Colon}
+	for i, clr := range [...]*Color{&c.Punc, &c.Brackets, &c.Braces, &c.Comma, &c.Colon} {
+		t := &m.clrs[i]
+		t.prefix = append(t.prefix[:0], clr.Prefix()...)
+		t.suffix = append(t.suffix[:0], clr.Suffix()...)
+	}
 	for _, v := range []byte("[]{},:") {
 		clr, mark := puncColor(c, v), &m.marks[puncIndex(v)]
 		*mark = append((*mark)[:0], clr.Prefix()...)
