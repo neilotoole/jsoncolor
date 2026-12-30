@@ -7,7 +7,8 @@ receives security fixes only (see [Go versions](README.md#go-versions)).
 
 | Version   | Supported            |
 | --------- | -------------------- |
-| v0.11.x   | :white_check_mark:   |
+| v0.12.x   | :white_check_mark:   |
+| v0.11.x   | :x:                  |
 | v0.10.x   | Security fixes only  |
 | < v0.10.0 | :x:                  |
 
