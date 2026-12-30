@@ -545,8 +545,8 @@ Recorded, not gated: v2 defaults, `WithMarshalers`, `MarshalEncode` and
 
 - **Root releases do not wait.** Gate 11 and the v1 performance gate
   hold on every pull request.
-- **A preview until the gates pass.** The package doc, the README and
-  the user guide say so. The changelog mentions it only as coming.
+- **A preview until the gates pass.** The package doc, the README, the
+  user guide and the changelog say so.
 - **The first v2 release** is a minor release once the gates pass, made
   as `AGENTS.md` describes.
 - **Gate 10's joined cases do not block it** while no released Go keeps
