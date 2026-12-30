@@ -547,8 +547,8 @@ Recorded, not gated: v2 defaults, `WithMarshalers`, `MarshalEncode` and
   hold on every pull request.
 - **A preview until the gates pass.** The package doc, the README, the
   user guide and the changelog say so.
-- **The first v2 release** is a minor release once the gates pass, made
-  as `AGENTS.md` describes.
+- **The first v2 release beyond the preview** is a minor release once
+  the gates pass, made as `AGENTS.md` describes.
 - **Gate 10's joined cases do not block it** while no released Go keeps
   unknown options.
 
